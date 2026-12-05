@@ -10,8 +10,8 @@
 (function (root) {
   "use strict";
 
-  var INK = "#15212b", MUTED = "#5d605e", ACCENT = "#a63e2b", BLUE = "#205b90",
-      AMBER = "#c47d2b", LINE = "#d3d0c7", HEART_HEX = 0xa82622, HEART_FLASH = 0xeb4535;
+  var INK = "#0b1e33", MUTED = "#586577", ACCENT = "#007a70", BLUE = "#2f5f9e",
+      AMBER = "#c47d2b", LINE = "#d8dde4", HEART_HEX = 0xa82622, HEART_FLASH = 0xeb4535;
 
   function clamp(x, lo, hi) { return Math.max(lo, Math.min(hi, x)); }
 
@@ -159,7 +159,7 @@
         color: 0xc87d63, roughness: 0.44, clearcoat: 0.15, emissive: 0xb85a30, emissiveIntensity: 0.0
       });
       mats.trachea = new T.MeshPhysicalMaterial({ color: 0xc4947e, roughness: 0.50, clearcoat: 0.12 });
-      mats.larynx = new T.MeshPhysicalMaterial({ color: 0xcab096, roughness: 0.48, emissive: 0xa63e2b, emissiveIntensity: 0.0 });
+      mats.larynx = new T.MeshPhysicalMaterial({ color: 0xcab096, roughness: 0.48, emissive: 0x007a70, emissiveIntensity: 0.0 });
       mats.heart = new T.MeshPhysicalMaterial({
         color: HEART_HEX, roughness: 0.24, metalness: 0.02, clearcoat: 0.70, clearcoatRoughness: 0.22,
         emissive: HEART_FLASH, emissiveIntensity: 0.10
@@ -231,7 +231,7 @@
 
       // Airflow arrow above larynx + abdominal scanner belt below costal margin
       var aGrp = new T.Group();
-      var aMat = new T.MeshStandardMaterial({ color: 0x205b90, roughness: 0.35 });
+      var aMat = new T.MeshStandardMaterial({ color: 0x2f5f9e, roughness: 0.35 });
       var ac = new T.Mesh(new T.ConeGeometry(0.08, 0.19, 14), aMat);
       var as = new T.Mesh(new T.CylinderGeometry(0.025, 0.025, 0.20, 10), aMat);
       as.position.y = -0.16;
@@ -239,7 +239,7 @@
       aGrp.position.set(0, 1.72, 0.02);
       group.add(aGrp);
 
-      var bMat = new T.MeshStandardMaterial({ color: 0x5d605e, roughness: 0.45, transparent: true, opacity: 0.72, emissive: 0x000000 });
+      var bMat = new T.MeshStandardMaterial({ color: 0x586577, roughness: 0.45, transparent: true, opacity: 0.72, emissive: 0x000000 });
       var bMesh = new T.Mesh(new T.TorusGeometry(0.98, 0.048, 10, 42), bMat);
       bMesh.rotation.x = Math.PI / 2; bMesh.scale.set(1.0, 0.72, 1.0);
       bMesh.position.set(0, -1.24, 0.06);
@@ -323,7 +323,7 @@
       this.atlasArrow.visible = true;
       this.atlasArrow.rotation.z = f.flow > 0 ? Math.PI : 0;
       this.atlasArrow.scale.set(0.85, clamp(0.55 + Math.abs(f.flow), 0.55, 1.35), 0.85);
-      this.atlasArrowMat.color.setHex(f.flow > 0 ? 0x205b90 : 0xa63e2b);
+      this.atlasArrowMat.color.setHex(f.flow > 0 ? 0x2f5f9e : 0x007a70);
     }
 
     // Ribcage toggle hides ALL bony ribs, costal cartilages, sternum, and thoracic spine cleanly!
@@ -362,7 +362,7 @@
     this.atlasBelt.visible = this.showBelt;
     if (this.showBelt) {
       this.atlasBelt.scale.set(1 + 0.24 * ab, 0.72 * (1 + 0.42 * ab), 1.0);
-      this.atlasBeltMat.color.setHex(f.clipped ? 0xc82d20 : 0x5d605e);
+      this.atlasBeltMat.color.setHex(f.clipped ? 0xc82d20 : 0x586577);
       this.atlasBeltMat.emissive.setHex(f.clipped ? 0xc82d20 : 0x000000);
       this.atlasBeltMat.emissiveIntensity = f.clipped ? 0.60 : 0.0;
     }
@@ -447,7 +447,7 @@
     var leftCol = f.het > 0.05 ? AMBER : BLUE;
     var diaY = cy + 74 * sc + abPx, diaArch = cy + 44 * sc + abPx * 1.12;
     this.svg.innerHTML =
-      '<rect x="' + (cx - 8 * sc) + '" y="' + (cy - 108 * sc) + '" width="' + (16 * sc) + '" height="' + (56 * sc) + '" rx="' + (3 * sc) + '" fill="#e5d9c7" stroke="' + INK + '" stroke-width="' + (1.4 * sc) + '" opacity="0.85"/>' +
+      '<rect x="' + (cx - 8 * sc) + '" y="' + (cy - 108 * sc) + '" width="' + (16 * sc) + '" height="' + (56 * sc) + '" rx="' + (3 * sc) + '" fill="#e6ebf1" stroke="' + INK + '" stroke-width="' + (1.4 * sc) + '" opacity="0.85"/>' +
       rings +
       '<path d="M ' + (cx - 6 * sc) + ' ' + (cy - 54 * sc) + ' L ' + (cx - 34 * sc) + ' ' + (cy - 26 * sc) + ' M ' + (cx + 6 * sc) + ' ' + (cy - 54 * sc) + ' L ' + (cx + 34 * sc) + ' ' + (cy - 26 * sc) + '" fill="none" stroke="' + INK + '" stroke-width="' + (4.5 * sc) + '" stroke-linecap="round" opacity="0.65"/>' +
       '<rect x="' + (cx - 16 * sc) + '" y="' + (cy - 103 * sc) + '" width="' + (16 * sc - glotGap * 0.5) + '" height="' + (7 * sc) + '" rx="2" fill="' + (f.closed ? ACCENT : BLUE) + '"/>' +
@@ -500,11 +500,11 @@
         ' L ' + jarL + ' ' + jarBot + ' M ' + (cx + 22 * sc) + ' ' + (jarTop - 32 * sc) + ' L ' + (cx + 22 * sc) + ' ' + (jarTop - 6 * sc) +
         ' C ' + (cx + 64 * sc) + ' ' + (jarTop - 2 * sc) + ',' + jarR + ' ' + (jarTop + 18 * sc) + ',' + jarR + ' ' + (jarTop + 44 * sc) +
         ' L ' + jarR + ' ' + jarBot + '" fill="none" stroke="' + INK + '" stroke-width="' + (2.2 * sc) + '"/>' +
-      '<rect x="' + (cx - 20 * sc) + '" y="' + (jarTop - 36 * sc) + '" width="' + (40 * sc) + '" height="' + (16 * sc) + '" fill="#c7b299" stroke="' + INK + '" stroke-width="' + (1.2 * sc) + '"/>' +
+      '<rect x="' + (cx - 20 * sc) + '" y="' + (jarTop - 36 * sc) + '" width="' + (40 * sc) + '" height="' + (16 * sc) + '" fill="#b9c3cf" stroke="' + INK + '" stroke-width="' + (1.2 * sc) + '"/>' +
       '<path d="M ' + cx + ' ' + (jarTop - 48 * sc) + ' L ' + cx + ' ' + (cy - 34 * sc) + ' L ' + (cx - 38 * sc) + ' ' + (cy - 14 * sc) +
         ' M ' + cx + ' ' + (cy - 34 * sc) + ' L ' + (cx + 38 * sc) + ' ' + (cy - 14 * sc) + '" fill="none" stroke="' + INK + '" stroke-width="' + (5.5 * sc) + '" stroke-linecap="round"/>' +
       '<path d="M ' + cx + ' ' + (jarTop - 48 * sc) + ' L ' + cx + ' ' + (cy - 34 * sc) + ' L ' + (cx - 38 * sc) + ' ' + (cy - 14 * sc) +
-        ' M ' + cx + ' ' + (cy - 34 * sc) + ' L ' + (cx + 38 * sc) + ' ' + (cy - 14 * sc) + '" fill="none" stroke="#f5f1e7" stroke-width="' + (2.8 * sc) + '" stroke-linecap="round"/>' +
+        ' M ' + cx + ' ' + (cy - 34 * sc) + ' L ' + (cx + 38 * sc) + ' ' + (cy - 14 * sc) + '" fill="none" stroke="#ffffff" stroke-width="' + (2.8 * sc) + '" stroke-linecap="round"/>' +
       (f.closed ? '<rect x="' + (cx - 11 * sc) + '" y="' + (jarTop - 48 * sc) + '" width="' + (22 * sc) + '" height="' + (7 * sc) + '" fill="' + ACCENT + '"/>' : "") +
       arrow +
       '<ellipse cx="' + (cx - 38 * sc) + '" cy="' + (cy + 14 * sc) + '" rx="' + r1 + '" ry="' + (r1 * 1.28) + '" fill="' + BLUE + '" opacity="0.34" stroke="' + BLUE + '" stroke-width="' + (2 * sc) + '"/>' +

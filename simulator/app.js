@@ -3,7 +3,7 @@
 (function () {
   "use strict";
   var S = window.BreathSim, Live = window.BreathLive;
-  var INK = "#15212b", MUTED = "#5d605e", ACCENT = "#a63e2b", BLUE = "#205b90", LINE = "#d3d0c7", GRID = "#e6e1d5";
+  var INK = "#0b1e33", MUTED = "#586577", ACCENT = "#007a70", BLUE = "#2f5f9e", LINE = "#d8dde4", GRID = "#e9edf2";
   var SANS = '"IBM Plex Sans", Helvetica, Arial, sans-serif';
   var AIRWAY = ["resistance_cmh2o_s_l", "rohrer_k2", "compliance_l_cmh2o", "exp_resistance_ratio",
     "volume_resistance_slope", "braking_tau_s", "ventilation_heterogeneity"];
@@ -714,18 +714,18 @@
 
   function eventSpans(sim, beltShown) {
     var spans = [];
-    sim.sighWindows.forEach(function (w) { spans.push({ a: w[0], b: w[1], fill: "rgba(166,62,43,0.07)", label: "Sigh", color: ACCENT }); });
-    sim.holdWindows.forEach(function (w) { spans.push({ a: w[0], b: w[1], fill: "rgba(32,91,144,0.09)", label: "Breath hold", color: BLUE }); });
-    (sim.obstructiveWindows || []).forEach(function (w) { spans.push({ a: w[0], b: w[1], fill: "rgba(32,91,144,0.14)", label: "Obstructive apnoea", color: BLUE }); });
-    sim.swallowWindows.forEach(function (w) { spans.push({ a: w[0], b: w[1], fill: "rgba(21,33,43,0.10)", label: "Swallow", color: INK }); });
+    sim.sighWindows.forEach(function (w) { spans.push({ a: w[0], b: w[1], fill: "rgba(0,122,112,0.07)", label: "Sigh", color: ACCENT }); });
+    sim.holdWindows.forEach(function (w) { spans.push({ a: w[0], b: w[1], fill: "rgba(47,95,158,0.09)", label: "Breath hold", color: BLUE }); });
+    (sim.obstructiveWindows || []).forEach(function (w) { spans.push({ a: w[0], b: w[1], fill: "rgba(47,95,158,0.14)", label: "Obstructive apnoea", color: BLUE }); });
+    sim.swallowWindows.forEach(function (w) { spans.push({ a: w[0], b: w[1], fill: "rgba(11,30,51,0.10)", label: "Swallow", color: INK }); });
     if (beltShown) {
-      sim.looseWindows.forEach(function (w) { spans.push({ a: w[0], b: w[1], fill: "rgba(21,33,43,0.07)", label: "Loose strap", color: INK }); });
+      sim.looseWindows.forEach(function (w) { spans.push({ a: w[0], b: w[1], fill: "rgba(11,30,51,0.07)", label: "Loose strap", color: INK }); });
       var start = -1, labelled = false;
       for (var i = 0; i <= sim.n; i++) {
         var c = i < sim.n && sim.clipped[i];
         if (c && start < 0) start = i;
         if (!c && start >= 0) {
-          spans.push({ a: start / sim.fs, b: i / sim.fs, fill: "rgba(166,62,43,0.16)", label: labelled ? null : "Belt clipped", color: ACCENT });
+          spans.push({ a: start / sim.fs, b: i / sim.fs, fill: "rgba(0,122,112,0.16)", label: labelled ? null : "Belt clipped", color: ACCENT });
           labelled = true; start = -1;
         }
       }
@@ -898,7 +898,7 @@
     ctx.strokeStyle = LINE;
     ctx.beginPath(); ctx.moveTo(box.l, box.t); ctx.lineTo(box.l, box.b); ctx.lineTo(box.r, box.b); ctx.stroke();
     if (yr[0] < 0 && yr[1] > 0) {
-      ctx.strokeStyle = "#b9b7af"; ctx.setLineDash([3, 3]);
+      ctx.strokeStyle = "#b4bcc7"; ctx.setLineDash([3, 3]);
       ctx.beginPath(); ctx.moveTo(box.l, Y(0)); ctx.lineTo(box.r, Y(0)); ctx.stroke(); ctx.setLineDash([]);
     }
     ctx.textAlign = "center"; ctx.fillStyle = MUTED; ctx.fillText(xLabel, (box.l + box.r) / 2, H - 6);

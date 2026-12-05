@@ -3,8 +3,8 @@
 (function () {
   "use strict";
 
-  var INK = "#15212b", MUTED = "#5d605e", ACCENT = "#a63e2b", BLUE = "#205b90";
-  var LINE = "#d3d0c7", GRID = "#e7e3d9";
+  var INK = "#0b1e33", MUTED = "#586577", ACCENT = "#007a70", BLUE = "#2f5f9e";
+  var LINE = "#d8dde4", GRID = "#e9edf2";
   var SANS = '"IBM Plex Sans", Helvetica, Arial, sans-serif';
   var N_DRAWS = 48;
   var PB_DRY = 713.0, BETA_CO2 = 0.0055;
@@ -768,7 +768,7 @@
         var on = c < n && cm[c];
         if (on && start < 0) start = c;
         if (!on && start >= 0) {
-          ctx.fillStyle = "rgba(166,62,43,0.09)";
+          ctx.fillStyle = "rgba(0,122,112,0.09)";
           ctx.fillRect(X(start), top, Math.max(1.5, X(c - 1) - X(start)), plotH);
           if (!labelled) {
             ctx.fillStyle = ACCENT; ctx.font = "11.5px " + SANS;
@@ -833,7 +833,7 @@
 
       // 90% credible band + median (whenever channel is projected or partially rescued).
       if (st.env && (!st.obs || st.clipped)) {
-        ctx.fillStyle = "rgba(32, 91, 144, 0.20)";
+        ctx.fillStyle = "rgba(47,95,158, 0.20)";
         ctx.beginPath();
         for (i = 0; i < n; i++) { if (i) ctx.lineTo(X(i), Y(st.env.p95[i])); else ctx.moveTo(X(i), Y(st.env.p95[i])); }
         for (i = n - 1; i >= 0; i--) ctx.lineTo(X(i), Y(st.env.p05[i]));
