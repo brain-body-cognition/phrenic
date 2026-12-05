@@ -2,9 +2,19 @@
 
 `phrenic` models breathing in the forward direction: it starts from one underlying physiological trajectory and generates paired recordings across airway, chest-wall, cardiac, and neuroimaging sensors on shared clocks. Known breath timing, volume, and mechanical state make it clear which waveform features come from the body and which come from measurement hardware.
 
-Whole-body engines such as Pulse and BioGears target clinical haemodynamics in C++, while psychophysiology tools such as NeuroKit2 generate simple periodic waveforms without lung mechanics or scanner physics. `phrenic` sits between them: pure NumPy and SciPy code that runs a two-minute multi-sensor recording in about 200 ms, linking a quiet-rest mechanical lung to airway, belt, cardiac, MEG, and fMRI outputs.
-
 This page covers the structure of the simulator and the mechanisms it models. You can also try the [interactive breathing simulator](https://brain-body-cognition.github.io/phrenic/) in a browser, or work through [Simulating lung mechanics and coupled breathing sensors](tutorials/lung-mechanics-and-sensors.md). For recovering breathing from recorded fMRI, MEG, ECG, belts, or spirometry, see the sister package [`neuroresp`](https://github.com/brain-body-cognition/neuroresp).
+
+## Where `phrenic` fits
+
+`phrenic` runs a two-minute multi-sensor recording in pure NumPy and SciPy in roughly 200 ms, linking spontaneous lung and chest-wall mechanics to coupled airway, wearable, cardiac, MEG, and fMRI signals plus inverse inference and an open browser companion.
+
+| Capability | `phrenic` | Clinical / ICU engines (e.g. Pulse, BioGears, SIMSPIRE) | Signal generators (e.g. NeuroKit2) | Anatomy & ventilator apps |
+| :--- | :--- | :--- | :--- | :--- |
+| Spontaneous lung, chest-wall & CO₂ physics | Yes | Strong | No (periodic templates) | Varies |
+| Coupled wearable, cardiac & MRI/MEG sensors + artefacts | Yes | Limited (clinical monitors) | Partial (no mechanics or MRI/MEG) | No |
+| Fast pure-Python batch runs & SBI / cross-sensor replay | Yes | Heavy (C++ / clinical focus) | Forward signals only | No |
+| Free interactive browser companion | Yes | Rare | No | Paid / closed apps |
+| ICU mechanical ventilation & full haemodynamics | Out of scope | Strong | No | Strong (ventilator apps) |
 
 ---
 

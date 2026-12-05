@@ -19,6 +19,8 @@
 
 `phrenic` models a breathing human in pure NumPy and SciPy and projects one shared physiological trajectory simultaneously onto airway, chest-wall, cardiac, and neuroimaging sensors.
 
+Existing tools split across separate worlds: whole-body engines such as Pulse, BioGears, and SIMSPIRE target clinical haemodynamics and ICU ventilation; psychophysiology generators such as NeuroKit2 synthesize periodic template waves without lung mechanics or scanner physics; and 3D anatomy apps are closed teaching tools with no reproducible Python API. `phrenic` bridges spontaneous respiratory mechanics, realistic multi-sensor physics and artefacts, cross-sensor replay and simulation-based inference, and an open browser companion in one lightweight package (leaving ICU mechanical ventilation and full clinical haemodynamics to dedicated clinical engines).
+
 - **Lung and chest-wall mechanics:** One- and two-unit nonlinear Rohrer-RC lung mechanics with post-inspiratory braking, dynamic hyperinflation, Konno-Mead ribcage-abdomen phase lag, and 13 named resting, airway-narrowing, restrictive, ageing, and sleep presets.
 - **Typed SBI pipeline & pluggable sensors:** Explicit `Physiology`, `Protocol`, `Hardware`, and `PhysiologicalState` separation, selective and custom sensor adapters (`register_sensor`, `render_sensors`), parallel `simulate_batch()`, age-blind and demographic priors (`BlindPrior`, `NormativePrior`, `clinical_deviant`), and a lightweight SciPy `SimulationPosterior`.
 - **Closed-loop CO₂ & experimental perturbations:** Optional breath-by-breath two-pool CO₂ chemoreflex feedback, inhaled CO₂ blocks, active expiratory hold shaping, causal cue-coupled breath timing, and arterial-stiffness scaling on finger PPG.
