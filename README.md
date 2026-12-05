@@ -6,6 +6,16 @@
   <strong>Mechanistic modelling of human breathing across physiological sensors.</strong>
 </p>
 
+<p align="center">
+  <a href="https://brain-body-cognition.github.io/phrenic/">Interactive Simulator</a> ·
+  <a href="https://brain-body-cognition.github.io/phrenic/docs/">Documentation</a> ·
+  <a href="docs/model.md">Model &amp; Calibration</a> ·
+  <a href="https://github.com/brain-body-cognition/neuroresp">neuroresp (Sister Package)</a>
+</p>
+
+> [!NOTE]
+> **Sister package (measuring and denoising real recordings):** `phrenic` works forward from lung and chest-wall physiology to coupled sensor signals. To recover breathing from real fMRI, MEG, ECG, belts, or spirometry and clean neuroimaging scans, see [**`neuroresp`**](https://github.com/brain-body-cognition/neuroresp) and its [**interactive respiratory motion explainer**](https://brain-body-cognition.github.io/neuroresp/explainers/respiratory-motion/).
+
 `phrenic` models a breathing human in pure NumPy and SciPy and projects one shared physiological trajectory simultaneously onto airway, chest-wall, cardiac, and neuroimaging sensors.
 
 - **Lung and chest-wall mechanics:** One- and two-unit nonlinear Rohrer-RC lung mechanics with post-inspiratory braking, dynamic hyperinflation, Konno-Mead ribcage-abdomen phase lag, and 13 named resting, airway-narrowing, restrictive, ageing, and sleep presets.
