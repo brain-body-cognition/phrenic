@@ -82,6 +82,8 @@ env = replay_sensor_array(sim["ac_belt"], fs=sim["fs"], source="belt", age=42, s
 
 ## Documentation
 
+The documentation site is at [brain-body-cognition.github.io/phrenic/docs](https://brain-body-cognition.github.io/phrenic/docs/).
+
 - [Model & Calibration](docs/model.md): architecture, lung and chest-wall equations, physiological parameter map, 30-adult quiet-rest validation figures, and sensor calibration status.
 - [Interactive breathing simulator](https://brain-body-cognition.github.io/phrenic/): browser-based version of the lung and sensor core.
 

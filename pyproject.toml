@@ -43,7 +43,7 @@ dependencies = [
 Homepage = "https://brain-body-cognition.github.io/phrenic/"
 Repository = "https://github.com/brain-body-cognition/phrenic"
 Issues = "https://github.com/brain-body-cognition/phrenic/issues"
-Documentation = "https://brain-body-cognition.github.io/phrenic/model/"
+Documentation = "https://brain-body-cognition.github.io/phrenic/docs/"
 
 [project.optional-dependencies]
 dev = ["pytest>=8.0", "ruff>=0.5"]
