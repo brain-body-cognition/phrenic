@@ -7,6 +7,11 @@
 </p>
 
 <p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-0d9488.svg" alt="License: MIT"></a>
+  <img src="https://img.shields.io/badge/python-3.11%2B-1e293b.svg" alt="Python 3.11+">
+</p>
+
+<p align="center">
   <a href="https://brain-body-cognition.github.io/phrenic/">Interactive Simulator</a> ·
   <a href="https://brain-body-cognition.github.io/phrenic/docs/">Documentation</a> ·
   <a href="docs/model.md">Model &amp; Calibration</a> ·
@@ -14,94 +19,118 @@
   <a href="https://github.com/brain-body-cognition/neuroresp">neuroresp (Sister Package)</a>
 </p>
 
+---
+
 > [!NOTE]
-> **Sister package (measuring and denoising real recordings):** `phrenic` works forward from lung and chest-wall physiology to coupled sensor signals. To recover breathing from real fMRI, MEG, ECG, belts, or spirometry and clean neuroimaging scans, see [**`neuroresp`**](https://github.com/brain-body-cognition/neuroresp) and its [**interactive respiratory motion explainer**](https://brain-body-cognition.github.io/neuroresp/explainers/respiratory-motion/).
+> **Sister package (measuring and denoising real recordings):** `phrenic` works forward from lung and chest-wall physiology to coupled sensor signals. To recover breathing from real fMRI, MEG, ECG, belts, or spirometry and clean brain scans, see [**`neuroresp`**](https://github.com/brain-body-cognition/neuroresp) and its [**interactive respiratory motion explainer**](https://brain-body-cognition.github.io/neuroresp/explainers/respiratory-motion/).
 
-`phrenic` models a breathing human in pure NumPy and SciPy and projects one shared physiological trajectory simultaneously onto airway, chest-wall, cardiac, and neuroimaging sensors.
+`phrenic` is a Python package and browser simulator for modelling human breathing—from the mechanics of the lungs and chest wall out to the signals recorded by real lab, wearable, and brain-imaging hardware.
 
-Existing tools split across separate worlds: whole-body engines such as Pulse, BioGears, and SIMSPIRE target clinical haemodynamics and ICU ventilation; psychophysiology generators such as NeuroKit2 synthesize periodic template waves without lung mechanics or scanner physics; and 3D anatomy apps are closed teaching tools with no reproducible Python API. `phrenic` bridges spontaneous respiratory mechanics, realistic multi-sensor physics and artefacts, cross-sensor replay and simulation-based inference, and an open browser companion in one lightweight package (leaving ICU mechanical ventilation and full clinical haemodynamics to dedicated clinical engines).
+- **Generate paired multi-sensor ground truth:** Simulate one breathing person and record airway flow, breathing belts, exhaled CO₂, ECG, finger pulse, MEG head motion, and MRI signals on the same clock—including real hardware problems like clipped belts, loose straps, ectopic beats, and slow MRI sampling.
+- **Bridge sensors you recorded to sensors you did not:** Feed in a real belt, airflow, capnogram, or ECG trace to predict the missing sensors with uncertainty bands, or run fast batch simulations to infer hidden breathing parameters from imperfect recordings.
+- **Explore respiratory physics interactively:** Test quiet rest, narrowed airways, stiff lungs, ageing, and sleep breathing live in the free browser companion with 3D anatomy, cutaway views, and coupled waveforms.
 
-- **Lung and chest-wall mechanics:** One- and two-unit nonlinear Rohrer-RC lung mechanics with post-inspiratory braking, dynamic hyperinflation, Konno-Mead ribcage-abdomen phase lag, and 13 named resting, airway-narrowing, restrictive, ageing, and sleep presets.
-- **Typed SBI pipeline & pluggable sensors:** Explicit `Physiology`, `Protocol`, `Hardware`, and `PhysiologicalState` separation, selective and custom sensor adapters (`register_sensor`, `render_sensors`), parallel `simulate_batch()`, age-blind and demographic priors (`BlindPrior`, `NormativePrior`, `clinical_deviant`), and a lightweight SciPy `SimulationPosterior`.
-- **Closed-loop CO₂ & experimental perturbations:** Optional breath-by-breath two-pool CO₂ chemoreflex feedback, inhaled CO₂ blocks, active expiratory hold shaping, causal cue-coupled breath timing, and arterial-stiffness scaling on finger PPG.
-- **Coupled multi-sensor forward models:** Calibrated airway flow, quadratic nasal cannula pressure with oral leak, branched dead-space capnography, thermal thermistor lag, dual DC RIP, AC scanner belt (with rail clipping and loose-strap freezes), thoracic impedance, QRS-modulated ECG, finger PPG with pulsus paradoxus, MEG head-coil nodding, sub-TR and whole-volume MRI B0 shifts, and two-pool CO₂ BOLD waves.
-- **Cross-sensor replay:** Anchor the breathing clock to one recorded sensor (airflow, belt, dual RIP, capnogram, or ECG) and generate 5th–95th percentile envelopes across the unobserved sensors, with optional demographic lifespan priors.
-- **Interactive browser companion:** Explore the same mechanics live with 3D anatomy, 2D cutaway, and bell-jar views in the [interactive breathing simulator](https://brain-body-cognition.github.io/phrenic/).
+Everything runs in pure NumPy and SciPy with no external binaries, generating a two-minute multi-sensor recording in roughly 200 ms.
 
 ![Interactive browser simulator across 13 resting, airway-narrowing, stiff-lung, and sleep states](docs/figures/readme_simulator_live.gif)
 
 *Live browser companion to `phrenic` across resting, airway-narrowing, stiff-lung, and sleep regimes.*
 
----
+## Workflows at a glance
+
+| Goal | Entry point | What it does |
+| :--- | :--- | :--- |
+| **Explore or teach live in a browser** | [Interactive simulator](https://brain-body-cognition.github.io/phrenic/) | Adjust breathing rate, airway resistance, lung stiffness, and posture with live 3D anatomy and waveforms |
+| **Generate coupled synthetic recordings** | `phrenic simulate` / `simulate()` | Produce paired airway, belt, cardiac, MEG, and MRI traces with known ground truth and optional hardware artefacts |
+| **Predict missing sensors from one recording** | `phrenic replay` / `replay_sensor_array()` | Anchor the breathing clock to a real belt, airflow, capnogram, or ECG trace and draw 90% envelopes for unobserved sensors |
+| **Test perturbations, clinical regimes, or custom sensors** | `Protocol`, `clinical_deviant()`, `register_sensor()` | Add sighs, breath holds, inhaled CO₂ blocks, task cues, clinical parameter profiles, or your own sensor model |
+| **Infer hidden physiology from waveforms** | `simulate_batch()` + `SimulationPosterior` | Build age-blind simulation banks, check calibration, and estimate latent breathing parameters with missing-sensor support |
 
 ## Install
+
+Requires Python 3.11 or newer. Core dependencies are `numpy`, `scipy`, `pandas`, and `matplotlib`.
 
 ```sh
 python -m pip install phrenic
 ```
 
-`phrenic` requires Python 3.11+ and depends only on `numpy`, `scipy`, `pandas`, and `matplotlib`.
+---
 
-## Quickstart
+## Simulate coupled sensors from one breathing body
 
-### Command line
+Different breathing sensors rarely agree on the same person. A spirometer measures air moving at the mouth, a scanner belt drifts or clips on a deep sigh, a capnogram lags behind airflow by a couple of seconds, and slow fMRI scans alias fast breaths. Because `phrenic` drives every sensor from the same underlying lungs, chest wall, blood gas, and heartbeat clock, you can separate real physiological changes from measurement distortion.
 
 ```sh
-# List all 13 named physiological and sleep presets
+# List all 13 built-in resting, airway-narrowing, restrictive, ageing, and sleep presets
 phrenic presets
 
-# Generate coupled recordings with a sigh, a peak breath hold, rail clipping, and a loose strap
+# Simulate coupled signals with a sigh, a 6 s peak hold, belt clipping, and a loose strap
 phrenic simulate --out demo --preset quiet_rest --duration-s 90 \
   --sigh-times 18 --hold 42:6 --hold-phase peak \
   --belt-clip-quantile 0.92 --loose 68:5
-
-# Moderate resting bronchoconstriction (lower tPTEF/Te, shark-fin capnogram, dynamic hyperinflation)
-phrenic simulate --out demo-narrow --preset moderate_bronchoconstriction --duration-s 90
-
-# Project a recorded belt or airflow file across unobserved sensors with 90% envelopes
-phrenic replay demo/flow.csv --source airflow --fs 100 --age 35 --sex female --out demo-replay
 ```
 
 ![Five coupled sensor views of the same simulated breaths](docs/figures/readme_simulator_coupled.png)
 
-*Five coupled sensor views of one simulated breathing trace: airway flow, DC RIP vs. AC scanner belt (clipping at the sigh, decaying during the 6 s peak hold, and freezing during a loose-strap window), nasal cannula pressure, sub-TR vs. whole-volume MRI sampling, and chest ECG.*
+*Five views of the same simulated breaths: airway flow, DC chest/abdomen belts versus a high-pass AC scanner belt (clipping on the sigh, decaying during the hold, and freezing during a loose strap), nasal pressure, fast versus slow MRI sampling, and chest ECG.*
 
-### Python API
+In Python, you can pick only the sensors you care about by separating the person's biology (`Physiology`), the experiment (`Protocol`), and the recording setup (`Hardware`):
 
 ```python
-from phrenic import (
-    BlindPrior,
-    Hardware,
-    Physiology,
-    Protocol,
-    clinical_deviant,
-    simulate,
-    simulate_respiration,
-    simulate_sensors_from_flow,
-    simulate_two_pool_co2,
-    replay_sensor_array,
-)
+from phrenic import Hardware, Physiology, Protocol, simulate
 
-# 1. Typed forward simulation selecting only the sensors you need
-phys = Physiology.from_preset("quiet_rest", rate_bpm=14.0, chemo_gain=0.04)
-prot = Protocol(duration_s=90.0, fs=50.0, sigh_times_s=(25.0,))
-hw = Hardware(sensors=("ac_belt", "capnogram", "mri_b0", "bold"), belt_clip_quantile=0.92)
-sim = simulate(phys, prot, hw, seed=1)
+person = Physiology.from_preset("quiet_rest", rate_bpm=14.0, chemo_gain=0.04)
+protocol = Protocol(duration_s=90.0, fs=50.0, sigh_times_s=(25.0,))
+hardware = Hardware(sensors=("ac_belt", "capnogram", "mri_b0", "bold"), belt_clip_quantile=0.92)
 
-# 2. Named clinical profiles and priors (age-blind or demographic)
-copd = clinical_deviant("copd", rate_bpm=18.0)
-prior_draws = BlindPrior().sample_batch(64, seed=0)
-
-# 3. Run recorded spirometry through the Konno-Mead chest wall and sensor models
-full = simulate_respiration(duration_s=90, preset="mild_bronchoconstriction", sigh_times_s=(25,))
-replayed = simulate_sensors_from_flow(full["flow_l_s"], fs=full["fs"], mri_tr_s=1.8)
-
-# 4. Two-pool alveolar and arterial CO2 kinetics -> delayed cortical BOLD
-gas = simulate_two_pool_co2(full["flow_l_s"], fs=full["fs"])
-
-# 5. Project one recorded sensor across unobserved sensors with 90% intervals
-env = replay_sensor_array(full["ac_belt"], fs=full["fs"], source="belt", age=42, sex="female")
+sim = simulate(person, protocol, hardware, seed=1)
 ```
+
+---
+
+## Translate across sensors and infer hidden physiology
+
+Most datasets only record one or two breathing channels—a belt in an MRI scanner, ECG in an MEG lab, or a nasal cannula in a sleep study. `phrenic` helps bridge those incompatible recordings in two ways:
+
+- **Cross-sensor replay:** Anchor the simulator to one real trace and generate 5th–95th percentile bands for the sensors that were never recorded, optionally conditioned on age, sex, height, and BMI.
+- **Simulation-based inference (SBI):** Sample realistic people from an age-free prior (`BlindPrior`) or demographic reference (`NormativePrior`), simulate batches in parallel, and infer hidden physiological traits with `SimulationPosterior`—or export clean NumPy arrays for a neural SBI backend.
+
+```sh
+# Predict unobserved sensors from a recorded airflow or belt file
+phrenic replay demo/flow.csv --source airflow --fs 100 --age 35 --sex female --out demo-replay
+```
+
+```python
+from phrenic import BlindPrior, clinical_deviant, replay_sensor_array, simulate_respiration
+
+# Cross-sensor replay in Python
+sim = simulate_respiration(duration_s=90, preset="quiet_rest", sigh_times_s=(25,))
+env = replay_sensor_array(sim["ac_belt"], fs=sim["fs"], source="belt", age=42, sex="female")
+
+# Built-in priors and named clinical profiles (easy to override for severity sweeps)
+draws = BlindPrior().sample_batch(64, seed=0)
+mild_copd = clinical_deviant("copd", rate_bpm=18.0)
+```
+
+See [SBI & Extensibility](docs/sbi-and-extensibility.md) for custom sensor registration, re-rendering the same breath trajectory at different MRI TRs or ECG sampling rates, and full `SimulationPosterior` walkthroughs.
+
+---
+
+## Where `phrenic` fits
+
+Breathing simulators usually fall into separate worlds that do not talk to each other. Whole-body clinical engines focus on ICU ventilators and full cardiovascular haemodynamics; psychophysiology signal generators create clean periodic templates without lung mechanics or scanner artefacts; and interactive 3D anatomy apps are closed teaching tools with no scriptable Python API.
+
+`phrenic` fills the gap in between for human breathing research, neuroimaging, wearable measurement, and teaching—while deliberately leaving mechanical ICU ventilation and full clinical haemodynamics to dedicated clinical engines.
+
+| Capability | `phrenic` | Clinical / ICU engines (e.g. Pulse, BioGears, SIMSPIRE) | Signal generators (e.g. NeuroKit2) | Anatomy & ventilator apps |
+| :--- | :--- | :--- | :--- | :--- |
+| Spontaneous lung, chest-wall & CO₂ physics | Yes | Strong | No (periodic templates) | Varies |
+| Coupled wearable, cardiac & MRI/MEG sensors + artefacts | Yes | Limited (clinical monitors) | Partial (no mechanics or MRI/MEG) | No |
+| Fast pure-Python batch runs & SBI / cross-sensor replay | Yes | Heavy (C++ / clinical focus) | Forward signals only | No |
+| Free interactive browser companion | Yes | Rare | No | Paid / closed apps |
+| ICU mechanical ventilation & full haemodynamics | Out of scope | Strong | No | Strong (ventilator apps) |
+
+---
 
 ## Working with `neuroresp`
 
