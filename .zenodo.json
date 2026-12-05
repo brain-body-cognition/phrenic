@@ -1,0 +1,20 @@
+{
+  "title": "phrenic: Mechanistic modelling of human breathing across physiological sensors",
+  "upload_type": "software",
+  "license": "MIT",
+  "creators": [
+    {
+      "name": "Lindsay, Shane",
+      "affiliation": "University of Hull"
+    }
+  ],
+  "keywords": [
+    "respiration",
+    "breathing",
+    "lung mechanics",
+    "physiology",
+    "capnography",
+    "respiratory inductance plethysmography",
+    "simulation"
+  ]
+}

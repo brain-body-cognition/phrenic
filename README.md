@@ -1,0 +1,101 @@
+# phrenic
+
+**Mechanistic modelling of human breathing across physiological sensors**
+
+`phrenic` models a breathing human in pure NumPy and SciPy and projects one shared physiological trajectory simultaneously onto airway, chest-wall, cardiac, and neuroimaging sensors.
+
+- **Lung and chest-wall mechanics:** One- and two-unit nonlinear Rohrer-RC lung mechanics with post-inspiratory braking, dynamic hyperinflation, Konno-Mead ribcage-abdomen phase lag, and 13 named resting, airway-narrowing, restrictive, ageing, and sleep presets.
+- **Coupled multi-sensor forward models:** Calibrated airway flow, quadratic nasal cannula pressure with oral leak, branched dead-space capnography, thermal thermistor lag, dual DC RIP, AC scanner belt (with rail clipping and loose-strap freezes), thoracic impedance, QRS-modulated ECG, finger PPG with pulsus paradoxus, MEG head-coil nodding, sub-TR and whole-volume MRI B0 shifts, and two-pool CO₂ BOLD waves.
+- **Cross-sensor replay:** Anchor the breathing clock to one recorded sensor (airflow, belt, dual RIP, capnogram, or ECG) and generate 5th–95th percentile envelopes across the unobserved sensors, with optional demographic lifespan priors.
+- **Interactive browser companion:** Explore the same mechanics live with 3D anatomy, 2D cutaway, and bell-jar views in the [interactive breathing simulator](https://brain-body-cognition.github.io/phrenic/).
+
+![Interactive browser simulator across 13 resting, airway-narrowing, stiff-lung, and sleep states](docs/figures/readme_simulator_live.gif)
+
+*Live browser companion to `phrenic` across resting, airway-narrowing, stiff-lung, and sleep regimes.*
+
+---
+
+## Install
+
+```sh
+python -m pip install phrenic
+```
+
+`phrenic` requires Python 3.11+ and depends only on `numpy`, `scipy`, `pandas`, and `matplotlib`.
+
+## Quickstart
+
+### Command line
+
+```sh
+# List all 13 named physiological and sleep presets
+phrenic presets
+
+# Generate coupled recordings with a sigh, a peak breath hold, rail clipping, and a loose strap
+phrenic simulate --out demo --preset quiet_rest --duration-s 90 \
+  --sigh-times 18 --hold 42:6 --hold-phase peak \
+  --belt-clip-quantile 0.92 --loose 68:5
+
+# Moderate resting bronchoconstriction (lower tPTEF/Te, shark-fin capnogram, dynamic hyperinflation)
+phrenic simulate --out demo-narrow --preset moderate_bronchoconstriction --duration-s 90
+
+# Project a recorded belt or airflow file across unobserved sensors with 90% envelopes
+phrenic replay demo/flow.csv --source airflow --fs 100 --age 35 --sex female --out demo-replay
+```
+
+![Five coupled sensor views of the same simulated breaths](docs/figures/readme_simulator_coupled.png)
+
+*Five coupled sensor views of one simulated breathing trace: airway flow, DC RIP vs. AC scanner belt (clipping at the sigh, decaying during the 6 s peak hold, and freezing during a loose-strap window), nasal cannula pressure, sub-TR vs. whole-volume MRI sampling, and chest ECG.*
+
+### Python API
+
+```python
+from phrenic import (
+    simulate_respiration,
+    simulate_sensors_from_flow,
+    simulate_two_pool_co2,
+    replay_sensor_array,
+    solve_lung_mechanics,
+)
+
+# 1. Forward multi-sensor simulation from a named preset
+sim = simulate_respiration(
+    duration_s=90,
+    preset="mild_bronchoconstriction",
+    sigh_times_s=(25,),
+    belt_clip_quantile=0.92,
+)
+
+# 2. Run recorded spirometry through the Konno-Mead chest wall and sensor models
+replayed = simulate_sensors_from_flow(sim["flow_l_s"], fs=sim["fs"], mri_tr_s=1.8)
+
+# 3. Two-pool alveolar and arterial CO2 kinetics -> delayed cortical BOLD
+gas = simulate_two_pool_co2(sim["flow_l_s"], fs=sim["fs"])
+
+# 4. Project one recorded sensor across unobserved sensors with 90% intervals
+env = replay_sensor_array(sim["ac_belt"], fs=sim["fs"], source="belt", age=42, sex="female")
+```
+
+## Working with `neuroresp`
+
+`phrenic` is the sister package to [`neuroresp`](https://github.com/brain-body-cognition/neuroresp). `phrenic` runs forward from respiratory physiology to coupled sensor signals; `neuroresp` works backwards from recorded fMRI, MEG, ECG, belts, and airflow to recover breathing and clean neuroimaging scans. The CSV, BIDS-physio TSV/JSON, and NPZ files written by `phrenic simulate` plug directly into `neuroresp airflow`, `neuroresp belt`, `neuroresp meg`, and `neuroresp fuse`.
+
+## Documentation
+
+- [Model & Calibration](docs/model.md): architecture, lung and chest-wall equations, physiological parameter map, 30-adult quiet-rest validation figures, and sensor calibration status.
+- [Interactive breathing simulator](https://brain-body-cognition.github.io/phrenic/): browser-based version of the lung and sensor core.
+
+## References
+
+- Albanese, A., Cheng, L., Ursino, M., & Chbat, N. W. (2016). An integrated mathematical model of the human cardiopulmonary system: model development. *American Journal of Physiology-Heart and Circulatory Physiology*, 310(7), H899–H921. https://doi.org/10.1152/ajpheart.00230.2014
+- Bates, J. H. T. (2009). *Lung Mechanics: An Inverse Modeling Approach*. Cambridge University Press. https://doi.org/10.1017/CBO9780511627156
+- Birn, R. M., Smith, M. A., Jones, T. B., & Bandettini, P. A. (2008). The respiration response function: The temporal dynamics of fMRI signal fluctuations related to changes in respiration. *NeuroImage*, 40(2), 644–654. https://doi.org/10.1016/j.neuroimage.2007.11.059
+- Charlton, P. H., Bonnici, T., Tarassenko, L., Clifton, D. A., Beale, R., & Watkinson, P. J. (2017). Extraction of respiratory signals from the electrocardiogram and photoplethysmogram: technical and physiological determinants. *Physiological Measurement*, 38(5), 669–690. https://doi.org/10.1088/1361-6579/aa670e
+- Konno, K., & Mead, J. (1967). Measurement of the separate volume changes of rib cage and abdomen during breathing. *Journal of Applied Physiology*, 22(3), 407–422. https://doi.org/10.1152/jappl.1967.22.3.407
+- Otis, A. B., McKerrow, C. B., Bartlett, R. A., Mead, J., McIlroy, M. B., Selverstone, N. J., & Radford, E. P. (1956). Mechanical factors in distribution of pulmonary ventilation. *Journal of Applied Physiology*, 8(4), 427–443. https://doi.org/10.1152/jappl.1956.8.4.427
+- Power, J. D., Lynch, C. J., Silver, B. M., Dubin, M. J., Martin, A., & Jones, R. M. (2019). Distinctions among real and apparent respiratory motions in human fMRI data. *NeuroImage*, 201, 116041. https://doi.org/10.1016/j.neuroimage.2019.116041
+- Raj, D., Anderson, A. W., & Gore, J. C. (2001). Respiratory effects in human functional magnetic resonance imaging due to bulk susceptibility changes. *Physics in Medicine and Biology*, 46(12), 3331–3340. https://doi.org/10.1088/0031-9155/46/12/318
+
+## Citation and licence
+
+MIT Licence (see [LICENSE](LICENSE)). Citation metadata is provided in [CITATION.cff](CITATION.cff).

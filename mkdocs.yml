@@ -1,0 +1,14 @@
+site_name: phrenic
+site_description: Mechanistic lung, chest-wall, and multi-sensor modelling of human breathing in Python
+repo_url: https://github.com/brain-body-cognition/phrenic
+theme:
+  name: material
+  palette:
+    - scheme: default
+      primary: teal
+      accent: cyan
+nav:
+  - Overview: index.md
+  - Model & Calibration: model.md
+  - Tutorials:
+      - Lung mechanics and sensors: tutorials/lung-mechanics-and-sensors.md

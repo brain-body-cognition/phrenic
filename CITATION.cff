@@ -1,0 +1,12 @@
+cff-version: "1.2.0"
+message: "Please cite phrenic when using the software in research."
+type: software
+title: phrenic
+version: "0.1.0"
+authors:
+  - family-names: Lindsay
+    given-names: Shane
+    affiliation: University of Hull
+abstract: "Pure-Python mechanistic model of human quiet-rest breathing, two-compartment chest-wall mechanics, gas exchange, and coupled airway, wearable, cardiac, and neuroimaging sensors."
+license: MIT
+repository-code: "https://github.com/brain-body-cognition/phrenic"

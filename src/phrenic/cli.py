@@ -1,0 +1,332 @@
+"""Command-line interface for phrenic (simulate, presets, replay)."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+from . import __version__
+from .api import simulate_respiration
+from .plot import save_simulation_figure
+from .presets import MECHANICS_PRESETS
+from .replay import _SOURCES as _REPLAY_SOURCES
+from .replay import replay_sensor_array
+
+
+def _interval(value: str) -> tuple[float, float]:
+    try:
+        start, duration = value.split(":")
+        return float(start), float(duration)
+    except ValueError:
+        raise argparse.ArgumentTypeError("expected START:DURATION in seconds") from None
+
+
+def _sigh_times(value: str) -> tuple[float, ...]:
+    try:
+        return tuple(float(token) for token in value.split(","))
+    except ValueError:
+        raise argparse.ArgumentTypeError("expected comma-separated sigh times in seconds") from None
+
+
+def _build_simulate_parser(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--out", type=Path, required=True, help="Directory for the simulated recordings")
+    parser.add_argument("--model", choices=("analytic", "mechanics"), default=None,
+                        help="Waveform engine: analytic lobes (default) or nonlinear RC + Konno-Mead mechanics")
+    parser.add_argument("--preset", choices=tuple(MECHANICS_PRESETS), default=None,
+                        help="Named physiology, lung-mechanics, or sleep preset (implies --model mechanics)")
+    parser.add_argument("--resistance", dest="resistance_cmh2o_s_l", type=float, default=None,
+                        help="Inspiratory linear airway resistance R1 in cmH2O*s/L (mechanics model)")
+    parser.add_argument("--rohrer-k2", type=float, default=None,
+                        help="Quadratic Rohrer resistance R2 in cmH2O*s^2/L^2 (mechanics model)")
+    parser.add_argument("--compliance", dest="compliance_l_cmh2o", type=float, default=None,
+                        help="Respiratory system compliance C in L/cmH2O (mechanics model)")
+    parser.add_argument("--exp-resistance-ratio", type=float, default=None,
+                        help="Expiratory-to-inspiratory resistance ratio R_exp/R_insp (mechanics model)")
+    parser.add_argument("--volume-resistance-slope", type=float, default=None,
+                        help="Inverse-volume resistance gain near FRC for bronchoconstriction (mechanics model)")
+    parser.add_argument("--insp-drive-exp", type=float, default=None,
+                        help="Inspiratory drive shape exponent controlling tPTIF/Ti and plateau flatness (mechanics model)")
+    parser.add_argument("--braking-tau-s", type=float, default=None,
+                        help="Post-inspiratory muscle relaxation time constant in s (mechanics model)")
+    parser.add_argument("--ventilation-heterogeneity", type=float, default=None,
+                        help="Two-unit parallel lung heterogeneity in [0, 1) for shark-fin capnography (mechanics model)")
+    parser.add_argument("--capno-delay-s", type=float, default=2.0,
+                        help="Sidestream capnography tubing transport delay in s (0 for mainstream)")
+    parser.add_argument("--dead-space-l", type=float, default=0.15,
+                        help="Anatomical dead space volume in litres for capnogram washout")
+    parser.add_argument("--etco2-mmhg", type=float, default=38.0,
+                        help="Baseline end-tidal CO2 plateau level in mmHg")
+    parser.add_argument("--oral-leak-frac", type=float, default=0.0,
+                        help="Fraction of airflow routed through the mouth [0, 1], attenuating nasal cannula pressure")
+    parser.add_argument("--thermistor-tau-s", type=float, default=0.70,
+                        help="Sleep-lab nasal/oral thermistor thermal lag in seconds")
+    parser.add_argument("--peak-pmus", dest="peak_pmus_cmh2o", type=float, default=None,
+                        help="Fixed baseline peak P_mus in cmH2O; overrides vt_l calibration (mechanics model)")
+    parser.add_argument("--rc-fraction", type=float, default=None,
+                        help="Ribcage share of total chest-wall volume (mechanics model)")
+    parser.add_argument("--rc-ab-lag-s", type=float, default=None,
+                        help="Ribcage lead relative to abdomen in seconds (mechanics model)")
+    parser.add_argument("--ar1-phi", type=float, default=None,
+                        help="Breath-to-breath timing AR(1) persistence in [0, 1) (mechanics model)")
+    parser.add_argument("--ar1-phi-depth", type=float, default=None,
+                        help="Breath-to-breath depth AR(1) persistence in [0, 1) (defaults to preset or --ar1-phi)")
+    parser.add_argument("--drift-amp-frac", type=float, default=None,
+                        help="Minute-scale slow ventilation drift fraction (mechanics model)")
+    parser.add_argument("--post-sigh-pause-s", type=float, default=None,
+                        help="Extra post-sigh expiratory pause in seconds (mechanics model)")
+    parser.add_argument("--post-sigh-scale", type=float, default=None,
+                        help="Drive scale applied to the recovery breath after a sigh (mechanics model)")
+    parser.add_argument("--periodic-cycle-s", type=float, default=None,
+                        help="Cheyne-Stokes waxing-waning cycle period in seconds (mechanics model)")
+    parser.add_argument("--periodic-apnoea-frac", type=float, default=None,
+                        help="Central apnoea fraction of each periodic cycle (mechanics model)")
+    parser.add_argument("--obstructive", dest="obstructive_intervals_s", type=_interval, action="append",
+                        metavar="START:DURATION", help="Obstructive apnoea window in seconds (repeatable, mechanics model)")
+    parser.add_argument("--swallow-times", dest="swallow_times_s", type=_sigh_times, default=(),
+                        help="Comma-separated swallow times in seconds causing ~0.6 s glottic pauses (mechanics model)")
+    parser.add_argument("--duration-s", type=float, default=180., help="Recording length in seconds")
+    parser.add_argument("--fs", type=float, default=100., help="Airway and belt sampling frequency in Hz")
+    parser.add_argument("--rate-bpm", type=float, default=None, help="Mean breathing rate in breaths/min (default 14 or preset)")
+    parser.add_argument("--rate-sd-bpm", type=float, default=None, help="Between-breath rate SD (default 1 or preset)")
+    parser.add_argument("--duty-cycle", type=float, default=.40, help="Active inspiratory fraction")
+    parser.add_argument("--inh-pause-s", type=float, default=.15, help="End-inspiratory pause in seconds")
+    parser.add_argument("--exp-pause-s", type=float, default=.40, help="End-expiratory pause in seconds")
+    parser.add_argument("--vt-l", type=float, default=None, help="Mean tidal volume in litres (default 0.50 or preset)")
+    parser.add_argument("--vt-cv", type=float, default=None, help="Tidal volume coefficient of variation (default 0.08 or preset)")
+    parser.add_argument("--sigh-times", dest="sigh_times_s", type=_sigh_times, default=(),
+                        help="Comma-separated times selecting breaths to deepen")
+    parser.add_argument("--sigh-scale", type=float, default=2.2, help="Sigh depth multiplier")
+    parser.add_argument("--hold", dest="hold_intervals_s", type=_interval, action="append",
+                        metavar="START:DURATION", help="Hold window in seconds (repeatable)")
+    parser.add_argument("--hold-phase", choices=("trough", "peak"), default="trough")
+    parser.add_argument("--ac-highpass-hz", type=float, default=.05, help="AC belt high-pass cutoff")
+    parser.add_argument("--belt-clip-quantile", type=float, help="Clip the AC belt at this quantile")
+    parser.add_argument("--loose", dest="loose_intervals_s", type=_interval, action="append",
+                        metavar="START:DURATION", help="Freeze the AC belt in this window (repeatable)")
+    parser.add_argument("--motion", dest="motion_intervals_s", type=_interval, action="append",
+                        metavar="START:DURATION", help="Head fidget/movement window hitting MRI, MEG, PPG, and impedance (repeatable)")
+    parser.add_argument("--mri-tr-s", type=float, default=1.5, help="Volume repetition time in seconds")
+    parser.add_argument("--mri-shots-per-tr", type=int, default=8, help="Shot samples per volume")
+    parser.add_argument("--mri-pe-scale", dest="mri_pe_scale_mm_per_l", type=float, default=1.2,
+                        help="Phase-encoding displacement in mm per litre")
+    parser.add_argument("--mri-polarity", type=int, choices=(-1, 1), default=1)
+    parser.add_argument("--ecg-fs", type=float, default=500., help="ECG sampling frequency in Hz")
+    parser.add_argument("--heart-rate-bpm", type=float, default=68., help="Baseline heart rate in beats/min")
+    parser.add_argument("--ectopic-rate-per-min", type=float, default=0.0,
+                        help="Premature beat rate per minute of eligible rhythm (default 0)")
+    parser.add_argument("--rsa-amp-bpm", type=float, default=None, help="Breath-linked heart rate amplitude (default 3 mechanics, 6 analytic)")
+    parser.add_argument("--mayer-amp-bpm", type=float, default=None,
+                        help="Broadband ~0.1 Hz Mayer-wave HR amplitude in bpm (default 0 analytic, 2.5 mechanics)")
+    parser.add_argument("--qrs-mod-depth", type=float, default=.20, help="Fractional QRS gain modulation")
+    parser.add_argument("--ppg-pwa-scale", type=float, default=None,
+                        help="Multiplier on respiratory PPG pulse-wave amplitude modulation (default 1.0 or preset)")
+    parser.add_argument("--noise-level", type=float, default=.01, help="Relative sensor noise")
+    parser.add_argument("--seed", type=int, default=0, help="Random seed")
+    parser.add_argument("--no-plot", action="store_true", help="Skip overview.png")
+    parser.set_defaults(hold_intervals_s=[], loose_intervals_s=[], obstructive_intervals_s=[], motion_intervals_s=[])
+
+
+def _run_simulate(params: dict) -> int:
+    out = params.pop("out")
+    plot = not params.pop("no_plot")
+    sim = simulate_respiration(**params)
+    out.mkdir(parents=True, exist_ok=True)
+    sim["truth"].to_csv(out / "truth.tsv", sep="\t", index=False)
+    for filename, clock, column, values in (
+        ("flow", "time_s", "flow_l_s", "flow_l_s"),
+        ("nasal_pressure", "time_s", "nasal_pressure", "nasal_pressure"),
+        ("mri_subtr", "mri_subtr_time_s", "pe_mm", "mri_subtr_pe_mm"),
+        ("mri_vol", "mri_vol_time_s", "pe_mm", "mri_vol_pe_mm"),
+    ):
+        pd.DataFrame({"time_s": sim[clock], column: sim[values]}).to_csv(out / f"{filename}.csv", index=False)
+    for desc, sig_key, units in (("rip", "rip_volume", "L"), ("acbelt", "ac_belt", "arbitrary units")):
+        stem = f"sub-sim_task-rest_desc-{desc}_physio"
+        pd.Series(sim[sig_key]).to_csv(out / (stem + ".tsv.gz"), index=False, header=False)
+        meta = {"Columns": ["respiratory"], "StartTime": 0., "SamplingFrequency": sim["fs"],
+                "respiratory": {"Units": units}}
+        if desc == "acbelt" and sim["belt_upper_rail"] is not None:
+            meta["UpperRail"] = sim["belt_upper_rail"]
+        (out / (stem + ".json")).write_text(json.dumps(meta, indent=2) + "\n")
+    if sim["params"]["model"] == "mechanics":
+        dual_stem = "sub-sim_task-rest_desc-ripdual_physio"
+        pd.DataFrame({
+            "chest": sim["rip_chest_volume"],
+            "abdomen": sim["rip_abdomen_volume"],
+        }).to_csv(out / (dual_stem + ".tsv.gz"), sep="\t", index=False, header=False)
+        dual_meta = {
+            "Columns": ["chest", "abdomen"],
+            "StartTime": 0.0,
+            "SamplingFrequency": sim["fs"],
+            "chest": {"Units": "L"},
+            "abdomen": {"Units": "L"},
+        }
+        (out / (dual_stem + ".json")).write_text(json.dumps(dual_meta, indent=2) + "\n")
+        pd.DataFrame({
+            "time_s": sim["time_s"],
+            "pmus_cmh2o": sim["pmus_cmh2o"],
+            "alveolar_pressure_cmh2o": sim["alveolar_pressure_cmh2o"],
+            "rip_chest_l": sim["rip_chest_volume"],
+            "rip_abdomen_l": sim["rip_abdomen_volume"],
+        }).to_csv(out / "mechanics.csv", index=False)
+        pd.DataFrame({"time_s": sim["time_s"], "ppg": sim["ppg"]}).to_csv(out / "ppg.csv", index=False)
+        pd.DataFrame({
+            "time_s": sim["time_s"],
+            "capnogram_mmhg": sim["capnogram_mmhg"],
+            "thermistor": sim["thermistor"],
+            "thoracic_impedance": sim["thoracic_impedance"],
+            "meg_chpi_ap_mm": sim["meg_chpi_ap_mm"],
+            "meg_chpi_pitch_deg": sim["meg_chpi_pitch_deg"],
+        }).to_csv(out / "sensors_extra.csv", index=False)
+        pd.DataFrame({
+            "time_s": sim["mri_vol_time_s"],
+            "bold_rv_rrf": sim["bold_rv_rrf"],
+        }).to_csv(out / "bold_rrf.csv", index=False)
+    np.savez_compressed(out / "ecg.npz", ecg=sim["ecg"], fs_ecg=sim["ecg_fs"])
+    (out / "metadata.json").write_text(json.dumps(sim["params"], indent=2) + "\n")
+    if plot:
+        save_simulation_figure(sim, out / "overview.png")
+    print(out)
+    return 0
+
+
+def _run_presets(as_json: bool) -> int:
+    if as_json:
+        print(json.dumps(MECHANICS_PRESETS, indent=2))
+        return 0
+    print(f"{'preset':28s} {'R1':>5s} {'C':>6s} {'R_exp':>5s} {'het':>5s} {'rc':>5s} {'lag_s':>6s}")
+    for name, cfg in MECHANICS_PRESETS.items():
+        print(
+            f"{name:28s} "
+            f"{cfg['resistance_cmh2o_s_l']:5.1f} "
+            f"{cfg['compliance_l_cmh2o']:6.3f} "
+            f"{cfg['exp_resistance_ratio']:5.2f} "
+            f"{cfg['ventilation_heterogeneity']:5.2f} "
+            f"{cfg['rc_fraction']:5.2f} "
+            f"{cfg['rc_ab_lag_s']:+6.2f}"
+        )
+    return 0
+
+
+def _load_replay_column(path: Path, column: str | None) -> np.ndarray:
+    sep = "\t" if path.suffix.lower() in (".tsv", ".txt") or "".join(path.suffixes[-2:]).lower() == ".tsv.gz" else ","
+    df = pd.read_csv(path, sep=sep)
+    if column is not None:
+        if column not in df.columns:
+            raise ValueError(f"Column {column!r} not found in {path}; available: {list(df.columns)}")
+        return df[column].to_numpy(dtype=float)
+    numeric = [c for c in df.columns if c.lower() not in ("time", "time_s", "t") and pd.api.types.is_numeric_dtype(df[c])]
+    if len(numeric) != 1:
+        raise ValueError(f"Specify --column for {path}; numeric candidates: {numeric}")
+    return df[numeric[0]].to_numpy(dtype=float)
+
+
+def _run_replay(args: argparse.Namespace) -> int:
+    if args.input.suffix.lower() == ".npz":
+        data = np.load(args.input)
+        key = args.column or ("ecg" if "ecg" in data else None)
+        if key is None or key not in data:
+            raise ValueError(f"Specify --column for NPZ input; keys: {list(data.keys())}")
+        sig = np.asarray(data[key], dtype=float)
+        fs = float(args.fs if args.fs is not None else data.get("fs_ecg", data.get("fs", np.nan)))
+        if not np.isfinite(fs) or fs <= 0:
+            raise ValueError("Pass --fs when sampling frequency is not stored in the NPZ")
+        second = None
+    else:
+        if args.fs is None:
+            raise ValueError("--fs is required for CSV/TSV inputs")
+        fs = float(args.fs)
+        sig = _load_replay_column(args.input, args.column)
+        second = _load_replay_column(args.input, args.second_column) if args.second_column else None
+
+    res = replay_sensor_array(
+        sig, fs, source=args.source, second_signal=second,
+        age=args.age, sex=args.sex, height_cm=args.height_cm, bmi=args.bmi,
+        n_draws=args.n_draws, seed=args.seed, bold_tr_s=args.bold_tr_s,
+    )
+    out = args.out
+    out.mkdir(parents=True, exist_ok=True)
+    cols = {"time_s": res["time_s"]}
+    for name in ("flow_l_s", "volume_l", "rip_chest_z", "rip_abdomen_z", "capnogram_mmhg",
+                 "paco2_mmhg", "mri_b0_mm", "hr_delta_bpm", "ppg_env_pct"):
+        env = res[name]
+        cols[f"{name}_median"] = env["median"]
+        cols[f"{name}_p05"] = env["p05"]
+        cols[f"{name}_p95"] = env["p95"]
+    pd.DataFrame(cols).to_csv(out / "replay_sensors.csv", index=False)
+    pd.DataFrame({
+        "time_s": res["bold_time_s"],
+        "bold_co2_pct_median": res["bold_co2_pct"]["median"],
+        "bold_co2_pct_p05": res["bold_co2_pct"]["p05"],
+        "bold_co2_pct_p95": res["bold_co2_pct"]["p95"],
+    }).to_csv(out / "replay_bold.csv", index=False)
+    meta = {
+        "source": args.source,
+        "fs_out": res["fs"],
+        "n_draws": args.n_draws,
+        "age": args.age,
+        "sex": args.sex,
+        "height_cm": args.height_cm,
+        "bmi": args.bmi,
+        "bold_tr_s": args.bold_tr_s,
+    }
+    if "morph_rsa_r" in res:
+        meta["morph_rsa_r"] = res["morph_rsa_r"]
+    (out / "metadata.json").write_text(json.dumps(meta, indent=2) + "\n")
+    print(out)
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="phrenic",
+        description="Mechanistic lung, chest-wall, and multi-sensor modelling of human breathing.",
+    )
+    parser.add_argument("--version", action="version", version=f"phrenic {__version__}")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_sim = sub.add_parser(
+        "simulate",
+        help="Generate coupled respiratory sensor recordings with known breath timing",
+        formatter_class=argparse.ArgumentDefaultsHelpFormatter,
+    )
+    _build_simulate_parser(p_sim)
+
+    p_pre = sub.add_parser("presets", help="List named lung-mechanics and sleep presets")
+    p_pre.add_argument("--json", action="store_true", help="Print preset parameters as JSON")
+
+    p_rep = sub.add_parser(
+        "replay",
+        help="Project one or two recorded sensors across unobserved sensors with 90% envelopes",
+        formatter_class=argparse.ArgumentDefaultsHelpFormatter,
+    )
+    p_rep.add_argument("input", type=Path, help="Input CSV, TSV, or NPZ recording")
+    p_rep.add_argument("--out", type=Path, required=True, help="Output directory")
+    p_rep.add_argument("--source", choices=_REPLAY_SOURCES, default="airflow", help="Recorded sensor type")
+    p_rep.add_argument("--fs", type=float, default=None, help="Sampling frequency in Hz (auto for NPZ with fs_ecg)")
+    p_rep.add_argument("--column", type=str, default=None, help="Signal column or NPZ key")
+    p_rep.add_argument("--second-column", type=str, default=None, help="Abdomen strap column for --source dual_rip")
+    p_rep.add_argument("--age", type=float, default=None, help="Age in years (6-100) for lifespan priors")
+    p_rep.add_argument("--sex", type=str, default=None, help="Sex (female/male/F/M) for demographic priors")
+    p_rep.add_argument("--height-cm", type=float, default=None, help="Height in cm for volume and dead-space priors")
+    p_rep.add_argument("--bmi", type=float, default=None, help="BMI in kg/m^2")
+    p_rep.add_argument("--n-draws", type=int, default=50, help="Monte Carlo draws for 5th-95th percentile bands")
+    p_rep.add_argument("--bold-tr-s", type=float, default=1.5, help="BOLD output sampling TR in seconds")
+    p_rep.add_argument("--seed", type=int, default=0, help="Random seed")
+
+    args = parser.parse_args(argv)
+    if args.command == "simulate":
+        params = vars(args)
+        params.pop("command")
+        return _run_simulate(params)
+    if args.command == "presets":
+        return _run_presets(args.json)
+    return _run_replay(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
