@@ -4,10 +4,19 @@ site_url: https://brain-body-cognition.github.io/phrenic/docs/
 repo_url: https://github.com/brain-body-cognition/phrenic
 theme:
   name: material
+  font: false
   palette:
     - scheme: default
-      primary: teal
-      accent: cyan
+      primary: custom
+      accent: custom
+extra_css:
+  - stylesheets/extra.css
+markdown_extensions:
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
 nav:
   - Overview: index.md
   - Model & Calibration: model.md

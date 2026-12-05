@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>phrenic breathing simulator</title>
+<title>phrenic: mechanistic model of human breathing across physiological sensors</title>
 <meta name="description" content="A live breathing simulator: one lung model drives airflow, nasal pressure, thermistor, chest and abdomen bands, a pneumatic belt, capnography, ECG, finger pulse, thoracic impedance, MEG and MRI recordings, with presets for airway narrowing, stiff lungs and common recording problems.">
 <style>
   @font-face { font-family: "Newsreader"; font-weight: 500; font-display: swap; src: url("fonts/newsreader-500.ttf") format("truetype"); }
@@ -19,8 +19,7 @@
   a:hover { color: var(--ink); }
   .sim-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 18px 28px; flex-wrap: wrap; }
   .sim-head-text { min-width: 0; }
-  .sim-logo { display: inline-flex; align-items: center; padding-bottom: 12px; font-family: "Newsreader", Georgia, serif; font-weight: 600; font-size: 40px; line-height: 1; letter-spacing: -.02em; color: var(--ink); text-decoration: none; }
-  .sim-logo:hover { color: var(--accent); }
+  .subtitle { font-size: 19px; line-height: 1.4; color: var(--muted); margin: -4px 0 0; }
   .prose h3 { font-family: "Newsreader", Georgia, serif; font-weight: 600; font-size: 20px; line-height: 1.25; margin: 22px 0 8px; }
   .prose ul { margin: 0 0 1em; padding-left: 1.25em; }
   .back { font-size: 15px; margin: 0 0 14px; }
@@ -157,7 +156,7 @@
   }
   @media (max-width: 620px) {
     main { padding: 20px 18px 56px; }
-    .sim-logo { padding-bottom: 4px; font-size: 32px; }
+    .subtitle { font-size: 17px; }
     .lower { grid-template-columns: minmax(0, 1fr); }
   }
 </style>
@@ -167,9 +166,9 @@
 <header class="sim-head">
   <div class="sim-head-text">
     <p class="back"><a href="docs/">Documentation</a><span class="sep">&middot;</span><a href="https://github.com/brain-body-cognition/phrenic">GitHub</a><span class="sep">&middot;</span><a href="https://brain-body-cognition.github.io/neuroresp/">neuroresp</a></p>
-    <h1>Breathing simulator</h1>
+    <h1>phrenic</h1>
+    <p class="subtitle">Mechanistic model of human breathing across physiological sensors</p>
   </div>
-  <a class="sim-logo" href="https://github.com/brain-body-cognition/phrenic" title="phrenic on GitHub">phrenic</a>
 </header>
 
 <div class="topbar">
