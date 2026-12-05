@@ -12,6 +12,7 @@ from scipy.signal import find_peaks, periodogram
 
 from phrenic import (
     MECHANICS_PRESETS,
+    __version__,
     capnogram_from_flow,
     replay_sensor_array,
     simulate_respiration,
@@ -487,6 +488,13 @@ def test_cli_simulate_presets_and_replay(tmp_path, capsys):
     assert (demo / "flow.csv").is_file()
     assert (demo / "ecg.npz").is_file()
     assert (demo / "sub-sim_task-rest_desc-ripdual_physio.tsv.gz").is_file()
+    meta = json.loads((demo / "metadata.json").read_text())
+    assert meta["phrenic_version"] == __version__
+    assert meta["units"]["rip"] == "L"
+    assert meta["units"]["acbelt"] == "arbitrary units"
+    assert meta["units"]["thoracic_impedance"] == "ohm"
+    for path in demo.glob("*.csv"):
+        assert set(pd.read_csv(path, nrows=0)) <= meta["units"].keys()
     png = imread(demo / "overview.png")
     assert png.shape[:2] == (1404, 1800)
 
@@ -501,3 +509,10 @@ def test_cli_simulate_presets_and_replay(tmp_path, capsys):
                  "--n-draws", "10", "--out", str(rep_ecg)]) == 0
     meta = json.loads((rep_ecg / "metadata.json").read_text())
     assert meta["source"] == "ecg"
+    assert meta["phrenic_version"] == __version__
+    assert meta["units"]["flow_l_s"] == "L/s"
+    assert meta["units"]["bold_co2_pct"] == "%"
+    for path in rep_ecg.glob("*.csv"):
+        for column in pd.read_csv(path, nrows=0):
+            channel = column if column == "time_s" else column.rsplit("_", 1)[0]
+            assert channel in meta["units"]

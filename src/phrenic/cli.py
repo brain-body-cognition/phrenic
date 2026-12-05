@@ -144,7 +144,12 @@ def _run_simulate(params: dict) -> int:
         ("mri_vol", "mri_vol_time_s", "pe_mm", "mri_vol_pe_mm"),
     ):
         pd.DataFrame({"time_s": sim[clock], column: sim[values]}).to_csv(out / f"{filename}.csv", index=False)
+    channel_units = {
+        "time_s": "s", "flow_l_s": "L/s", "nasal_pressure": "arbitrary units",
+        "pe_mm": "mm", "ecg": "arbitrary units",
+    }
     for desc, sig_key, units in (("rip", "rip_volume", "L"), ("acbelt", "ac_belt", "arbitrary units")):
+        channel_units[desc] = units
         stem = f"sub-sim_task-rest_desc-{desc}_physio"
         pd.Series(sim[sig_key]).to_csv(out / (stem + ".tsv.gz"), index=False, header=False)
         meta = {"Columns": ["respiratory"], "StartTime": 0., "SamplingFrequency": sim["fs"],
@@ -153,6 +158,13 @@ def _run_simulate(params: dict) -> int:
             meta["UpperRail"] = sim["belt_upper_rail"]
         (out / (stem + ".json")).write_text(json.dumps(meta, indent=2) + "\n")
     if sim["params"]["model"] == "mechanics":
+        channel_units.update({
+            "chest": "L", "abdomen": "L", "rip_chest_l": "L", "rip_abdomen_l": "L",
+            "pmus_cmh2o": "cmH2O", "alveolar_pressure_cmh2o": "cmH2O",
+            "ppg": "arbitrary units", "capnogram_mmhg": "mmHg", "thermistor": "arbitrary units",
+            "thoracic_impedance": "ohm", "meg_chpi_ap_mm": "mm", "meg_chpi_pitch_deg": "deg",
+            "bold_rv_rrf": "%",
+        })
         dual_stem = "sub-sim_task-rest_desc-ripdual_physio"
         pd.DataFrame({
             "chest": sim["rip_chest_volume"],
@@ -187,7 +199,8 @@ def _run_simulate(params: dict) -> int:
             "bold_rv_rrf": sim["bold_rv_rrf"],
         }).to_csv(out / "bold_rrf.csv", index=False)
     np.savez_compressed(out / "ecg.npz", ecg=sim["ecg"], fs_ecg=sim["ecg_fs"])
-    (out / "metadata.json").write_text(json.dumps(sim["params"], indent=2) + "\n")
+    meta = {**sim["params"], "phrenic_version": __version__, "units": channel_units}
+    (out / "metadata.json").write_text(json.dumps(meta, indent=2) + "\n")
     if plot:
         save_simulation_figure(sim, out / "overview.png")
     print(out)
@@ -251,8 +264,12 @@ def _run_replay(args: argparse.Namespace) -> int:
     out = args.out
     out.mkdir(parents=True, exist_ok=True)
     cols = {"time_s": res["time_s"]}
-    for name in ("flow_l_s", "volume_l", "rip_chest_z", "rip_abdomen_z", "capnogram_mmhg",
-                 "paco2_mmhg", "mri_b0_mm", "hr_delta_bpm", "ppg_env_pct"):
+    sensor_units = {
+        "flow_l_s": "L/s", "volume_l": "L", "rip_chest_z": "z-score", "rip_abdomen_z": "z-score",
+        "capnogram_mmhg": "mmHg", "paco2_mmhg": "mmHg", "mri_b0_mm": "mm",
+        "hr_delta_bpm": "beats/min", "ppg_env_pct": "%",
+    }
+    for name in sensor_units:
         env = res[name]
         cols[f"{name}_median"] = env["median"]
         cols[f"{name}_p05"] = env["p05"]
@@ -265,6 +282,8 @@ def _run_replay(args: argparse.Namespace) -> int:
         "bold_co2_pct_p95": res["bold_co2_pct"]["p95"],
     }).to_csv(out / "replay_bold.csv", index=False)
     meta = {
+        "phrenic_version": __version__,
+        "units": {"time_s": "s", **sensor_units, "bold_co2_pct": "%"},
         "source": args.source,
         "fs_out": res["fs"],
         "n_draws": args.n_draws,
