@@ -1,6 +1,7 @@
 """Physics invariants, sensor calibration, replay, and CLI checks for phrenic."""
 
 import ast
+import itertools
 import json
 from pathlib import Path
 
@@ -11,10 +12,24 @@ from scipy.integrate import cumulative_trapezoid, trapezoid
 from scipy.signal import find_peaks, periodogram
 
 from phrenic import (
+    CLINICAL_DEVIANTS,
     MECHANICS_PRESETS,
+    SENSOR_REGISTRY,
+    BlindPrior,
+    Hardware,
+    NormativePrior,
+    PhysiologicalState,
+    Physiology,
+    Protocol,
+    SimulationPosterior,
     __version__,
     capnogram_from_flow,
+    clinical_deviant,
+    register_sensor,
+    render_sensors,
     replay_sensor_array,
+    simulate,
+    simulate_batch,
     simulate_respiration,
     simulate_sensors_from_flow,
     simulate_two_pool_co2,
@@ -516,3 +531,210 @@ def test_cli_simulate_presets_and_replay(tmp_path, capsys):
         for column in pd.read_csv(path, nrows=0):
             channel = column if column == "time_s" else column.rsplit("_", 1)[0]
             assert channel in meta["units"]
+
+
+def _top_level_dummy_sensor(state: PhysiologicalState, hardware: Hardware, rng: np.random.Generator) -> dict:
+    return {"dummy_signal": 2.0 * state.volume[: len(state.time_s)]}
+
+
+def test_typed_pipeline_selective_sensors_and_custom_registry():
+    phys = Physiology.from_preset("quiet_rest", rate_bpm=15.0, vt_l=0.52)
+    prot = Protocol(duration_s=45.0, fs=50.0)
+    hw = Hardware(sensors=("ac_belt", "mri_b0"), noise_level=0.01)
+    sim = simulate(phys, prot, hw, seed=3)
+    assert isinstance(sim["state"], PhysiologicalState)
+    assert "ac_belt" in sim and "mri_vol_pe_mm" in sim
+    assert "ppg" not in sim and "ecg" not in sim and "capnogram_mmhg" not in sim
+
+    # Re-rendering a PhysiologicalState with fresh Hardware honours new ECG/MRI clocks.
+    rerender = render_sensors(
+        sim["state"],
+        Hardware(sensors=("ecg", "mri_b0", "bold"), ecg_fs=250.0, mri_tr_s=0.8),
+        np.random.default_rng(9),
+    )
+    assert rerender["ecg_fs"] == 250.0 and len(rerender["ecg"]) == int(45.0 * 250.0)
+    np.testing.assert_allclose(np.diff(rerender["mri_vol_time_s"]), 0.8, atol=1e-9)
+    assert len(rerender["bold_co2_pct"]) == len(rerender["mri_vol_time_s"])
+
+    register_sensor("dummy_optical", _top_level_dummy_sensor)
+    try:
+        sim2 = simulate(phys, prot, Hardware(sensors=("ac_belt", "dummy_optical")), seed=3)
+        assert "dummy_signal" in sim2
+        np.testing.assert_allclose(sim2["dummy_signal"], 2.0 * sim2["state"].volume[: len(sim2["time_s"])])
+        # Parallel batch preserves custom registered top-level adapters across spawn workers.
+        _, outs = simulate_batch(
+            [phys, phys], protocol=Protocol(duration_s=15.0, fs=40.0),
+            hardware=Hardware(sensors=("dummy_optical",)), n_workers=2, seed=5,
+        )
+        assert len(outs) == 2 and all("dummy_signal" in o for o in outs)
+    finally:
+        SENSOR_REGISTRY.pop("dummy_optical", None)
+
+
+def test_closed_loop_co2_active_shaping_cues_and_stiffness():
+    # Closed-loop CO2 + inhaled CO2 block raises PaCO2, capnogram, and ventilation depth.
+    phys_co2 = Physiology.from_preset(
+        "quiet_rest", rate_bpm=14.0, rate_sd_bpm=0.0, vt_l=0.50, vt_cv=0.0,
+        chemo_gain=0.06, chemo_delay_s=4.0, chemo_tau_s=10.0,
+    )
+    prot_co2 = Protocol(duration_s=120.0, fs=50.0, inspired_co2_blocks_s=((40.0, 50.0, 30.0),))
+    sim_co2 = simulate(phys_co2, prot_co2, Hardware(sensors=("airway", "capnogram", "bold"), noise_level=0.0), seed=1)
+    t = sim_co2["time_s"]
+    assert float(sim_co2["paco2_mmhg"][(t >= 70) & (t <= 90)].mean()) > float(sim_co2["paco2_mmhg"][t < 35].mean()) + 3.0
+    assert float(sim_co2["capnogram_mmhg"][(t >= 70) & (t <= 90)].mean()) > float(sim_co2["capnogram_mmhg"][t < 35].mean()) + 5.0
+    br = sim_co2["truth"]
+    vt_pre = float(br.loc[br["start_s"] < 35.0, "vt_l"].mean())
+    vt_hi = float(br.loc[(br["start_s"] >= 60.0) & (br["start_s"] <= 95.0), "vt_l"].mean())
+    assert vt_hi > vt_pre * 1.15
+    # Causal CO2 balance: adding a future inspired-CO2 block at 65 s does not alter PaCO2 at <= 60 s.
+    sim_base = simulate(phys_co2, Protocol(duration_s=120.0, fs=50.0), Hardware(sensors=("bold",), noise_level=0.0), seed=1)
+    sim_late = simulate(
+        phys_co2, Protocol(duration_s=120.0, fs=50.0, inspired_co2_blocks_s=((65.0, 30.0, 30.0),)),
+        Hardware(sensors=("bold",), noise_level=0.0), seed=1,
+    )
+    np.testing.assert_allclose(sim_base["paco2_mmhg"][t <= 60.0], sim_late["paco2_mmhg"][t <= 60.0], atol=1e-12)
+
+    # Active expiratory hold extends high-Pmus fraction during each breath.
+    p0 = Physiology.from_preset("quiet_rest", rate_sd_bpm=0.0, vt_cv=0.0, exp_active_hold_frac=0.0)
+    p1 = Physiology.from_preset("quiet_rest", rate_sd_bpm=0.0, vt_cv=0.0, exp_active_hold_frac=0.6)
+    s0 = simulate(p0, Protocol(duration_s=30.0, fs=50.0), Hardware(sensors=("airway",), noise_level=0.0), seed=1)
+    s1 = simulate(p1, Protocol(duration_s=30.0, fs=50.0), Hardware(sensors=("airway",), noise_level=0.0), seed=1)
+    frac0 = float(np.mean(s0["pmus_cmh2o"] > 0.7 * np.max(s0["pmus_cmh2o"])))
+    frac1 = float(np.mean(s1["pmus_cmh2o"] > 0.7 * np.max(s1["pmus_cmh2o"])))
+    assert frac1 > frac0 + 0.03
+
+    # Cue-coupled breath clock clusters cue phases near cue_target_phase.
+    cues = tuple(np.arange(10.0, 175.0, 4.65))
+    p_cue = Physiology.from_preset("quiet_rest", rate_bpm=14.0, rate_sd_bpm=0.9, vt_cv=0.02)
+    sc0 = simulate(p_cue, Protocol(duration_s=180.0, fs=40.0, cue_times_s=cues, cue_strength=0.0),
+                   Hardware(sensors=("airway",), noise_level=0.0), seed=4)
+    sc1 = simulate(p_cue, Protocol(duration_s=180.0, fs=40.0, cue_times_s=cues, cue_strength=0.22, cue_target_phase=0.40),
+                   Hardware(sensors=("airway",), noise_level=0.0), seed=4)
+
+    def _phase_stats(truth: pd.DataFrame) -> tuple[float, float]:
+        starts = truth["start_s"].to_numpy()
+        ends = truth["end_s"].to_numpy()
+        phases = []
+        for c in cues:
+            idx = np.searchsorted(starts, c, side="right") - 1
+            if 0 <= idx < len(starts) and starts[idx] <= c < ends[idx]:
+                phases.append((c - starts[idx]) / max(1e-6, ends[idx] - starts[idx]))
+        vec = np.mean(np.exp(2j * np.pi * np.asarray(phases)))
+        mean_phi = float((np.angle(vec) / (2.0 * np.pi)) % 1.0)
+        return float(abs(vec)), mean_phi
+
+    conc0, _ = _phase_stats(sc0["truth"])
+    conc1, mean_phi1 = _phase_stats(sc1["truth"])
+    assert conc1 > conc0 + 0.25
+    assert abs(((mean_phi1 - 0.40 + 0.5) % 1.0) - 0.5) < 0.12
+    # Causal cue lock: a future cue at 4.0 s never alters Pmus before 4.0 s.
+    p_det = Physiology.from_preset("quiet_rest", rate_bpm=12.0, rate_sd_bpm=0.0, vt_cv=0.0)
+    s_nocue = simulate(p_det, Protocol(duration_s=20.0, fs=50.0), Hardware(sensors=("airway",), noise_level=0.0), seed=1)
+    s_cue4 = simulate(
+        p_det, Protocol(duration_s=20.0, fs=50.0, cue_times_s=(4.0,), cue_strength=0.30, cue_target_phase=0.40),
+        Hardware(sensors=("airway",), noise_level=0.0), seed=1,
+    )
+    pre_cue = s_nocue["time_s"] < 4.0
+    np.testing.assert_allclose(s_nocue["pmus_cmh2o"][pre_cue], s_cue4["pmus_cmh2o"][pre_cue], atol=1e-12)
+
+    # Higher arterial stiffness damps finger PPG respiratory amplitude modulation.
+    ppg_lo = simulate(
+        Physiology.from_preset("quiet_rest", rate_sd_bpm=0.0, vt_cv=0.0, mayer_amp_bpm=0.0, arterial_stiffness=0.8),
+        Protocol(duration_s=45.0, fs=50.0), Hardware(sensors=("ppg",), noise_level=0.0), seed=2,
+    )["ppg"]
+    ppg_hi = simulate(
+        Physiology.from_preset("quiet_rest", rate_sd_bpm=0.0, vt_cv=0.0, mayer_amp_bpm=0.0, arterial_stiffness=2.0),
+        Protocol(duration_s=45.0, fs=50.0), Hardware(sensors=("ppg",), noise_level=0.0), seed=2,
+    )["ppg"]
+
+    def _pwa_std(sig: np.ndarray) -> float:
+        pks, _ = find_peaks(sig, distance=25)
+        heights = [sig[p] - np.min(sig[max(0, p - 25) : p + 1]) for p in pks[2:-2]]
+        return float(np.std(heights))
+
+    assert _pwa_std(ppg_hi) < _pwa_std(ppg_lo) * 0.78
+
+
+def test_priors_clinical_deviants_batch_and_simulation_posterior():
+    copd = clinical_deviant("copd", rate_bpm=18.0)
+    assert set(CLINICAL_DEVIANTS) >= {"copd", "ild", "sleep_apnoea", "rbd_autonomic", "dysfunctional_breathing"}
+    assert copd.rate_bpm == 18.0 and copd.resistance_cmh2o_s_l > 8.0 and copd.ventilation_heterogeneity > 0.5
+
+    child = NormativePrior(age=6)
+    assert child.params()["vt_mu"] < 0.25 and child.params()["dead_mu"] < 0.09
+    young = NormativePrior(age=22, sex="female", height_cm=166, bmi=22)
+    older = NormativePrior(age=76, sex="female", height_cm=166, bmi=22)
+    assert young.params()["rsa_log_mu"] > older.params()["rsa_log_mu"]
+    assert older.params()["stiff_mu"] > young.params()["stiff_mu"]
+
+    # Extract observed summary statistics strictly from the rendered AC belt waveform (not latent truth).
+    def _belt_summary(sim: dict) -> dict:
+        belt = sim["ac_belt"]
+        fs = sim["fs"]
+        pks, _ = find_peaks(belt, distance=int(1.4 * fs), prominence=0.35 * float(np.std(belt)))
+        dt = np.diff(pks) / fs
+        amp = np.array([belt[i] - np.min(belt[i:j]) for i, j in itertools.pairwise(pks)]) if len(pks) > 1 else np.array([])
+        return {
+            "obs_rate": float(60.0 / np.median(dt)) if len(dt) >= 4 else float("nan"),
+            "obs_amp": float(np.median(amp)) if len(amp) >= 4 else float("nan"),
+            "obs_dt_sd": float(np.std(dt, ddof=1)) if len(dt) >= 4 else float("nan"),
+        }
+
+    phys_bank = BlindPrior().sample_batch(64, seed=7)
+    thetas, feats = simulate_batch(
+        phys_bank,
+        protocol=Protocol(duration_s=60.0, fs=40.0),
+        hardware=lambda rng: Hardware(sensors=("ac_belt",), noise_level=float(rng.uniform(0.005, 0.02))),
+        summarize=_belt_summary,
+        seed=7,
+    )
+    assert len(thetas) == 64 and len(feats) == 64
+
+    # Fitting on full Physiology.to_dict() skips all-None peak_pmus_cmh2o and preserves exact-zero chemo_gain.
+    post_full = SimulationPosterior(n_neighbors=24).fit(feats, thetas)
+    X_full, T_full, _, t_full_keys = post_full.to_training_arrays()
+    assert X_full.shape[0] > 50 and "peak_pmus_cmh2o" not in t_full_keys
+    chemo_col = t_full_keys.index("chemo_gain")
+    np.testing.assert_array_equal(T_full[:, chemo_col], 0.0)
+
+    post = SimulationPosterior(n_neighbors=24).fit(feats, thetas[["rate_bpm", "vt_l", "ar1_phi"]])
+    probe_p = Physiology.from_preset("quiet_rest", rate_bpm=15.0, vt_l=0.55, ar1_phi=0.30)
+    probe_obs = _belt_summary(simulate(probe_p, Protocol(duration_s=60.0, fs=40.0), Hardware(sensors=("ac_belt",)), seed=99))
+    pred = post.predict(probe_obs)
+    assert abs(pred["rate_bpm"]["mean"] - 15.0) < 2.0
+    assert pred["rate_bpm"]["lo"] < pred["rate_bpm"]["hi"]
+    assert pred["rate_bpm"]["n_features"] == 3
+
+    # Missing all features falls back to the unconditional prior cleanly.
+    miss = post.predict_one({"obs_rate": np.nan, "obs_amp": np.nan, "obs_dt_sd": np.nan}, "rate_bpm")
+    assert miss["n_features"] == 0 and miss["sd"] > pred["rate_bpm"]["sd"]
+
+    # SBC calibration keys missing-sensor subsets separately from full-sensor rows.
+    val_thetas, val_feats = simulate_batch(
+        BlindPrior().sample_batch(20, seed=101),
+        protocol=Protocol(duration_s=60.0, fs=40.0),
+        hardware=Hardware(sensors=("ac_belt",)),
+        summarize=_belt_summary,
+        seed=101,
+    )
+    val_partial = val_feats.copy()
+    val_partial["obs_amp"] = np.nan
+    sbc = post.sbc_check(val_partial, val_thetas[["rate_bpm", "vt_l", "ar1_phi"]], calibrate=True)
+    assert set(sbc["target"]) == {"rate_bpm", "vt_l", "ar1_phi"}
+    assert float(sbc.loc[sbc["target"] == "rate_bpm", "pearson_r"].iloc[0]) > 0.85
+    assert all("obs_amp" not in k for k, _ in post.calibration_scale)
+
+    rng = np.random.default_rng(12)
+    v1_m = np.full(25, 14.0)
+    v1_s = np.full(25, 0.5)
+    v2_o = v1_m + rng.normal(0.0, 1.8, size=25)
+    vsd = post.fit_visit_variance({"rate_bpm": v1_m}, {"rate_bpm": v2_o}, {"rate_bpm": v1_s})
+    assert vsd["rate_bpm"] > 0.8
+    nxt = post.predict_next_visit(probe_obs, "rate_bpm")
+    assert nxt["total_sd"] > nxt["scan_sd"] and nxt["lo"] >= 0.0
+
+    dev = post.deviation_profile(probe_obs, NormativePrior(age=35, sex="male"))
+    assert "rate_bpm" in dev and 0.0 < dev["rate_bpm"]["centile"] < 100.0
+
+    X, T, f_keys, t_keys = post.to_training_arrays()
+    assert X.shape[0] == T.shape[0] > 50 and len(f_keys) == 3 and len(t_keys) == 3

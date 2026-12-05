@@ -26,6 +26,7 @@ def _breath_drive_value(
     pmax: float,
     braking_tau: float,
     insp_drive_exp: float = 0.60,
+    exp_active_hold_frac: float = 0.0,
 ) -> float:
     """C1 smooth inspiratory effort (0..ti) with raised-cosine post-inspiratory braking."""
     if elapsed <= 0.0 or elapsed >= ti + te or pmax <= 0.0:
@@ -39,6 +40,11 @@ def _breath_drive_value(
     t_brake = min(te, 2.5 * braking_tau)
     if s >= t_brake:
         return 0.0
+    if exp_active_hold_frac > 0.0:
+        hold_s = min(0.8 * t_brake, exp_active_hold_frac * t_brake)
+        if s <= hold_s:
+            return pmax
+        return 0.5 * pmax * (1.0 + math.cos(math.pi * (s - hold_s) / max(1e-6, t_brake - hold_s)))
     return 0.5 * pmax * (1.0 + math.cos(math.pi * s / t_brake))
 
 
@@ -54,6 +60,7 @@ def _calibrate_peak_pmus(
     ventilation_heterogeneity: float,
     braking_tau: float,
     insp_drive_exp: float = 0.60,
+    exp_active_hold_frac: float = 0.0,
 ) -> float:
     """Find baseline peak P_mus (cmH2O) whose steady-state excursion equals vt_l."""
     cal_fs = 100.0
@@ -64,7 +71,7 @@ def _calibrate_peak_pmus(
     n_total = n_cycles * n_per + 1
     t_cycle = np.arange(n_per) / cal_fs
     unit = np.array([
-        _breath_drive_value(float(t), ti, te, 1.0, braking_tau, insp_drive_exp)
+        _breath_drive_value(float(t), ti, te, 1.0, braking_tau, insp_drive_exp, exp_active_hold_frac)
         for t in t_cycle
     ])
     unit_series = np.zeros(n_total, dtype=float)
@@ -190,6 +197,7 @@ def simulate_mechanics_core(
     volume_resistance_slope: float,
     insp_drive_exp: float,
     braking_tau_s: float,
+    exp_active_hold_frac: float = 0.0,
     ventilation_heterogeneity: float,
     peak_pmus_cmh2o: float | None,
     rc_fraction: float,
@@ -203,6 +211,18 @@ def simulate_mechanics_core(
     periodic_apnoea_frac: float,
     obstructive_period_s: float,
     obstructive_duration_s: float,
+    chemo_gain: float = 0.0,
+    chemo_delay_s: float = 4.0,
+    chemo_tau_s: float = 18.0,
+    etco2_mmhg: float = 38.0,
+    dead_space_l: float = 0.15,
+    v_alv_l: float = 2.8,
+    v_store_l: float = 18.0,
+    cardiac_output_l_min: float = 5.0,
+    inspired_co2_blocks_s: tuple[tuple[float, float, float], ...] = (),
+    cue_times_s: tuple[float, ...] = (),
+    cue_strength: float = 0.0,
+    cue_target_phase: float = 0.40,
     rng: np.random.Generator,
 ) -> dict:
     """Build quiet-rest AR(1) neural drive P_mus(t), solve RC mechanics, and split chest wall."""
@@ -212,7 +232,7 @@ def simulate_mechanics_core(
             vt_l, base_period_s, duty_cycle,
             resistance_cmh2o_s_l, rohrer_k2, compliance_l_cmh2o,
             exp_resistance_ratio, volume_resistance_slope, ventilation_heterogeneity,
-            braking_tau_s, insp_drive_exp,
+            braking_tau_s, insp_drive_exp, exp_active_hold_frac,
         )
     else:
         base_pmax = float(peak_pmus_cmh2o)
@@ -247,6 +267,17 @@ def simulate_mechanics_core(
     prev_was_sigh = False
     arousal_breaths_left = 0
     post_sigh_pause_samples = round(post_sigh_pause_s * fs)
+    cues_arr = np.asarray(cue_times_s, dtype=float) if len(cue_times_s) else np.empty(0, dtype=float)
+
+    use_chemo = chemo_gain > 0.0
+    pa_co2 = float(etco2_mmhg)
+    g_blood = (float(cardiac_output_l_min) / 60.0) * 0.0055
+    va_base = max(1e-4, max(0.05, vt_l - dead_space_l) / base_period_s)
+    vco2_s = va_base * (pa_co2 / 713.0)
+    pv_co2 = pa_co2 + vco2_s / max(1e-9, g_blood)
+    co2_hist_t = [-60.0, 0.0]
+    co2_hist_p = [pa_co2, pa_co2]
+    sensed_co2 = pa_co2
 
     while start < n:
         if start > 0:
@@ -304,6 +335,21 @@ def simulate_mechanics_core(
                 hold_end = stop
 
         end = (hold_end + te) if hold_start is not None else (start + ti + te)
+        if cue_strength > 0.0 and len(cues_arr) and hold_start is None:
+            t0_s = start / fs
+            p_s = (end - start) / fs
+            in_b = cues_arr[(cues_arr >= t0_s) & (cues_arr < t0_s + p_s)]
+            if len(in_b):
+                cue_s = float(in_b[0])
+                phi_cue = (cue_s - t0_s) / max(1e-6, p_s)
+                nudge = float(np.clip(1.0 + float(cue_strength) * math.sin(2.0 * math.pi * (phi_cue - cue_target_phase)), 0.72, 1.35))
+                target_period = max(round(minimum), round((end - start) * nudge))
+                # Causal phase lock: adjust only post-braking expiration after cue onset, leaving inspiration untouched.
+                brake_min = min(te, math.ceil(2.5 * braking_tau_s * fs))
+                cue_min = max(2, math.ceil(cue_s * fs) - (start + ti) + 2)
+                min_te_causal = max(2, brake_min, cue_min if cue_s >= (start + ti) / fs else 2)
+                te = max(min_te_causal, target_period - ti)
+                end = start + ti + te
         if next_auto_occ_s is not None and (start / fs) >= next_auto_occ_s and (start / fs) < duration_s - 2.0:
             hi_occ = min(n, start + occ_dur_samples)
             if hi_occ > start + 2:
@@ -320,6 +366,13 @@ def simulate_mechanics_core(
 
         recovery = post_sigh_scale if (prev_was_sigh and not sigh) else 1.0
         drive_scale = amp_drift * math.exp(-0.5 * sigma * sigma + sigma * z_amp) * (sigh_scale if sigh else recovery)
+        if use_chemo:
+            t_query = (start / fs) - chemo_delay_s
+            p_del = float(np.interp(t_query, co2_hist_t, co2_hist_p))
+            a_ch = math.exp(-(period / fs) / max(0.5, chemo_tau_s)) if chemo_tau_s > 0.0 else 0.0
+            sensed_co2 = a_ch * sensed_co2 + (1.0 - a_ch) * p_del
+            chemo_mult = math.exp(float(np.clip(chemo_gain * (sensed_co2 - etco2_mmhg), -0.65, 1.0)))
+            drive_scale *= chemo_mult
 
         if periodic_cycle_s > 0.0:
             t_mid_s = (start + 0.5 * period) / fs
@@ -358,8 +411,25 @@ def simulate_mechanics_core(
             hi = min(end + 1, n + 1)
             for idx in range(start, hi):
                 pmus[idx] = _breath_drive_value(
-                    (idx - start) / fs, ti_s, te_s, pmax, braking_tau_s, insp_drive_exp,
+                    (idx - start) / fs, ti_s, te_s, pmax, braking_tau_s, insp_drive_exp, exp_active_hold_frac,
                 )
+        if use_chemo:
+            dt_b = max(0.2, (end - start) / fs)
+            t_mid = (start + 0.5 * (end - start)) / fs
+            p_insp = 0.0
+            for b_start, b_dur, b_mmhg in inspired_co2_blocks_s:
+                if b_start <= t_mid < b_start + b_dur:
+                    p_insp += float(b_mmhg)
+            vt_est = vt_l * drive_scale if (hold_start is None and in_occ is None) else 0.0
+            va_b = max(0.0, vt_est - dead_space_l) / dt_b
+            sub_n = max(4, math.ceil(dt_b / 0.25))
+            h_b = dt_b / sub_n
+            for _ in range(sub_n):
+                flux = g_blood * (pv_co2 - pa_co2)
+                pa_co2 = max(12.0, pa_co2 + h_b * (713.0 / v_alv_l) * (flux - va_b * ((pa_co2 - p_insp) / 713.0)))
+                pv_co2 = max(16.0, pv_co2 + h_b * (1.0 / (v_store_l * 0.0055)) * (vco2_s - flux))
+            co2_hist_t.append(end / fs)
+            co2_hist_p.append(pa_co2)
 
         breaths_meta.append({
             "drive_start": start,
@@ -403,4 +473,5 @@ def simulate_mechanics_core(
         "glottis_closed": glottis_closed,
         "sigh_windows_s": sigh_windows,
         "truth": truth,
+        "vco2_l_min": float(vco2_s * 60.0),
     }

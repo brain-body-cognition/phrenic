@@ -148,6 +148,7 @@ def _ppg(
     mayer: np.ndarray | None = None,
     mayer_amp_bpm: float = 0.0,
     ppg_pwa_scale: float = 1.0,
+    arterial_stiffness: float = 1.0,
     motion: np.ndarray | None = None,
 ) -> np.ndarray:
     """Finger PPG pulse train with RSA, tunable RIAV/PWA, PTT jitter, RIIV and Mayer waves."""
@@ -156,13 +157,16 @@ def _ppg(
     exp_beats = np.clip(np.interp(beats, clock, expansion), -1.5, 1.5)
     mayer_ppg = np.interp(clock, mayer_clock, mayer) if (mayer is not None and mayer_clock is not None) else np.zeros_like(clock)
     mayer_beats = np.interp(beats, clock, mayer_ppg)
+    stiff_scale = 1.0 / math.sqrt(max(0.25, float(arterial_stiffness)))
+    eff_pwa = ppg_pwa_scale * stiff_scale
+    base_ptt = 0.20 * stiff_scale
     if pmus is not None:
         effort_beats = np.clip(np.interp(beats, time, pmus) / 7.5, 0.0, 3.0)
-        riav = ppg_pwa_scale * (0.020 * exp_beats + 0.070 * effort_beats)
-        ptt_beats = 0.20 + 0.010 * effort_beats - 0.006 * mayer_beats
+        riav = eff_pwa * (0.020 * exp_beats + 0.070 * effort_beats)
+        ptt_beats = base_ptt + 0.010 * effort_beats - 0.006 * mayer_beats
     else:
-        riav = ppg_pwa_scale * (0.055 * exp_beats)
-        ptt_beats = 0.20 + 0.008 * exp_beats - 0.006 * mayer_beats
+        riav = eff_pwa * (0.055 * exp_beats)
+        ptt_beats = base_ptt + 0.008 * exp_beats - 0.006 * mayer_beats
     pulse_amp = np.clip(1.0 - riav, 0.30, 1.45)
     ppg = (
         -0.08 * np.clip(expansion, -1.5, 1.5)
@@ -190,6 +194,8 @@ def capnogram_from_flow(
     delay_s: float = 2.0,
     mixing_tau_s: float = 0.20,
     etco2_mmhg: float = 38.0,
+    paco2_mmhg: np.ndarray | None = None,
+    inspired_co2_mmhg: np.ndarray | None = None,
     noise_level: float = 0.01,
     rng: np.random.Generator | None = None,
 ) -> np.ndarray:
@@ -249,8 +255,10 @@ def capnogram_from_flow(
     h_clip = min(h_eff, 0.75)
     dv_br_fast = (0.30 * v_dead * (1.0 + 0.5 * h_clip)) / n_br
     dv_br_slow = (0.30 * v_dead * (1.0 - 0.5 * h_clip)) / n_br
-    p_fast_base = etco2_mmhg - 3.5 * h_clip
-    p_slow_base = etco2_mmhg + 22.0 * h_eff
+    pa_list = None if paco2_mmhg is None else np.asarray(paco2_mmhg[:n], dtype=float).tolist()
+    pinsp_list = None if inspired_co2_mmhg is None else np.asarray(inspired_co2_mmhg[:n], dtype=float).tolist()
+    fast_off = -3.5 * h_clip
+    slow_off = 22.0 * h_eff
     cum_exp_v = 0.0
     for i in range(n):
         qf, qs = qf_list[i], qs_list[i]
@@ -260,11 +268,13 @@ def capnogram_from_flow(
         elif dv_tot < 0.0:
             cum_exp_v += -dv_tot
         grad = -0.5 + 1.0 * min(1.0, cum_exp_v / 0.50)
-        p_fast = p_fast_base + grad
-        p_slow = p_slow_base + grad
+        pa_i = etco2_mmhg if pa_list is None else pa_list[i]
+        p_in_i = 0.0 if pinsp_list is None else pinsp_list[i]
+        p_fast = pa_i + fast_off + grad
+        p_slow = pa_i + slow_off + grad
 
         if dv_tot > 0.0:
-            _advect(trach, dv_trach, dv_tot, 0.0)
+            _advect(trach, dv_trach, dv_tot, p_in_i)
         carina_in = float(trach[-1])
 
         c_f = _advect(br_fast, dv_br_fast, qf * dt, carina_in if qf > 0.0 else p_fast)

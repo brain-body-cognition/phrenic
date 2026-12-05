@@ -49,6 +49,7 @@ def simulate_two_pool_co2(
     vco2_l_min: float | None = None,
     dead_space_l: float = 0.15,
     paco2_init_mmhg: float = 40.0,
+    inspired_co2_mmhg: np.ndarray | None = None,
     cvr_pct_per_mmhg: float = 0.45,
     bold_lag_s: float = 5.0,
     bold_tau_s: float = 3.5,
@@ -93,6 +94,13 @@ def simulate_two_pool_co2(
     inv_va = _PB_DRY_MMHG / float(v_alv_l)
     inv_vs = 1.0 / (float(v_store_l) * _BETA_CO2_L_PER_L_MMHG)
     qf_list = q_fresh.tolist()
+    if inspired_co2_mmhg is not None:
+        pinsp_arr = np.asarray(inspired_co2_mmhg, dtype=float)
+        if pinsp_arr.shape != flow.shape or not np.isfinite(pinsp_arr).all():
+            raise ValueError("inspired_co2_mmhg must be a finite 1D array matching flow_l_s")
+        pinsp_list = pinsp_arr.tolist()
+    else:
+        pinsp_list = None
 
     # Explicit sub-stepping keeps integration unconditionally stable at low sample rates.
     sub = max(1, math.ceil(dt / 0.02))
@@ -101,9 +109,10 @@ def simulate_two_pool_co2(
         pa_arr[i] = pa
         pv_arr[i] = pv
         qf = qf_list[i]
+        p_in = 0.0 if pinsp_list is None else pinsp_list[i]
         for _ in range(sub):
             flux = g_blood * (pv - pa)
-            dpa = inv_va * (flux - qf * (pa / _PB_DRY_MMHG))
+            dpa = inv_va * (flux - qf * ((pa - p_in) / _PB_DRY_MMHG))
             dpv = inv_vs * (vco2_l_s - flux)
             pa = max(10.0, pa + h * dpa)
             pv = max(15.0, pv + h * dpv)

@@ -1,0 +1,188 @@
+"""Typed configuration and shared physiological state objects for phrenic.
+
+Separating Physiology (latent biological parameters theta), Protocol (task or
+perturbation schedule), and Hardware (observable sensor selection and nuisance
+parameters nu) gives simulation-based inference a clean latent/nuisance boundary
+and lets new sensors plug directly into PhysiologicalState.
+"""
+
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass, fields, replace
+
+import numpy as np
+import pandas as pd
+
+from .presets import MECHANICS_PRESETS, PRESET_SHARED_DEFAULTS
+
+
+@dataclass(frozen=True)
+class Physiology:
+    """Latent biological parameters (theta) of the respiratory-cardiovascular system."""
+
+    # Rhythm, variability, and quiet-rest control
+    rate_bpm: float = 14.0
+    rate_sd_bpm: float = 1.0
+    duty_cycle: float = 0.40
+    vt_l: float = 0.50
+    vt_cv: float = 0.08
+    ar1_phi: float = 0.25
+    ar1_phi_depth: float = 0.50
+    drift_amp_frac: float = 0.06
+    post_sigh_pause_s: float = 0.50
+    post_sigh_scale: float = 0.85
+
+    # Lung mechanics, active breath shaping, and chest wall
+    resistance_cmh2o_s_l: float = 4.0
+    rohrer_k2: float = 1.5
+    compliance_l_cmh2o: float = 0.10
+    exp_resistance_ratio: float = 1.0
+    volume_resistance_slope: float = 0.0
+    insp_drive_exp: float = 0.60
+    braking_tau_s: float = 0.44
+    exp_active_hold_frac: float = 0.0
+    ventilation_heterogeneity: float = 0.0
+    peak_pmus_cmh2o: float | None = None
+    rc_fraction: float = 0.40
+    rc_ab_lag_s: float = -0.16
+
+    # Gas exchange & closed-loop CO2 chemoreflex (chemo_gain=0.0 -> open-loop)
+    chemo_gain: float = 0.0
+    chemo_delay_s: float = 4.0
+    chemo_tau_s: float = 18.0
+    etco2_mmhg: float = 38.0
+    dead_space_l: float = 0.15
+    v_alv_l: float = 2.8
+    v_store_l: float = 18.0
+    cardiac_output_l_min: float = 5.0
+    oral_leak_frac: float = 0.0
+
+    # Cardiovascular & neurovascular coupling
+    heart_rate_bpm: float = 68.0
+    rsa_amp_bpm: float = 3.0
+    mayer_amp_bpm: float = 2.5
+    ppg_pwa_scale: float = 1.0
+    arterial_stiffness: float = 1.0
+    cvr_pct_per_mmhg: float = 0.45
+    bold_lag_s: float = 5.0
+    bold_tau_s: float = 3.5
+
+    # Optional prescribed sleep/periodic regimes
+    periodic_cycle_s: float = 0.0
+    periodic_apnoea_frac: float = 0.25
+    obstructive_period_s: float = 0.0
+    obstructive_duration_s: float = 12.0
+
+    @classmethod
+    def from_preset(cls, preset: str = "quiet_rest", **overrides: float | None) -> Physiology:
+        """Construct Physiology from a named preset plus optional keyword overrides."""
+        if preset not in MECHANICS_PRESETS:
+            names = ", ".join(MECHANICS_PRESETS)
+            raise ValueError(f"Unknown preset {preset!r}; expected one of: {names}")
+        valid_names = {f.name for f in fields(cls)}
+        merged: dict[str, float | None] = {}
+        for src in (MECHANICS_PRESETS[preset], PRESET_SHARED_DEFAULTS.get(preset, {})):
+            for k, v in src.items():
+                if k in valid_names:
+                    merged[k] = float(v)
+        for k, v in overrides.items():
+            if k not in valid_names:
+                raise ValueError(f"Unknown Physiology parameter {k!r}")
+            if v is not None:
+                merged[k] = float(v)
+        if overrides.get("ar1_phi") is not None and overrides.get("ar1_phi_depth") is None:
+            merged["ar1_phi_depth"] = float(overrides["ar1_phi"])
+        return cls(**merged)
+
+    def with_updates(self, **overrides: float | None) -> Physiology:
+        """Return a copy with selected biological parameters updated."""
+        valid_names = {f.name for f in fields(self)}
+        clean = {}
+        for k, v in overrides.items():
+            if k not in valid_names:
+                raise ValueError(f"Unknown Physiology parameter {k!r}")
+            if v is not None:
+                clean[k] = float(v)
+        return replace(self, **clean)
+
+    def to_dict(self) -> dict[str, float | None]:
+        """Return a plain dictionary of biological parameters."""
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class Protocol:
+    """Recording window and experimental perturbation schedule."""
+
+    duration_s: float = 180.0
+    fs: float = 100.0
+    sigh_times_s: tuple[float, ...] = ()
+    sigh_scale: float = 2.2
+    swallow_times_s: tuple[float, ...] = ()
+    hold_intervals_s: tuple[tuple[float, float], ...] = ()
+    hold_phase: str = "trough"
+    obstructive_intervals_s: tuple[tuple[float, float], ...] = ()
+    # Optional inhaled CO2 blocks: (start_s, duration_s, inspired_rise_mmhg)
+    inspired_co2_blocks_s: tuple[tuple[float, float, float], ...] = ()
+    # Optional task cues for phase-coupled breath-clock entrainment
+    cue_times_s: tuple[float, ...] = ()
+    cue_strength: float = 0.0
+    cue_target_phase: float = 0.40
+
+
+@dataclass(frozen=True)
+class Hardware:
+    """Observable sensor selection and measurement/nuisance parameters (nu)."""
+
+    # None renders all built-in sensors; pass a tuple (e.g. ("ac_belt", "mri_b0", "ppg"))
+    # to render only selected adapters cleanly and cheaply.
+    sensors: tuple[str, ...] | None = None
+    ac_highpass_hz: float = 0.05
+    belt_clip_quantile: float | None = None
+    loose_intervals_s: tuple[tuple[float, float], ...] = ()
+    motion_intervals_s: tuple[tuple[float, float], ...] = ()
+    mri_tr_s: float = 1.5
+    mri_shots_per_tr: int = 8
+    mri_pe_scale_mm_per_l: float = 1.2
+    mri_polarity: int = 1
+    ecg_fs: float = 500.0
+    qrs_mod_depth: float = 0.20
+    ectopic_rate_per_min: float = 0.0
+    capno_delay_s: float = 2.0
+    thermistor_tau_s: float = 0.70
+    noise_level: float = 0.01
+
+
+@dataclass
+class PhysiologicalState:
+    """Shared internal physical state consumed by pluggable sensor adapters."""
+
+    time_s: np.ndarray
+    latent_time_s: np.ndarray
+    fs: float
+    flow: np.ndarray
+    flow_fast: np.ndarray
+    flow_slow: np.ndarray
+    volume: np.ndarray
+    pmus: np.ndarray
+    alveolar_pressure: np.ndarray
+    rip_chest: np.ndarray
+    rip_abdomen: np.ndarray
+    glottis_closed: np.ndarray
+    paco2_mmhg: np.ndarray
+    p_ven_co2_mmhg: np.ndarray
+    bold_co2_pct: np.ndarray
+    inspired_co2_mmhg: np.ndarray | None
+    beats_s: np.ndarray
+    ecg_time_s: np.ndarray
+    expansion: np.ndarray
+    mayer: np.ndarray
+    v_floor: float
+    mri_vol_time_s: np.ndarray
+    mri_subtr_time_s: np.ndarray
+    motion_latent: np.ndarray | None
+    motion_n: np.ndarray | None
+    truth: pd.DataFrame
+    sigh_windows_s: list[tuple[float, float]]
+    physiology: Physiology
+    protocol: Protocol
