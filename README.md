@@ -1,6 +1,10 @@
-# phrenic
+<p align="center">
+  <img src="https://raw.githubusercontent.com/brain-body-cognition/phrenic/main/docs/assets/logo.png" alt="phrenic logo" width="440">
+</p>
 
-**Mechanistic modelling of human breathing across physiological sensors**
+<p align="center">
+  <strong>Mechanistic modelling of human breathing across physiological sensors.</strong>
+</p>
 
 `phrenic` models a breathing human in pure NumPy and SciPy and projects one shared physiological trajectory simultaneously onto airway, chest-wall, cardiac, and neuroimaging sensors.
 
