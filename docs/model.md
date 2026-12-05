@@ -10,7 +10,7 @@ This page covers the structure of the simulator and the mechanisms it models. Yo
 
 ## Architecture
 
-The simulator lives in `src/phrenic/` and keeps respiratory physiology separate from measurement hardware. Presets (`presets.py`), lung and chest-wall mechanics (`mechanics.py`), breath-by-breath drive (`drive.py`), and sensor adapters (`sensors.py`, `api.py`) have no neuroimaging dependencies, and each sensor reads only the physical variable its real instrument responds to.
+The simulator lives in `src/phrenic/` and keeps respiratory physiology separate from measurement hardware. Typed configs (`types.py`), presets (`presets.py`), priors (`priors.py`), lung and chest-wall mechanics (`mechanics.py`), breath-by-breath drive (`drive.py`), two-pool gas exchange (`gas.py`), pluggable sensor adapters (`sensors.py`, `registry.py`), unified forward runs (`pipeline.py`, `api.py`), and local-linear SBI (`inverse.py`) have zero neuroimaging, `scikit-learn`, or `torch` dependencies, and each sensor reads only the physical variable its real instrument responds to.
 
 ```mermaid
 flowchart LR
@@ -36,6 +36,7 @@ Two waveform engines and four replay or gas-exchange entry points share this fra
 - **Real-airflow replay (`simulate_sensors_from_flow`):** Takes a recorded calibrated spirometry trace, optionally removes slow baseline drift, and passes it through the chest-wall split and sensor adapters.
 - **Sensor-array replay (`replay_sensor_array`):** Anchors the breathing clock to one recorded sensor (airflow, belt, dual RIP, capnogram, or ECG) and draws 5th–95th percentile envelopes for the remaining sensors, with optional age, sex, height, and BMI priors (`replay.py`).
 - **Two-pool CO₂ and BOLD model (`simulate_two_pool_co2`):** Tracks alveolar CO₂ and a slower blood-and-tissue store from airway flow beyond dead space, producing continuous arterial PaCO₂ and a delayed cortical BOLD trace (`gas.py`).
+- **Typed pipeline, pluggable sensors, priors, and SBI (`simulate`, `simulate_batch`, `register_sensor`, `SimulationPosterior`):** Separates latent `Physiology`, experimental `Protocol`, and `Hardware` nuisances across a shared `PhysiologicalState`, with age-blind and demographic priors (`priors.py`) and missing-sensor posterior inference (`inverse.py`). See [SBI & Extensibility](sbi-and-extensibility.md).
 
 ---
 
@@ -113,7 +114,7 @@ Parameters are grouped into five physiological domains so it is clear which sens
 | **Cardiorespiratory coupling** | Respiratory sinus arrhythmia (RSA) and Mayer waves | `heart_rate_bpm`, `rsa_amp_bpm`, `mayer_amp_bpm` | ECG and PPG beat intervals paired with breathing |
 | **Cardiorespiratory coupling** | Peripheral pulse-wave amplitude (PWA) | `ppg_pwa_scale` | Finger PPG pulse height (distinct from heart-rate RSA) |
 
-Closed-loop chemoreflex control, nasal-cycle switching, and task-paced breathing sit outside the default quiet-rest core.
+Default quiet-rest runs remain open-loop (`chemo_gain = 0`, `cue_strength = 0`), while opt-in closed-loop two-pool CO₂ chemoreflex (`chemo_gain > 0`), inhaled CO₂ blocks (`Protocol.inspired_co2_blocks_s`), active expiratory hold shaping (`exp_active_hold_frac`), causal cue-coupled phase locking (`Protocol.cue_times_s`, `cue_strength`), and arterial-stiffness PPG scaling (`arterial_stiffness`) are available on `Physiology` and `Protocol`.
 
 ---
 
@@ -156,7 +157,7 @@ The mechanics engine is built for quiet resting breathing, with a few explicit b
 
 - **Tidal rest with passive expiration:** Elevated-resistance presets represent mild-to-moderate resting tidal bronchoconstriction. Forced spirometry (FEV1/FVC dynamic airway collapse) and severe exacerbations with active abdominal expiration lie outside scope.
 - **Mechanical regimes:** Presets label resting mechanical states (supine rest, seated rest, mild and moderate resting bronchoconstriction) directly, since well-controlled asthma often looks normal at quiet rest.
-- **Open-loop sleep and heterogeneity presets:** Two-unit ventilation heterogeneity (`ventilation_heterogeneity`) and sleep presets (`cheyne_stokes`, `obstructive_apnoea`) are open-loop; they omit closed-loop CO₂/O₂ chemoreflex feedback and collapsible-airway Starling dynamics.
+- **Open-loop sleep presets and passive Starling airway:** Sleep presets (`cheyne_stokes`, `obstructive_apnoea`) use prescribed rhythmic modulation and occlusion windows rather than collapsible-airway Starling dynamics, and closed-loop CO₂ chemoreflex feedback (`chemo_gain > 0`) omits hypoxic (O₂) drive.
 - **Simplified imaging and vascular hardware:** Synthetic MRI and PPG traces omit 3D image-registration noise, arterial-tree compliance, and regional BOLD heterogeneity.
 
 ---
@@ -165,7 +166,8 @@ The mechanics engine is built for quiet resting breathing, with a few explicit b
 
 For reference, the exact expressions implemented in `mechanics.py`, `drive.py`, `sensors.py`, and `api.py` are:
 
-- **Inspiratory muscle pressure P_mus(t):** For normalised inspiratory time u = t / Ti in [0, 1], effort rises briskly and rounds smoothly into peak inspiration as 0.5 · P_max · (1 − cos(π · u^p)), where p = `insp_drive_exp` (default 0.60). Over early expiration s = t − Ti in [0, T_brake], where T_brake = min(Te, 2.5 · `braking_tau_s`), effort tapers as 0.5 · P_max · (1 + cos(πs / T_brake)), then stays at zero for s ≥ T_brake.
+- **Inspiratory muscle pressure P_mus(t):** For normalised inspiratory time u = t / Ti in [0, 1], effort rises briskly and rounds smoothly into peak inspiration as 0.5 · P_max · (1 − cos(π · u^p)), where p = `insp_drive_exp` (default 0.60). Over early expiration s = t − Ti in [0, T_brake], where T_brake = min(Te, 2.5 · `braking_tau_s`), optional active hold (`exp_active_hold_frac`) maintains P_max over `hold_s = min(0.8 · T_brake, exp_active_hold_frac · T_brake)` before tapering as 0.5 · P_max · (1 + cos(π(s − hold_s) / (T_brake − hold_s))), then stays at zero for s ≥ T_brake.
+- **Causal cue-coupled timing and closed-loop CO₂:** When `cue_strength > 0` and a cue falls in a breath, only post-braking expiration after cue onset is nudged toward `cue_target_phase`, leaving pre-cue muscle pressure untouched. When `chemo_gain > 0`, a causal two-pool alveolar/tissue CO₂ state (with baseline resting CO₂ production fixed from baseline ventilation) feeds delayed, first-order smoothed PaCO₂ back into breath amplitude; `Protocol.inspired_co2_blocks_s` raises inspired CO₂ in both the controller and capnogram.
 - **Quiet-rest variability:** Breath-to-breath timing and depth innovations follow stationary AR(1) processes with coefficients `ar1_phi` (default 0.25) and `ar1_phi_depth` (default 0.50). Slow drift evolves across breaths as a stationary Ornstein-Uhlenbeck process with a 50 s correlation time, scaled by `drift_amp_frac` (inactive when `vt_cv` or `rate_sd_bpm` is zero).
 - **Equation of motion:** P_mus(t) = R_eff(V, Q) · Q(t) + R2 · |Q(t)| · Q(t) + V(t) / C, with dV/dt = Q(t), where R_eff(V, Q) = R_phase · (1 + `volume_resistance_slope` · exp(−max(V, 0) / 0.22)) and R_phase equals R1 during inspiration (P_mus − V/C ≥ 0) and R1 · `exp_resistance_ratio` during expiration. When R2 = 0, `braking_tau_s` = 0, and R_eff is constant, passive expiration reduces to exact exponential decay with τ = R1 · C.
 - **Numerical integration and glottic opening:** Volume is integrated using fourth-order Runge-Kutta sub-stepping scaled to at least 500 Hz and 20 steps per minimum R · C time constant. Glottic closures set a conductance factor g(t) = 0, reopening over a 60 ms raised-cosine ramp, and output flow is evaluated algebraically as g(t) · Q(P_mus − V/C).

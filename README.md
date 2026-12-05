@@ -10,6 +10,7 @@
   <a href="https://brain-body-cognition.github.io/phrenic/">Interactive Simulator</a> ·
   <a href="https://brain-body-cognition.github.io/phrenic/docs/">Documentation</a> ·
   <a href="docs/model.md">Model &amp; Calibration</a> ·
+  <a href="docs/sbi-and-extensibility.md">SBI &amp; Extensibility</a> ·
   <a href="https://github.com/brain-body-cognition/neuroresp">neuroresp (Sister Package)</a>
 </p>
 
@@ -19,6 +20,8 @@
 `phrenic` models a breathing human in pure NumPy and SciPy and projects one shared physiological trajectory simultaneously onto airway, chest-wall, cardiac, and neuroimaging sensors.
 
 - **Lung and chest-wall mechanics:** One- and two-unit nonlinear Rohrer-RC lung mechanics with post-inspiratory braking, dynamic hyperinflation, Konno-Mead ribcage-abdomen phase lag, and 13 named resting, airway-narrowing, restrictive, ageing, and sleep presets.
+- **Typed SBI pipeline & pluggable sensors:** Explicit `Physiology`, `Protocol`, `Hardware`, and `PhysiologicalState` separation, selective and custom sensor adapters (`register_sensor`, `render_sensors`), parallel `simulate_batch()`, age-blind and demographic priors (`BlindPrior`, `NormativePrior`, `clinical_deviant`), and a lightweight SciPy `SimulationPosterior`.
+- **Closed-loop CO₂ & experimental perturbations:** Optional breath-by-breath two-pool CO₂ chemoreflex feedback, inhaled CO₂ blocks, active expiratory hold shaping, causal cue-coupled breath timing, and arterial-stiffness scaling on finger PPG.
 - **Coupled multi-sensor forward models:** Calibrated airway flow, quadratic nasal cannula pressure with oral leak, branched dead-space capnography, thermal thermistor lag, dual DC RIP, AC scanner belt (with rail clipping and loose-strap freezes), thoracic impedance, QRS-modulated ECG, finger PPG with pulsus paradoxus, MEG head-coil nodding, sub-TR and whole-volume MRI B0 shifts, and two-pool CO₂ BOLD waves.
 - **Cross-sensor replay:** Anchor the breathing clock to one recorded sensor (airflow, belt, dual RIP, capnogram, or ECG) and generate 5th–95th percentile envelopes across the unobserved sensors, with optional demographic lifespan priors.
 - **Interactive browser companion:** Explore the same mechanics live with 3D anatomy, 2D cutaway, and bell-jar views in the [interactive breathing simulator](https://brain-body-cognition.github.io/phrenic/).
@@ -65,29 +68,37 @@ phrenic replay demo/flow.csv --source airflow --fs 100 --age 35 --sex female --o
 
 ```python
 from phrenic import (
+    BlindPrior,
+    Hardware,
+    Physiology,
+    Protocol,
+    clinical_deviant,
+    simulate,
     simulate_respiration,
     simulate_sensors_from_flow,
     simulate_two_pool_co2,
     replay_sensor_array,
-    solve_lung_mechanics,
 )
 
-# 1. Forward multi-sensor simulation from a named preset
-sim = simulate_respiration(
-    duration_s=90,
-    preset="mild_bronchoconstriction",
-    sigh_times_s=(25,),
-    belt_clip_quantile=0.92,
-)
+# 1. Typed forward simulation selecting only the sensors you need
+phys = Physiology.from_preset("quiet_rest", rate_bpm=14.0, chemo_gain=0.04)
+prot = Protocol(duration_s=90.0, fs=50.0, sigh_times_s=(25.0,))
+hw = Hardware(sensors=("ac_belt", "capnogram", "mri_b0", "bold"), belt_clip_quantile=0.92)
+sim = simulate(phys, prot, hw, seed=1)
 
-# 2. Run recorded spirometry through the Konno-Mead chest wall and sensor models
-replayed = simulate_sensors_from_flow(sim["flow_l_s"], fs=sim["fs"], mri_tr_s=1.8)
+# 2. Named clinical profiles and priors (age-blind or demographic)
+copd = clinical_deviant("copd", rate_bpm=18.0)
+prior_draws = BlindPrior().sample_batch(64, seed=0)
 
-# 3. Two-pool alveolar and arterial CO2 kinetics -> delayed cortical BOLD
-gas = simulate_two_pool_co2(sim["flow_l_s"], fs=sim["fs"])
+# 3. Run recorded spirometry through the Konno-Mead chest wall and sensor models
+full = simulate_respiration(duration_s=90, preset="mild_bronchoconstriction", sigh_times_s=(25,))
+replayed = simulate_sensors_from_flow(full["flow_l_s"], fs=full["fs"], mri_tr_s=1.8)
 
-# 4. Project one recorded sensor across unobserved sensors with 90% intervals
-env = replay_sensor_array(sim["ac_belt"], fs=sim["fs"], source="belt", age=42, sex="female")
+# 4. Two-pool alveolar and arterial CO2 kinetics -> delayed cortical BOLD
+gas = simulate_two_pool_co2(full["flow_l_s"], fs=full["fs"])
+
+# 5. Project one recorded sensor across unobserved sensors with 90% intervals
+env = replay_sensor_array(full["ac_belt"], fs=full["fs"], source="belt", age=42, sex="female")
 ```
 
 ## Working with `neuroresp`
@@ -99,6 +110,7 @@ env = replay_sensor_array(sim["ac_belt"], fs=sim["fs"], source="belt", age=42, s
 The documentation site is at [brain-body-cognition.github.io/phrenic/docs](https://brain-body-cognition.github.io/phrenic/docs/).
 
 - [Model & Calibration](docs/model.md): architecture, lung and chest-wall equations, physiological parameter map, 30-adult quiet-rest validation figures, and sensor calibration status.
+- [SBI & Extensibility](docs/sbi-and-extensibility.md): typed `Physiology`/`Protocol`/`Hardware` pipeline, custom sensor registration, priors, clinical deviants, and `SimulationPosterior`.
 - [Interactive breathing simulator](https://brain-body-cognition.github.io/phrenic/): browser-based version of the lung and sensor core.
 
 ## References
