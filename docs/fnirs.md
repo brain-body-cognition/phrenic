@@ -165,9 +165,9 @@ Cortical gains are deconvolved from the 8/35 mm reference mixture (`ref_fraction
 
 Both compartments are projected through the modified Beer-Lambert law using Prahl's decadic molar extinction spectra interpolated at `fnirs_wavelengths_nm`, scaled by `ln(10) * 1e-6 * (distance_mm / 10) * fnirs_dpf` to yield natural-log `ΔOD`, and exponentiated to relative intensity `exp(-ΔOD + noise)`.
 
-### Cross-cohort empirical calibration and honest limits
+### Cross-cohort empirical calibration and limits
 
-Default magnitudes and phase ranges were informed by a cross-cohort optical replication across MULPA (57 adults, rest and motor), von Lühmann Dataset I (12 to 14 adults, 50 Hz with chest belt), DOMRIBrain (25 paired SNIRF and expired-CO2 runs across visual and breath-hold tasks), Rybář `ds004514` (7.81 and 8.93 Hz), and Adub (10 Hz).
+Default magnitudes and phase ranges come from five open fNIRS cohorts: MULPA (57 adults, rest and motor tasks with belt and short channels), von Lühmann Dataset I (12 to 14 adults, 50 Hz with chest belt), DOMRIBrain (25 paired optical and expired-CO2 runs across visual and breath-hold tasks), Rybář `ds004514` (7.81 and 8.93 Hz), and Adub (10 Hz).
 
 | Cohort (stratum) | Fast HbO / HbR RMS (µM) | Longer-wavelength RMS (mOD) | Fast HbO minus HbR phase | Short-to-long HbR phase |
 | :--- | ---: | ---: | ---: | ---: |
@@ -178,7 +178,7 @@ Default magnitudes and phase ranges were informed by a cross-cohort optical repl
 
 Keep four practical limits in mind when interpreting simulated fNIRS traces:
 
-- **Montage-dependent phase and amplitude distributions, not universal constants:** Short-to-long HbR phase was near quadrature in MULPA (`+89°` rest, `+94°` motor, where zero-lag SSR increased fast HbR respiratory variance to 140% and 181% of raw), moderate in von Lühmann (`+33°`), and small or negative in DOMRIBrain (`-21°` visual, `+7°` holds, which uses closer 785/830 nm wavelengths and a wider long montage). Treat `fnirs_short_long_hbr_lag_deg` as a distribution to sweep across device and montage regimes rather than a single fixed biological constant.
-- **Unresolved slow CO2 transit lag:** In DOMRIBrain's 25 simultaneous expired-CO2 runs, direct slow EtCO2 lag correlations were weak (`r = 0.060` to `0.151`) and reached the 20 s search boundary on short channels (long-channel medians 7.5 s during visual stimulation and 15.5 s during breath holds). The 6.5 s delay in `fnirs.py` is therefore an explicit model parameterisation rather than an empirically locked CO2 time constant.
+- **Montage-dependent phase and amplitude distributions:** Short-to-long HbR phase was near quadrature in MULPA (`+89°` rest, `+94°` motor, where zero-lag short-channel regression raised fast HbR respiratory variance to 140% and 181% of raw), moderate in von Lühmann (`+33°`), and small or negative in DOMRIBrain (`-21°` visual, `+7°` holds, which uses closer 785/830 nm wavelengths and a wider long montage). Sweep `fnirs_short_long_hbr_lag_deg` across device and montage regimes to match your setup.
+- **Unresolved slow CO2 transit lag:** In DOMRIBrain's 25 simultaneous expired-CO2 runs, direct slow EtCO2 lag correlations were weak (`r = 0.060` to `0.151`) and hit the 20 s search boundary on short channels (long-channel medians 7.5 s during visual stimulation and 15.5 s during breath holds). The 6.5 s delay in `fnirs.py` is a model parameter, pending stronger empirical locking.
 - **Sampling-rate floor for optical head-PPG recovery:** Resampling von Lühmann recordings from 50 Hz down to 2 Hz showed that optical cardiac-modulation breath extraction remained viable down to 4 to 5 Hz, degraded sharply at 3 Hz, and failed by 2.5 Hz. `phrenic` defaults to 12.5 Hz, comfortably inside the validated `>= 8` to `10` Hz production range.
 - **Simplified optical geometry:** The adapter models one short and one long optode pair with a single wavelength-independent DPF (`fnirs_dpf`), omitting wavelength-specific DPF differences, multi-channel spatial scalp heterogeneity, and probe-motion spikes.

@@ -15,7 +15,7 @@ flowchart LR
 
 ## 1. Separate biology from hardware (and swap sensors on the same breaths)
 
-Passing `Physiology`, `Protocol`, and `Hardware` to `simulate()` lets you render only the channels you need. `SENSOR_REGISTRY` ships with 19 registered built-in sensors: leaving `Hardware.sensors=None` renders the 13 default sensors (including `"fnirs"` and `"pupil"`), while the 6 opt-in sensors (`"bp"`, `"spo2"`, `"imu"`, `"eda"`, `"resp_emg"`, and `"eeg"`) are rendered whenever listed in `Hardware.sensors`. Because the returned dictionary also includes `state`, you can re-render the exact same breathing trajectory under a faster MRI repetition time, a different ECG sampling rate, harsher belt clipping, alternate fNIRS optode wavelengths and distances, different eye-tracker baselines and blink rates, or new arterial pressure, oximetry, IMU, EDA, EMG, and EEG settings without regenerating the person.
+Passing `Physiology`, `Protocol`, and `Hardware` to `simulate()` lets you render only the channels you need. `SENSOR_REGISTRY` ships with 19 registered built-in sensors: leaving `Hardware.sensors=None` renders the 13 default sensors (including `"fnirs"` and `"pupil"`), while the 6 opt-in sensors (`"bp"`, `"spo2"`, `"imu"`, `"eda"`, `"resp_emg"`, and `"eeg"`) render whenever listed in `Hardware.sensors`. Because the returned dictionary also includes `state`, you can sweep hardware settings (MRI TR, ECG sampling rate, belt clipping, optode geometry, or blink rate) on the exact same breaths without regenerating the physiology.
 
 ```python
 import numpy as np
@@ -116,7 +116,7 @@ X, Theta, feature_names, target_names = post.to_training_arrays()
 
 ### What `SimulationPosterior` handles out of the box
 
-- **Missing sensors (`predict()` / `predict_one()`):** Predictions automatically restrict the lookup to whichever features are finite in the observed recording. When every informative channel for a parameter is missing, the estimate falls back to the prior bank rather than failing or guessing.
+- **Missing sensors (`predict()` / `predict_one()`):** Predictions automatically restrict the lookup to whichever features are finite in the observed recording. When every informative channel for a parameter is missing, the estimate returns the prior distribution cleanly.
 - **Calibration checks (`sbc_check()`):** Evaluates held-out simulations for empirical interval coverage, Pearson correlation, mean absolute error, and posterior rank balance. With `calibrate=True`, interval widths are adjusted separately for each observed subset of sensors.
 - **Repeat-visit uncertainty (`fit_visit_variance()` and `predict_next_visit()`):** Within-scan posterior intervals are naturally narrower than day-to-day biological fluctuation. Passing paired repeat visits estimates the extra between-visit standard deviation and folds it into predictions for a future session.
 - **Normative scoring (`deviation_profile()`):** Compares age-blind waveform estimates against a `NormativePrior` to return z-scores and centiles without using demographics during inference.

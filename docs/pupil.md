@@ -98,7 +98,7 @@ Every key below is returned in the Python dictionary and written to `pupil.csv` 
 
 ---
 
-## Forward model, empirical calibration, and honest boundaries
+## Forward model, empirical calibration, and limits
 
 ### Forward mechanism
 
@@ -111,7 +111,7 @@ The adapter drives fractional diameter changes on the physiology clock from thre
 
 ### Empirical calibration
 
-Default settings were calibrated across two direct-belt eye-tracking cohorts (Synchrony 2 and BBBD 4) plus a public Tobii Glasses cohort (`ds007537`) for physical millimetre scaling. Both direct-belt cohorts showed a small, expiration-peaking respiratory pupil wave (consistent with Schaefer et al., 2025) that exceeded all 199/199 within-block circular-shift surrogates (*p* = .005 each).
+Default settings were calibrated across two direct-belt eye-tracking cohorts (Synchrony, a lab task cohort; BBBD, a naturalistic movie-watching cohort) plus a public Tobii Glasses cohort (`ds007537`) for physical millimetre scaling. Both direct-belt cohorts showed a small, expiration-peaking respiratory pupil wave (consistent with Schaefer et al., 2025) that exceeded all 199/199 within-block circular-shift surrogates (*p* = .005 each).
 
 | Calibration source | Sample | Finding | Role in `pupil.py` |
 | :--- | :--- | :--- | :--- |
@@ -120,13 +120,13 @@ Default settings were calibrated across two direct-belt eye-tracking cohorts (Sy
 | **Tobii Glasses (`ds007537`)** | 29 adults (8.29 h) | Median 4.06 mm [10th-90th percentile: 3.26 to 5.20 mm] | Sets default `pupil_baseline_mm = 4.06` |
 | **Synchrony 2 & BBBD 4 sighs** | 24 and 13 adults | Synchrony +2.44% peak at 1.25 s (*p* = .015 vs shifts, *p* = .16 vs typical breaths); BBBD +2.81% at 1.75 s (*p* = .41 vs shifts, *p* = .45 vs typical breaths) | Leaves `pupil_sigh_frac = 0.0` by default (opt-in sensitivity parameter) |
 
-### Honest boundaries
+### Limits
 
 Keep three practical limits in mind when using simulated pupil traces:
 
-- **Conditioning pupil on breathing and heart rate did not improve held-out TEPR SNR:** In Synchrony (24 adults, 2,204 active trials across 221 blocks), conditioning pupil diameter on respiratory phase, large breaths, and beat-to-beat heart rate changed held-out task-evoked pupillary response (TEPR) SNR from 0.450 to 0.448 (paired mean change -0.0015, 95% bootstrap interval -0.0164 to +0.0116). In BBBD (29 viewers), inter-subject movie correlation was similarly unchanged (0.523 to 0.521, paired change -0.0024, 95% interval -0.0086 to +0.0038). The breath-locked wave is genuine and replicable, but its ~0.45% amplitude is small beside typical task responses (~3.16% mean, ~7.75% within-block trial SD), luminance changes, and slow arousal fluctuations. Use `pupil.py` to model physiological phase coupling, blink-handling pipelines, and sensitivity tests rather than to expect large TEPR denoising gains.
+- **Small effect beside task-evoked responses:** In Synchrony (24 adults, 2,204 active trials across 221 blocks), conditioning pupil diameter on respiratory phase, large breaths, and beat-to-beat heart rate left held-out task-evoked pupillary response (TEPR) SNR essentially unchanged (0.450 to 0.448; paired mean change -0.0015, 95% bootstrap interval -0.0164 to +0.0116). In BBBD (29 viewers), inter-subject movie correlation was similarly unchanged (0.523 to 0.521; paired change -0.0024, 95% interval -0.0086 to +0.0038). The ~0.45% breath wave is replicable, yet tiny beside typical task responses (~3.16% mean, ~7.75% within-block trial SD), luminance shifts, and slow arousal drift. Use `pupil.py` to model physiological phase coupling, blink handling, and sensitivity analyses.
 - **Sigh-specific dilation is optional by default:** Because Synchrony's +2.44% peak at 1.25 s did not replicate against shifted or typical breaths in BBBD, `pupil_sigh_frac` defaults to `0.0`. Pass a positive value (such as `0.024`) only when explicitly testing a sigh-evoked impulse.
-- **Cross-cohort millimetre scaling and unmodelled visual factors:** Neither direct-belt cohort measured its breath wave in millimetres, so the ~0.018 mm resting respiratory amplitude combines cohorts against the `ds007537` interaction-session baseline (recorded under variable luminance rather than an age-stratified dark-adapted rest standard). Pupillary light reflexes, accommodation, gaze-angle foreshortening, and cognitive evoked responses are omitted.
+- **Cross-cohort millimetre scaling and unmodelled visual factors:** Neither direct-belt cohort measured its breath wave in millimetres, so the ~0.018 mm resting respiratory amplitude combines cohorts against the `ds007537` interaction-session baseline (recorded under variable room luminance). Pupillary light reflexes, accommodation, gaze-angle foreshortening, and cognitive evoked responses are omitted.
 
 ## References
 

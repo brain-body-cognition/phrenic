@@ -7,7 +7,7 @@ analytic waveforms, how individual physical parameters change breath
 shape, how resting bronchoconstriction presets behave, and how to replay
 real spirometry through the same sensor layer.
 
-See [Model & Calibration](../model.md) for the architecture and
+See [Physiological Model](../model.md) for the architecture and
 equations, and the
 [README](https://github.com/brain-body-cognition/phrenic#simulate-coupled-sensors-from-one-breathing-body)
 for CLI flags. The analysis steps use the sister package `neuroresp`,
