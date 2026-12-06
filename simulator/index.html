@@ -9,7 +9,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" type="image/png" href="assets/icon-192.png">
 <link rel="apple-touch-icon" href="assets/icon-192.png">
-<link rel="stylesheet" href="styles.css?v=202612061700">
+<link rel="stylesheet" href="styles.css?v=202612061800">
 </head>
 <body data-mode="explore">
 <header class="topbar">
@@ -131,9 +131,14 @@
     <div class="lab-stage" id="labAnatBox">
       <div class="stage-slot" data-stage></div>
     </div>
-    <div class="lab-lower">
+    <div class="lab-rail-bar"><div class="seg sm" id="labRailTab" role="group" aria-label="Right rail plots"><button type="button" data-rtab="loops" aria-pressed="true">Loops</button><button type="button" data-rtab="spectral" aria-pressed="false">Phase &amp; Spectrum</button></div></div>
+    <div class="lab-lower" id="labLoopsPane">
       <figure><h3>Flow–volume loop <span data-info="fv"></span></h3><canvas id="fv" role="img" aria-label="Flow plotted against lung volume for each breath"></canvas></figure>
       <figure><h3>Chest–abdomen loop <span data-info="km"></span></h3><canvas id="km" role="img" aria-label="Chest band plotted against abdomen band for each breath"></canvas></figure>
+    </div>
+    <div class="lab-lower" id="labSpectralPane" hidden>
+      <figure><h3>Respiratory spectrogram</h3><canvas id="labSpec" role="img" aria-label="Time-frequency spectrogram of breathing with MRI Nyquist frequency line"></canvas></figure>
+      <figure><h3>Cardiorespiratory phase (0°–360°)</h3><canvas id="labPolar" role="img" aria-label="Polar phase plot of heart rate and pulse amplitude across the breathing cycle"></canvas></figure>
     </div>
   </aside>
 </section>
@@ -156,24 +161,26 @@
 <script src="vendor/three.min.js"></script>
 <script src="vendor/GLTFLoader.js"></script>
 <script src="vendor/DRACOLoader.js"></script>
-<script src="theme.js?v=202612061700"></script>
-<script src="plot.js?v=202612061700"></script>
-<script src="sim.js?v=202612061700"></script>
-<script src="stream.js?v=202612061700"></script>
-<script src="catalog.js?v=202612061700"></script>
-<script src="anatomy2d.js?v=202612061700"></script>
-<script src="subject2d-body.js?v=202612061700"></script>
-<script src="subject2d.js?v=202612061700"></script>
-<script src="anatomy.js?v=202612061700"></script>
-<script src="reconstruct_data.js?v=202612061700"></script>
-<script src="reconstruct.js?v=202612061700"></script>
-<script src="shell.js?v=202612061700"></script>
-<script src="lab-plots.js?v=202612061700"></script>
-<script src="monitors.js?v=202612061700"></script>
-<script src="explore.js?v=202612061700"></script>
-<script src="compare.js?v=202612061700"></script>
-<script src="lab.js?v=202612061700"></script>
-<script src="architecture.js?v=202612061700"></script>
-<script src="boot.js?v=202612061700"></script>
+<script src="theme.js?v=202612061800"></script>
+<script src="plot.js?v=202612061800"></script>
+<script src="sim.js?v=202612061800"></script>
+<script src="domains-extra.js?v=202612061800"></script>
+<script src="stream.js?v=202612061800"></script>
+<script src="catalog.js?v=202612061800"></script>
+<script src="anatomy2d.js?v=202612061800"></script>
+<script src="subject2d-body.js?v=202612061800"></script>
+<script src="subject2d.js?v=202612061800"></script>
+<script src="anatomy.js?v=202612061800"></script>
+<script src="reconstruct_data.js?v=202612061800"></script>
+<script src="reconstruct.js?v=202612061800"></script>
+<script src="shell.js?v=202612061800"></script>
+<script src="lab-plots.js?v=202612061800"></script>
+<script src="spectral.js?v=202612061800"></script>
+<script src="monitors.js?v=202612061800"></script>
+<script src="explore.js?v=202612061800"></script>
+<script src="compare.js?v=202612061800"></script>
+<script src="lab.js?v=202612061800"></script>
+<script src="architecture.js?v=202612061800"></script>
+<script src="boot.js?v=202612061800"></script>
 </body>
 </html>

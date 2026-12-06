@@ -10,7 +10,7 @@
   function find(list, id) { for (var i = 0; i < list.length; i++) if (list[i][0] === id) return list[i]; return null; }
 
   var state = Object.assign({
-    view: "live", disp: "standard", paused: false, mode: "simple", names: "plain", model: "mechanics", preset: "quiet_rest", activePreset: "quiet_rest", problem: "",
+    view: "live", disp: "standard", rtab: "loops", paused: false, mode: "simple", names: "plain", model: "mechanics", preset: "quiet_rest", activePreset: "quiet_rest", problem: "",
     asthma: false, narrowing: 0, narrowingPos: 0, effort_mode: "vt", peak_pmus_cmh2o: 6,
     duration_s: 30, fs: 100, seed: 1,
     rate_bpm: 14, rate_sd_bpm: 1, duty_cycle: 0.4, inh_pause_s: 0.15, exp_pause_s: 0.4, vt_l: 0.5, vt_cv: 0.08,
@@ -467,12 +467,16 @@
         breaths: done.map(function (b) { return { start: b.lo / win.fs, end: b.hi / win.fs, sigh: b.sigh }; }),
         current: [done.length ? done[done.length - 1].hi : Math.max(0, win.n - 5 * win.fs), win.n - 1]
       };
-      LP.drawLoops($("fv"), $("km"), win, loops, liveRanges);
+      if (state.rtab === "loops") LP.drawLoops($("fv"), $("km"), win, loops, liveRanges);
       var f = stream.anatomyFrame();
       if (f) { f.pmusPeak = stream.basePmax; App.stage.update(f); }
       if (ts - lastLower > 1000 || lastLower === 0) {
         lastLower = ts;
         var w60 = stream.window(60, 0.02);
+        if (state.rtab === "spectral" && window.PhrenicSpectral) {
+          window.PhrenicSpectral.drawSpectrogram($("labSpec"), w60, 60, { height: 196 });
+          window.PhrenicSpectral.drawPolarPhase($("labPolar"), w60, { height: 210 });
+        }
         LP.drawStats($("stats"), LP.breathStats(w60, w60.breaths));
         $("statsNote").textContent = "Medians of ordinary breaths in the last 60 s";
         $("pyCode").textContent = pythonCall();
@@ -517,7 +521,11 @@
     lastSim = sim;
     var summary = S.breathSummary(sim);
     drawSnapshotStrips();
-    LP.drawLoops($("fv"), $("km"), sim, summary, null);
+    if (state.rtab === "loops") LP.drawLoops($("fv"), $("km"), sim, summary, null);
+    else if (window.PhrenicSpectral) {
+      window.PhrenicSpectral.drawSpectrogram($("labSpec"), sim, state.duration_s, { height: 196 });
+      window.PhrenicSpectral.drawPolarPhase($("labPolar"), sim, { height: 210 });
+    }
     var rows = summary.breaths.map(function (b) {
       return { lo: Math.round(b.start * sim.fs), hi: Math.min(sim.n - 1, Math.round(b.end * sim.fs)), sigh: b.sigh,
         vt: b.vt, tptef: b.tptef, vee: b.vee, phase: b.phase, pmus: b.pmus };
@@ -620,6 +628,16 @@
   document.querySelectorAll("#labDisp [data-disp]").forEach(function (b) {
     b.addEventListener("click", function () { state.disp = b.dataset.disp; syncDisp(); });
   });
+  function syncRailTab() {
+    document.querySelectorAll("#labRailTab [data-rtab]").forEach(function (b) { b.setAttribute("aria-pressed", String(b.dataset.rtab === state.rtab)); });
+    $("labLoopsPane").hidden = state.rtab !== "loops";
+    $("labSpectralPane").hidden = state.rtab !== "spectral";
+    lastLower = 0;
+    if (active) { if (live()) liveDirty = true; else if (lastSim) render(); }
+  }
+  document.querySelectorAll("#labRailTab [data-rtab]").forEach(function (b) {
+    b.addEventListener("click", function () { state.rtab = b.dataset.rtab; syncRailTab(); });
+  });
   $("pause").addEventListener("click", togglePause);
   $("speedSel").addEventListener("change", function (e) { state.speed = Number(e.target.value); });
   $("zoomIn").addEventListener("click", function () { zoom(-1); });
@@ -695,6 +713,7 @@
       active = true;
       if (params.view === "snapshot" || params.view === "live") { if (params.view !== state.view) { state.view = params.view; renderEvents(); renderControls(); renderStripList(); syncZoom(); } }
       if (params.disp === "monitors" || params.disp === "standard") { state.disp = params.disp; syncDisp(); }
+      if (params.rtab === "spectral" || params.rtab === "loops") { state.rtab = params.rtab; syncRailTab(); }
       if (params.preset && C.isPreset(params.preset) && params.preset !== state.activePreset) choosePreset(params.preset);
       App.stage.defaultView();
       if (params.anat === "subject" || params.anat === "diagram" || params.anat === "jar") App.stage.setMode(params.anat);

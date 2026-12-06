@@ -397,9 +397,13 @@ canvas { max-width: 100%; }
 #exModelNote { margin: 0; }
 .ex-recorded h2, .ex-hidden h2 { font-size: 21px; margin: 4px 0 8px; }
 .ex-recorded .trace + .trace, .ex-hidden .trace + .trace { margin-top: 8px; }
-.reveal { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; background: #fff9eb; border: 1px solid #dab36a; border-radius: 5px; color: #795005; font-weight: 600; padding: 10px 12px; cursor: pointer; }
-.reveal:hover, .reveal[aria-pressed="true"] { background: #f8eacb; }
-.ex-hidden { padding: 10px 12px; border-left: 3px solid var(--drive); background: #fffdf8; min-width: 0; }
+.reveal { display: inline-flex; align-items: center; gap: 8px; align-self: flex-start; background: #fff; border: 1px solid #cbd5e1; border-radius: 4px; color: var(--ink); font-weight: 600; font-size: 13.5px; padding: 7px 12px; cursor: pointer; }
+.reveal:hover { border-color: var(--accent); color: var(--accent); background: #f4fbfa; }
+.reveal[aria-pressed="true"] { border-color: var(--accent); color: #fff; background: var(--accent); }
+.ex-hidden { padding: 12px 14px; border-left: 3px solid var(--accent); border-top: 1px solid var(--line); background: #f8fafc; min-width: 0; }
+.lab-rail-bar { padding: 10px 14px 0; border-top: 1px solid var(--line); display: flex; justify-content: center; }
+.ws-lab.no-anatomy .lab-rail-bar { border-top: 0; }
+.lab-rail .lab-lower { border-top: 0; padding-top: 10px; }
 .ex-hidden h2 small { font: 400 12px var(--sans); color: var(--muted); margin-left: 8px; }
 .montage { border-bottom: 1px solid var(--line); padding: 9px 0; }
 .montage h3 { font-size: 16px; margin-bottom: 6px; }

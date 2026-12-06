@@ -20,6 +20,12 @@
     ["cheyne_stokes", "Cheyne\u2013Stokes breathing", "Sleep"],
     ["obstructive_apnoea", "Obstructive sleep apnoea", "Sleep"]
   ];
+  var EX = root.PhrenicExtraDomains;
+  if (EX) {
+    Object.assign(S.PRESETS, EX.PRESETS);
+    Object.assign(S.SHARED_DEFAULTS, EX.SHARED_DEFAULTS);
+    BREATHING = BREATHING.concat(EX.PRESET_GROUPS);
+  }
   var LONG_PRESETS = { cheyne_stokes: true, obstructive_apnoea: true };
   var AIRWAY = ["resistance_cmh2o_s_l", "rohrer_k2", "compliance_l_cmh2o", "exp_resistance_ratio",
     "volume_resistance_slope", "braking_tau_s", "ventilation_heterogeneity"];
@@ -35,7 +41,9 @@
   function label(id) { for (var i = 0; i < BREATHING.length; i++) if (BREATHING[i][0] === id) return BREATHING[i][1]; return id; }
   function isPreset(id) { return !!S.PRESETS[id]; }
   function presetOptions() {
-    return ["Rest and posture", "Airways and lungs", "Sleep"].map(function (g) {
+    var groups = ["Rest and posture", "Airways and lungs", "Sleep"];
+    BREATHING.forEach(function (b) { if (groups.indexOf(b[2]) < 0) groups.push(b[2]); });
+    return groups.map(function (g) {
       return '<optgroup label="' + g + '">' + BREATHING.filter(function (b) { return b[2] === g; })
         .map(function (b) { return '<option value="' + b[0] + '">' + b[1] + '</option>'; }).join("") + '</optgroup>';
     }).join("");
@@ -160,7 +168,8 @@
     sleep: { label: "Sleep lab (PSG)", short: "Sleep PSG", keys: ["pressure", "therm", "bands"], hidden: ["flow", "volume"] },
     mri: { label: "MRI scanner", short: "MRI scanner", keys: ["belt", "mri", "bold"], hidden: ["flow", "volume"] },
     bedside: { label: "Bedside / Anaesthesia", short: "Bedside", keys: ["capno", "imped", "ecg"], hidden: ["flow", "volume"] },
-    wearables: { label: "Wearables / Ageing", short: "Wearables", keys: ["ecg", "ppg"], hidden: ["flow", "volume"] }
+    wearables: { label: "Wearables / Ageing", short: "Wearables", keys: ["ecg", "ppg"], hidden: ["flow", "volume"] },
+    exercise: { label: "Exercise / CPET", short: "Exercise", keys: ["flow", "capno", "ecg"], hidden: ["volume", "effort"] }
   };
 
   root.PhrenicCatalog = {

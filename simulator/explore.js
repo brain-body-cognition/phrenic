@@ -10,7 +10,8 @@
     pulmonary: { span: 16, states: {
       quiet: ["Quiet rest", "quiet_rest", "Spirometry measures air moving through the mouth; capnography measures the CO₂ in exhaled gas."],
       mild: ["Mild narrowing", "mild_bronchoconstriction", "Small airway narrowing slows exhalation and changes the capnogram plateau."],
-      moderate: ["Moderate narrowing", "moderate_bronchoconstriction", "Air trapping increases as narrowed airways empty more slowly. Muscle effort and lung volume reveal what flow alone misses."]
+      moderate: ["Moderate narrowing", "moderate_bronchoconstriction", "Air trapping increases as narrowed airways empty more slowly. Muscle effort and lung volume reveal what flow alone misses."],
+      speech: ["Speech phrasing", "speech_breathing", "Short inspirations replenish air for prolonged, braked expirations resembling spoken phrases."]
     }},
     sleep: { span: 60, note: "Stylised open-loop mechanical models of sleep breathing; sleep staging and blood-gas feedback are not simulated.", states: {
       nrem: ["NREM sleep", "nrem_sleep", "Compare the nonlinear nasal pressure signal, thermal airflow and chest/abdomen displacement during regular breathing."],
@@ -25,11 +26,17 @@
     }},
     bedside: { span: 16, states: {
       quiet: ["Quiet rest", "quiet_rest", "Capnography, thoracic impedance and ECG provide different views of breathing and circulation."],
-      narrowing: ["Airway narrowing", "moderate_bronchoconstriction", "The capnogram becomes sloped as the lung empties unevenly. Impedance follows chest displacement rather than airway flow."]
+      narrowing: ["Airway narrowing", "moderate_bronchoconstriction", "The capnogram becomes sloped as the lung empties unevenly. Impedance follows chest displacement rather than airway flow."],
+      sedation: ["Sedation / Opioid", "sedation_opioid", "Depressed respiratory drive slows breathing and lengthens the low-flow interval after exhalation."]
     }},
     wearables: { span: 16, states: {
       young: ["Young adult rest", "quiet_rest", "Breathing modulates heart rate, ECG amplitude and the peripheral pulse. Neither waveform measures airflow directly."],
-      ageing: ["Healthy ageing", "healthy_ageing", "A weaker respiratory heart-rate swing can make breathing harder to infer from a wearable even when air continues to move."]
+      ageing: ["Healthy ageing", "healthy_ageing", "A weaker respiratory heart-rate swing can make breathing harder to infer from a wearable even when air continues to move."],
+      paced: ["Slow paced (0.1 Hz)", "paced_01hz", "Six breaths per minute and larger tidal volumes align respiration with slow cardiovascular oscillations and amplify RSA."]
+    }},
+    exercise: { span: 16, note: "Illustrative exercise and hyperventilation mechanics; metabolic gas production and absolute blood-gas feedback are not modelled in the live stream.", states: {
+      cpet: ["Exercise / CPET", "exercise_cpet", "High tidal volumes and fast rates push turbulent airway resistance up and drive large minute ventilation."],
+      hypervent: ["Hyperventilation", "hyperventilation", "Rapid, elevated respiratory drive raises ventilation above resting demand."]
     }}
   };
   var PHASE = {
@@ -94,7 +101,8 @@
       sleep: [airway, chest, diaphragm],
       mri: [chest, lungs, diaphragm],
       bedside: [airway, chest, heart],
-      wearables: [heart, vagus, diaphragm]
+      wearables: [heart, vagus, diaphragm],
+      exercise: [airway, lungs, heart]
     }[st.story];
     if ((st.hidden && hiddenKeys().indexOf("effort") >= 0) || (st.story === "sleep" && st.state === "osa")) pins.push(nerve);
     App.stage.setCallouts(pins);
@@ -117,13 +125,13 @@
     $("exMonitor").hidden = st.disp !== "monitors";
     buildPlots($("exRecorded"), montage().keys, false);
     buildPlots($("exHiddenPlots"), hiddenKeys(), true);
-    if (App.stage.setSensors) App.stage.setSensors(montage().keys, { scene: st.story, revealHidden: st.hidden });
+    if (App.stage.setSensors) App.stage.setSensors(montage().keys, { scene: st.story === "exercise" ? "pulmonary" : st.story, revealHidden: st.hidden });
     setCallouts();
   }
   function draw() {
     var LP = window.PhrenicLabPlots, span = story().span, win = stream.window(span, 0.02);
     if (st.disp === "monitors" && window.PhrenicMonitors) {
-      window.PhrenicMonitors.drawExploreMonitor($("exMonitor"), st.story, win, span, ranges);
+      window.PhrenicMonitors.drawExploreMonitor($("exMonitor"), st.story === "exercise" ? "pulmonary" : st.story, win, span, ranges);
     }
     document.querySelectorAll("#wsExplore figure[data-signal]").forEach(function (fig) {
       if (fig.closest("[hidden]")) return;
