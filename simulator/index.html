@@ -9,7 +9,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" type="image/png" href="assets/icon-192.png">
 <link rel="apple-touch-icon" href="assets/icon-192.png">
-<link rel="stylesheet" href="styles.css?v=202612061800">
+<link rel="stylesheet" href="styles.css?v=202612061830">
 </head>
 <body data-mode="explore">
 <header class="topbar">
@@ -43,7 +43,13 @@
       <div id="exRecorded"></div>
       <div id="exMonitor" hidden></div>
     </section>
-    <section id="exHidden" class="ex-hidden" aria-label="Hidden physiology" hidden><h2>Hidden physiology <small>Model ground truth</small></h2><div id="exHiddenPlots"></div>
+    <section id="exHidden" class="ex-hidden" aria-label="Hidden physiology" hidden>
+      <div class="ex-hidden-head">
+        <h2>Hidden physiology <small>Model ground truth</small></h2>
+        <label class="ci-check"><input type="checkbox" id="exCi"> <span>50% &amp; 90% Bayesian CI</span> <span data-info="exCi"></span></label>
+      </div>
+      <p class="ci-legend" id="exCiLegend" hidden>Solid line: true physiology &middot; inner/outer bands: 50% &amp; 90% posterior CI inferred from recorded sensors</p>
+      <div id="exHiddenPlots"></div>
     <dl class="metrics">
       <div><dt><span id="exRateNum">–</span><small>/min</small></dt><dd>Breathing rate</dd></div>
       <div><dt><span id="exTptefNum">–</span></dt><dd>tPTEF/Te <span data-info="tptef"></span></dd></div>
@@ -100,6 +106,7 @@
       <p class="note"><button type="button" class="linkbtn" id="stripsAll">All</button> &middot; <button type="button" class="linkbtn" id="stripsNone">None</button></p>
       <ul class="strips" id="stripList"></ul>
       <label class="check" title="Draws the true flow or volume faintly behind each recording; where they part company, the recording has stopped following the breathing."><input type="checkbox" id="overlay"> Overlay true flow or volume</label>
+      <label class="check"><input type="checkbox" id="ciBands"> 50% &amp; 90% prior predictive CI <span data-info="labCi"></span></label>
     </details>
     <p class="names adv-only">Names: <button type="button" class="linkbtn" data-names="plain">plain</button> &middot; <button type="button" class="linkbtn" data-names="code">phrenic</button></p>
     <div id="controlGroups"></div>
@@ -116,6 +123,7 @@
         <button type="button" class="btn sm" id="pause">Pause</button>
         <select id="speedSel" aria-label="Speed"><option value="0.25">0.25&times;</option><option value="0.5">0.5&times;</option><option value="1">1&times;</option><option value="2">2&times;</option><option value="4">4&times;</option></select>
         <span class="zoom"><button type="button" class="btn sm" id="zoomOut" aria-label="Zoom out" title="Show more time (or Ctrl/&#8984; + scroll)">&minus;</button><span id="spanLabel">30 s</span><button type="button" class="btn sm" id="zoomIn" aria-label="Zoom in" title="Show less time">+</button></span>
+        <span class="ci-ctrl" id="labCiWrap"><button type="button" class="btn sm" id="labCiToggle" aria-pressed="false" title="Show live 50% and 90% Bayesian prior predictive bands on Standard waveforms">CI bands</button><span data-info="labCi"></span></span>
         <button type="button" class="btn sm" id="labAnatToggle" aria-pressed="true" title="Show or hide the 3D anatomy panel">Anatomy</button>
       </div>
     </div>
@@ -162,8 +170,9 @@
 <script src="vendor/GLTFLoader.js"></script>
 <script src="vendor/DRACOLoader.js"></script>
 <script src="theme.js?v=202612061800"></script>
-<script src="plot.js?v=202612061800"></script>
+<script src="plot.js?v=202612061830"></script>
 <script src="sim.js?v=202612061800"></script>
+<script src="ci.js?v=202612061830"></script>
 <script src="domains-extra.js?v=202612061800"></script>
 <script src="stream.js?v=202612061800"></script>
 <script src="catalog.js?v=202612061800"></script>
@@ -173,13 +182,13 @@
 <script src="anatomy.js?v=202612061800"></script>
 <script src="reconstruct_data.js?v=202612061800"></script>
 <script src="reconstruct.js?v=202612061800"></script>
-<script src="shell.js?v=202612061800"></script>
-<script src="lab-plots.js?v=202612061800"></script>
+<script src="shell.js?v=202612061830"></script>
+<script src="lab-plots.js?v=202612061830"></script>
 <script src="spectral.js?v=202612061800"></script>
 <script src="monitors.js?v=202612061800"></script>
-<script src="explore.js?v=202612061800"></script>
+<script src="explore.js?v=202612061830"></script>
 <script src="compare.js?v=202612061800"></script>
-<script src="lab.js?v=202612061800"></script>
+<script src="lab.js?v=202612061830"></script>
 <script src="architecture.js?v=202612061800"></script>
 <script src="boot.js?v=202612061800"></script>
 </body>

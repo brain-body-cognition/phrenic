@@ -683,3 +683,12 @@ canvas { max-width: 100%; }
   .hw-ls-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .hw-pft-upper, .hw-wear { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* Live Bayesian CI toggles and legends */
+.ex-hidden-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; margin-bottom: 4px; }
+.ex-hidden-head h2 { margin: 0; }
+.ci-check { display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; font-weight: 500; color: var(--ink); cursor: pointer; }
+.ci-check input { accent-color: var(--drive); margin: 0; }
+.ci-legend { margin: 0 0 8px; font-size: 11.5px; color: var(--muted); }
+.ci-ctrl { display: inline-flex; align-items: center; gap: 4px; }
+.lab-ctrls #labCiToggle[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); background: #effaf8; }

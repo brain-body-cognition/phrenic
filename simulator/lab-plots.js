@@ -169,6 +169,8 @@
       ctx.strokeStyle = LINE; ctx.lineWidth = 1;
       ctx.beginPath(); ctx.moveTo(0, Math.round(yBot) + 0.5); ctx.lineTo(x1, Math.round(yBot) + 0.5); ctx.stroke();
       if (ser.rangeWithOverlay && o.overlay) list = list.concat(ser.overlay);
+      var ciBand = (o.ciBands && root.PhrenicCI) ? root.PhrenicCI.predictiveBand(k, sim, ser.main) : null;
+      if (ciBand) list = list.concat([{ t: ciBand.t, y: ciBand.lo90 }, { t: ciBand.t, y: ciBand.hi90 }]);
       var r = PL.rangeVis(list, t0, t0 + spanS);
       if (o.steady) r = o.steady(k, r);
       var pad = (r[1] - r[0]) * 0.08, lo = r[0] - pad, hi = r[1] + pad;
@@ -186,6 +188,7 @@
       ctx.strokeStyle = LINE; ctx.beginPath(); ctx.moveTo(x0 + 0.5, yTop + 4); ctx.lineTo(x0 + 0.5, yBot - 2); ctx.stroke();
       ctx.save();
       ctx.beginPath(); ctx.rect(x0, yTop, x1 - x0, h); ctx.clip();
+      if (ciBand && root.PhrenicCI) root.PhrenicCI.drawRibbon(ctx, ciBand, colour(k), X, Y);
       if (o.overlay) ser.overlay.forEach(function (ov) { PL.drawSeries(ctx, ov, X, Y); });
       if (ser.rail !== undefined) {
         ctx.strokeStyle = T.alt[0]; ctx.setLineDash([5, 4]); ctx.lineWidth = 1;

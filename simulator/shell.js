@@ -34,7 +34,9 @@
     pmus: ["P_mus", "Modelled pressure produced by the breathing muscles, in cmH₂O; a proxy for respiratory drive, not a direct measurement of nerve firing."],
     ar1: ["AR(1) φ", "Lag-one correlation of successive breath durations. Positive values indicate persistence in breathing timing."],
     rsa: ["RSA", "Respiratory sinus arrhythmia: the heart-rate swing over a breath, estimated from R–R intervals."],
-    slope: ["Phase III slope", "Rate of CO₂ rise during the alveolar plateau of expiration (mmHg/s). A steeper slope can reflect uneven regional emptying."]
+    slope: ["Phase III slope", "Rate of CO₂ rise during the alveolar plateau of expiration (mmHg/s). A steeper slope can reflect uneven regional emptying."],
+    exCi: ["Bayesian posterior CI", "Shades live 50% (inner) and 90% (outer) credible intervals for how closely hidden physiology can be inferred from the recorded sensors above (28-draw browser ensemble). The band stays tight when sensors track breathing directly and widens during belt clipping, breath holds, airway obstruction, or weak ageing RSA. Offline Python MCMC/SBI is more exact."],
+    labCi: ["Bayesian prior predictive CI", "Shades live 50% (inner) and 90% (outer) prior predictive bands around each sensor using phrenic’s population and hardware priors (belt gain, BMI-driven MRI B₀ scaling, dead space, CVR, and age-dependent RSA/PPG). Calibrated airflow stays narrow while uncalibrated belts, MRI B₀, and wearables fan out across individuals."]
   };
   var pop = document.createElement("div"), anchor = null, pinned = false;
   pop.className = "info-popover"; pop.id = "metricInfo"; pop.setAttribute("role","tooltip"); pop.hidden = true;

@@ -21,7 +21,7 @@
     speed: 1, span: 30, viewStart: 0,
     mri_tr_s: 1.5, mri_shots_per_tr: 8, mri_pe_scale_mm_per_l: 1.2, mri_polarity: 1,
     heart_rate_bpm: 68, rsa_amp_bpm: 6, mayer_amp_bpm: 2.5, qrs_mod_depth: 0.2,
-    overlay: true, pin: null, hoverPin: null,
+    overlay: true, ciBands: false, pin: null, hoverPin: null,
     order: ["flow", "bands", "belt", "capno", "ecg", "effort", "mri", "pressure", "therm", "bandsum", "ppg", "imped", "megAp", "megPitch", "bold"],
     shown: { flow: true, bands: true, belt: true, capno: true, ecg: true, effort: false, mri: false, pressure: false, therm: false, bandsum: false,
       ppg: false, imped: false, megAp: false, megPitch: false, bold: false }
@@ -207,6 +207,7 @@
     $("breathingSel").value = state.activePreset && mech() ? state.activePreset : "custom";
     $("problemSel").value = state.problem;
     $("overlay").checked = state.overlay;
+    if ($("ciBands")) $("ciBands").checked = state.ciBands;
     App.fill($("controlGroups"));
     syncEvents();
   }
@@ -442,7 +443,7 @@
       });
       return;
     }
-    geom = LP.drawStrips($("strips"), sim, t0, span, { keys: shownKeys(), overlay: state.overlay, steady: sim.live ? steadyRange : null, highlight: highlightKeys() });
+    geom = LP.drawStrips($("strips"), sim, t0, span, { keys: shownKeys(), overlay: state.overlay, ciBands: state.ciBands, steady: sim.live ? steadyRange : null, highlight: highlightKeys() });
     var capnoInfo = $("labCapnoInfo"), row = geom ? geom.keys.indexOf("capno") : -1;
     capnoInfo.hidden = row < 0;
     if (row >= 0) {
@@ -622,9 +623,19 @@
   document.querySelectorAll("#labView [data-view]").forEach(function (b) { b.addEventListener("click", function () { setView(b.dataset.view); }); });
   function syncDisp() {
     document.querySelectorAll("#labDisp [data-disp]").forEach(function (b) { b.setAttribute("aria-pressed", String(b.dataset.disp === state.disp)); });
+    if ($("labCiWrap")) $("labCiWrap").hidden = state.disp === "monitors";
     if (active) { if (live()) liveDirty = true; else drawSnapshotStrips(); }
     App.updateHash();
   }
+  function syncCi() {
+    if ($("labCiToggle")) $("labCiToggle").setAttribute("aria-pressed", String(state.ciBands));
+    if ($("ciBands")) $("ciBands").checked = state.ciBands;
+    liveRanges = {};
+    if (active) { if (live()) liveDirty = true; else drawSnapshotStrips(); }
+    App.updateHash();
+  }
+  if ($("labCiToggle")) $("labCiToggle").addEventListener("click", function () { state.ciBands = !state.ciBands; syncCi(); });
+  if ($("ciBands")) $("ciBands").addEventListener("change", function (e) { state.ciBands = e.target.checked; syncCi(); });
   document.querySelectorAll("#labDisp [data-disp]").forEach(function (b) {
     b.addEventListener("click", function () { state.disp = b.dataset.disp; syncDisp(); });
   });
@@ -713,6 +724,7 @@
       active = true;
       if (params.view === "snapshot" || params.view === "live") { if (params.view !== state.view) { state.view = params.view; renderEvents(); renderControls(); renderStripList(); syncZoom(); } }
       if (params.disp === "monitors" || params.disp === "standard") { state.disp = params.disp; syncDisp(); }
+      if (params.ci === "1" || params.ci === "0") { state.ciBands = params.ci === "1"; syncCi(); }
       if (params.rtab === "spectral" || params.rtab === "loops") { state.rtab = params.rtab; syncRailTab(); }
       if (params.preset && C.isPreset(params.preset) && params.preset !== state.activePreset) choosePreset(params.preset);
       App.stage.defaultView();
@@ -730,6 +742,7 @@
       var h = {};
       if (state.view === "snapshot") h.view = "snapshot";
       if (state.disp === "monitors") h.disp = "monitors";
+      if (state.ciBands) h.ci = 1;
       if (state.activePreset && state.activePreset !== "quiet_rest") h.preset = state.activePreset;
       return h;
     }

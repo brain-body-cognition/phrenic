@@ -105,7 +105,13 @@
   function chart(cv, o) {
     var W = cv.parentElement.clientWidth, H = o.height || 150, ctx = setup(cv, W, H);
     var showX = o.xAxis !== false, box = { l: o.left || 40, r: W - 6, t: 6, b: H - (showX ? (o.xLabel ? 34 : 20) : 6) };
-    var t0 = o.t0 || 0, span = o.span, r = o.yRange || rangeVis(o.series, t0, t0 + span);
+    var t0 = o.t0 || 0, span = o.span, rangeList = o.series.slice();
+    if (!o.yRange && o.ribbons) {
+      o.ribbons.forEach(function (rb) {
+        if (rb && rb.band) { rangeList.push({ t: rb.band.t, y: rb.band.lo90 }, { t: rb.band.t, y: rb.band.hi90 }); }
+      });
+    }
+    var r = o.yRange || rangeVis(rangeList, t0, t0 + span);
     if (o.steady) r = steady(o.steady[0], o.steady[1], r);
     var pad = (r[1] - r[0]) * 0.08, lo = r[0] - pad, hi = r[1] + pad;
     function X(t) { return box.l + (t - t0) / span * (box.r - box.l); }
@@ -134,6 +140,9 @@
     if (o.zero && lo < 0 && hi > 0) {
       ctx.strokeStyle = "#b4bcc7"; ctx.setLineDash([3, 3]);
       ctx.beginPath(); ctx.moveTo(box.l, Math.round(Y(0)) + 0.5); ctx.lineTo(box.r, Math.round(Y(0)) + 0.5); ctx.stroke(); ctx.setLineDash([]);
+    }
+    if (o.ribbons && root.PhrenicCI) {
+      o.ribbons.forEach(function (rb) { if (rb && rb.band) root.PhrenicCI.drawRibbon(ctx, rb.band, rb.color, X, Y); });
     }
     o.series.forEach(function (sr) { drawSeries(ctx, sr, X, Y); });
     ctx.restore();
