@@ -168,6 +168,7 @@ def _adapter_bold(state: PhysiologicalState, hw: Hardware, rng: np.random.Genera
     else:
         bold_co2 = np.interp(mri_vol_time_s, state.mri_vol_time_s, state.bold_co2_pct)
     return {
+        "mri_vol_time_s": mri_vol_time_s,
         "bold_rv_rrf": bold_rrf_from_volume(
             state.volume[:n], state.time_s, state.fs, mri_vol_time_s,
             noise_level=hw.noise_level, rng=rng,

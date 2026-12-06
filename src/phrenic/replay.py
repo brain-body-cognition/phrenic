@@ -134,7 +134,7 @@ def _default_ecg_respiration(ecg: np.ndarray, fs: float, band_hz: tuple[float, f
         ramp_f = -ramp_f
         r_coh = -r_coh
     wave = _zscore(0.65 * ramp_f + 0.35 * rsa_f)
-    return {"wave": wave, "hr_bpm": hr_grid, "morph_rsa_r": r_coh}
+    return {"wave": wave, "time_s": grid, "fs_hz": fs_out, "hr_bpm": hr_grid, "morph_rsa_r": r_coh}
 
 
 def replay_sensor_array(
@@ -172,7 +172,7 @@ def replay_sensor_array(
         Number of Monte Carlo parameter draws used to form 5th-95th percentile bands.
     ecg_extractor : callable, optional
         Custom (ecg, fs) -> dict extractor returning at least "wave" (and
-        optionally "hr_bpm" and "morph_rsa_r") when source="ecg".
+        optionally "time_s", "fs_hz", "hr_bpm" and "morph_rsa_r") when source="ecg".
         Defaults to Phrenic's built-in pure-SciPy QRS/RSA proxy; users working
         alongside neuroresp can pass neuroresp.respiration_from_ecg.
     """
@@ -202,9 +202,17 @@ def replay_sensor_array(
         )
         wave = pd.Series(ecg_res["wave"]).interpolate(limit_direction="both").fillna(0.0).to_numpy(float)
         n = len(wave)
-        dur_s = len(x) / fs
-        fs_out = n / max(1e-6, dur_s)
-        time_s = np.arange(n, dtype=float) / fs_out
+        if "time_s" in ecg_res:
+            time_s = np.asarray(ecg_res["time_s"], dtype=float)
+            if time_s.shape != (n,) or n < 2 or not np.isfinite(time_s).all() or np.any(np.diff(time_s) <= 0):
+                raise ValueError("ECG time_s must be finite, increasing and aligned with wave")
+            fs_out = float(ecg_res.get("fs_hz", 1.0 / np.median(np.diff(time_s))))
+        else:
+            fs_out = float(ecg_res.get("fs_hz", n * fs / len(x)))
+        if not np.isfinite(fs_out) or fs_out <= 0:
+            raise ValueError("ECG output sampling frequency must be finite and positive")
+        if "time_s" not in ecg_res:
+            time_s = np.arange(n, dtype=float) / fs_out
         w_z = _zscore(wave)
         r_coh = float(ecg_res.get("morph_rsa_r", 0.5))
         sig_r = float(np.clip(abs(r_coh) if np.isfinite(r_coh) else 0.3, 0.15, 0.92))
@@ -235,7 +243,7 @@ def replay_sensor_array(
         else:  # airflow
             vol_obs = _detrend_volume(x, fs_out)
 
-    bold_time = np.arange(0.0, time_s[-1] + 1e-9, float(bold_tr_s))
+    bold_time = np.arange(time_s[0], time_s[-1] + 1e-9, float(bold_tr_s))
     if len(bold_time) < 2:
         bold_time = time_s
 
@@ -295,7 +303,7 @@ def replay_sensor_array(
         capno_draws.append(cap)
         gas = simulate_two_pool_co2(
             q_draw, fs_out, dead_space_l=dead_sp, paco2_init_mmhg=etco2 + 2.0,
-            cvr_pct_per_mmhg=cvr, bold_time_s=bold_time,
+            cvr_pct_per_mmhg=cvr, bold_time_s=bold_time - time_s[0],
         )
         paco2_draws.append(gas["paco2_mmhg"])
         bold_draws.append(gas["bold_co2_pct"])

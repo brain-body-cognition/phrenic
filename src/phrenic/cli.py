@@ -225,9 +225,7 @@ def _run_presets(as_json: bool) -> int:
     return 0
 
 
-def _load_replay_column(path: Path, column: str | None) -> np.ndarray:
-    sep = "\t" if path.suffix.lower() in (".tsv", ".txt") or "".join(path.suffixes[-2:]).lower() == ".tsv.gz" else ","
-    df = pd.read_csv(path, sep=sep)
+def _load_replay_column(df: pd.DataFrame, path: Path, column: str | None) -> np.ndarray:
     if column is not None:
         if column not in df.columns:
             raise ValueError(f"Column {column!r} not found in {path}; available: {list(df.columns)}")
@@ -250,11 +248,29 @@ def _run_replay(args: argparse.Namespace) -> int:
             raise ValueError("Pass --fs when sampling frequency is not stored in the NPZ")
         second = None
     else:
-        if args.fs is None:
-            raise ValueError("--fs is required for CSV/TSV inputs")
-        fs = float(args.fs)
-        sig = _load_replay_column(args.input, args.column)
-        second = _load_replay_column(args.input, args.second_column) if args.second_column else None
+        path = args.input
+        is_tsv = path.name.lower().endswith((".tsv", ".tsv.gz", ".txt"))
+        metadata = {}
+        names = None
+        if path.name.endswith(("_physio.tsv", "_physio.tsv.gz")):
+            sidecar = path.with_name(path.name.removesuffix(".gz").removesuffix(".tsv") + ".json")
+            metadata = json.loads(sidecar.read_text())
+            if not isinstance(metadata, dict):
+                raise ValueError(f"Expected a JSON object in {sidecar}")
+            names = metadata.get("Columns")
+            if not isinstance(names, list) or not names or not all(isinstance(c, str) for c in names):
+                raise ValueError(f"Expected column names in {sidecar}")
+        rate = args.fs if args.fs is not None else metadata.get("SamplingFrequency")
+        if not isinstance(rate, (float, int)) or not np.isfinite(rate) or rate <= 0:
+            raise ValueError("Provide a positive sampling frequency via --fs or BIDS SamplingFrequency")
+        fs = float(rate)
+        df = pd.read_csv(path, sep="\t" if is_tsv else ",", header=None if names else "infer")
+        if names:
+            if len(names) != len(df.columns) or len(set(names)) != len(names):
+                raise ValueError(f"BIDS Columns must name each column of {path} exactly once")
+            df.columns = names
+        sig = _load_replay_column(df, path, args.column)
+        second = _load_replay_column(df, path, args.second_column) if args.second_column else None
 
     res = replay_sensor_array(
         sig, fs, source=args.source, second_signal=second,
@@ -320,13 +336,13 @@ def main(argv: list[str] | None = None) -> int:
 
     p_rep = sub.add_parser(
         "replay",
-        help="Project one or two recorded sensors across unobserved sensors with 90% envelopes",
+        help="Project one or two recorded sensors across unobserved sensors with 90%% envelopes",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
     p_rep.add_argument("input", type=Path, help="Input CSV, TSV, or NPZ recording")
     p_rep.add_argument("--out", type=Path, required=True, help="Output directory")
     p_rep.add_argument("--source", choices=_REPLAY_SOURCES, default="airflow", help="Recorded sensor type")
-    p_rep.add_argument("--fs", type=float, default=None, help="Sampling frequency in Hz (auto for NPZ with fs_ecg)")
+    p_rep.add_argument("--fs", type=float, default=None, help="Sampling frequency in Hz (auto for BIDS physio and NPZ with stored rate)")
     p_rep.add_argument("--column", type=str, default=None, help="Signal column or NPZ key")
     p_rep.add_argument("--second-column", type=str, default=None, help="Abdomen strap column for --source dual_rip")
     p_rep.add_argument("--age", type=float, default=None, help="Age in years (6-100) for lifespan priors")
@@ -344,7 +360,10 @@ def main(argv: list[str] | None = None) -> int:
         return _run_simulate(params)
     if args.command == "presets":
         return _run_presets(args.json)
-    return _run_replay(args)
+    try:
+        return _run_replay(args)
+    except (ValueError, OSError) as exc:
+        p_rep.error(str(exc))
 
 
 if __name__ == "__main__":

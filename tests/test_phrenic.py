@@ -738,3 +738,54 @@ def test_priors_clinical_deviants_batch_and_simulation_posterior():
 
     X, T, f_keys, t_keys = post.to_training_arrays()
     assert X.shape[0] == T.shape[0] > 50 and len(f_keys) == 3 and len(t_keys) == 3
+
+
+def test_cli_help(capsys):
+    with pytest.raises(SystemExit) as result:
+        main(["--help"])
+    assert result.value.code == 0
+    assert "90% envelopes" in " ".join(capsys.readouterr().out.split())
+
+
+@pytest.mark.parametrize("dual", [False, True])
+def test_cli_bids_physio_replay(tmp_path, dual):
+    fs = 10
+    time = np.arange(400) / fs
+    data = {"chest": np.cos(time)}
+    options = ["--source", "belt"]
+    if dual:
+        data["abdomen"] = np.sin(time)
+        options = ["--source", "dual_rip", "--column", "chest", "--second-column", "abdomen"]
+    path = tmp_path / "sub-01_physio.tsv.gz"
+    pd.DataFrame(data).to_csv(path, sep="\t", header=False, index=False)
+    (tmp_path / "sub-01_physio.json").write_text(json.dumps({
+        "Columns": list(data), "SamplingFrequency": fs,
+    }))
+    assert main(["replay", str(path), "--out", str(tmp_path), "--n-draws", "5", *options]) == 0
+    actual = pd.read_csv(tmp_path / "replay_sensors.csv")
+    np.testing.assert_array_equal(actual["time_s"], time)
+    expected = replay_sensor_array(data["chest"], fs, source=options[1],
+                                   second_signal=data.get("abdomen"), n_draws=5)
+    np.testing.assert_allclose(actual["volume_l_median"], expected["volume_l"]["median"], atol=1e-12)
+
+
+@pytest.mark.parametrize("clock_fields", [("time_s",), ("fs_hz",), ("time_s", "fs_hz")])
+def test_ecg_replay_preserves_extractor_clock(clock_fields):
+    grid = np.arange(360) / 4
+    if "time_s" in clock_fields:
+        grid += 0.125
+    clock = {"time_s": grid, "fs_hz": 4.0}
+
+    def extract(ecg, fs):
+        return {"wave": np.sin(grid), **{key: clock[key] for key in clock_fields}}
+
+    result = replay_sensor_array(np.zeros(44997), 500, source="ecg", ecg_extractor=extract, n_draws=5)
+    assert result["fs"] == 4.0
+    np.testing.assert_array_equal(result["time_s"], grid)
+
+
+def test_bold_only_includes_volume_clock():
+    result = simulate(Physiology(), Protocol(duration_s=40, fs=50),
+                      Hardware(sensors=("bold",), mri_tr_s=0.8), seed=1)
+    np.testing.assert_allclose(result["mri_vol_time_s"], np.arange(50) * 0.8)
+    assert result["bold_co2_pct"].shape == result["bold_rv_rrf"].shape == (50,)

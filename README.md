@@ -14,8 +14,8 @@
 <p align="center">
   <a href="https://brain-body-cognition.github.io/phrenic/">Interactive Simulator</a> ·
   <a href="https://brain-body-cognition.github.io/phrenic/docs/">Documentation</a> ·
-  <a href="docs/model.md">Model &amp; Calibration</a> ·
-  <a href="docs/sbi-and-extensibility.md">Custom Sensors &amp; Inference</a> ·
+  <a href="https://brain-body-cognition.github.io/phrenic/docs/model/">Model &amp; Calibration</a> ·
+  <a href="https://brain-body-cognition.github.io/phrenic/docs/sbi-and-extensibility/">Custom Sensors &amp; Inference</a> ·
   <a href="https://github.com/brain-body-cognition/neuroresp">neuroresp (Sister Package)</a>
 </p>
 
@@ -32,7 +32,7 @@
 
 Everything runs in pure NumPy and SciPy with no external binaries. A two-minute recording across all sensors takes roughly 200 ms, so generating hundreds of simulated people for validation or inference is practical on a laptop.
 
-![Interactive browser simulator across resting, narrowed-airway, stiff-lung, and sleep states](docs/figures/readme_simulator_live.gif)
+![Interactive browser simulator across resting, narrowed-airway, stiff-lung, and sleep states](https://raw.githubusercontent.com/brain-body-cognition/phrenic/main/docs/figures/readme_simulator_live.gif)
 
 *Live browser companion to `phrenic` across resting, narrowed-airway, stiff-lung, and sleep conditions.*
 
@@ -70,7 +70,7 @@ phrenic simulate --out demo --preset quiet_rest --duration-s 90 \
   --belt-clip-quantile 0.92 --loose 68:5
 ```
 
-![Five coupled sensor views of the same simulated breaths](docs/figures/readme_simulator_coupled.png)
+![Five coupled sensor views of the same simulated breaths](https://raw.githubusercontent.com/brain-body-cognition/phrenic/main/docs/figures/readme_simulator_coupled.png)
 
 *Five views of the same simulated breaths: airway flow, DC chest and abdomen belts compared with an AC scanner belt (clipping on the sigh, decaying during the hold, and freezing during a loose strap), nasal pressure, fast versus slow MRI sampling, and chest ECG.*
 
@@ -111,7 +111,7 @@ draws = BlindPrior().sample_batch(64, seed=0)
 mild_copd = clinical_deviant("copd", rate_bpm=18.0)
 ```
 
-See [Custom Sensors & Inference](docs/sbi-and-extensibility.md) for adding new sensors, re-rendering the same breathing trace under a different MRI TR or ECG sampling rate, and running a full inference workflow.
+See [Custom Sensors & Inference](https://brain-body-cognition.github.io/phrenic/docs/sbi-and-extensibility/) for adding new sensors, re-rendering the same breathing trace under a different MRI TR or ECG sampling rate, and running a full inference workflow.
 
 ---
 
@@ -139,8 +139,8 @@ Existing breathing simulators belong to separate worlds. Whole-body clinical eng
 
 The documentation site is at [brain-body-cognition.github.io/phrenic/docs](https://brain-body-cognition.github.io/phrenic/docs/).
 
-- [Model & Calibration](docs/model.md): how the lung, chest-wall, gas, and sensor models work, real quiet-rest comparisons, and calibration status.
-- [Custom Sensors & Inference](docs/sbi-and-extensibility.md): separating biology from hardware, registering custom sensors, priors and clinical profiles, and simulation-based inference.
+- [Model & Calibration](https://brain-body-cognition.github.io/phrenic/docs/model/): how the lung, chest-wall, gas, and sensor models work, real quiet-rest comparisons, and calibration status.
+- [Custom Sensors & Inference](https://brain-body-cognition.github.io/phrenic/docs/sbi-and-extensibility/): separating biology from hardware, registering custom sensors, priors and clinical profiles, and simulation-based inference.
 - [Interactive breathing simulator](https://brain-body-cognition.github.io/phrenic/): browser companion running the same lung and sensor core.
 
 ## References
