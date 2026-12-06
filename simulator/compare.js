@@ -7,7 +7,7 @@
   function fix(x, d) { return isFinite(x) ? Number(x).toFixed(d).replace("-", "\u2212") : "\u2013"; }
 
   var st = { a: "quiet_rest", b: "moderate_bronchoconstriction", layout: "overlay", paused: false, speed: 1, show: "b" };
-  var A = null, B = null, clock = 0, lastTs = null, ranges = {}, lastLower = 0;
+  var A = null, B = null, clock = 0, lastTs = null, ranges = {}, lastLower = 0, active = false;
   var COL = { a: T.air[0], b: T.alt[0] };
 
   var ROWS = [
@@ -19,6 +19,25 @@
     { key: "slope", label: "Capnogram phase III slope", sub: "CO\u2082 rise while breathing out, mmHg/s", d: 1 }
   ];
 
+  function shortName(s) { s = s.split(",")[0]; return s.length > 20 ? s.slice(0, 19) + "\u2026" : s; }
+  // A preset narrows the airways when its resistance or regional unevenness is raised above quiet rest.
+  function narrowed(id) {
+    var p = S.PRESETS[id], q = S.PRESETS.quiet_rest;
+    return p.resistance_cmh2o_s_l > q.resistance_cmh2o_s_l * 1.4 || p.ventilation_heterogeneity > 0.2;
+  }
+  function setCallouts() {
+    var na = narrowed(st.a), nb = narrowed(st.b), air;
+    if (nb && !na) air = { label: "Small airways", sub: "narrowed (terracotta)", tone: "alt" };
+    else if (na && !nb) air = { label: "Small airways", sub: "narrowed (teal)", tone: "air" };
+    else if (na && nb) air = { label: "Small airways", sub: "narrowed in both", tone: "air" };
+    else air = { label: "Left airways & vessels", tone: "air" };
+    App.stage.setCallouts([
+      Object.assign({ id: "airways", at: "bronchi_l", rel: [0.5, -0.25, 0.2], side: "right", dy: -10 }, air),
+      { id: "phrenic", label: "Phrenic nerve", tone: "drive", at: "phrenicR", side: "left", dy: -30 },
+      { id: "diaphragm", label: "Diaphragm", tone: "drive", at: "diaphragm", rel: [-0.5, 0.45, 0.6], side: "left", dy: 20 }
+    ]);
+  }
+
   function spanS() { return C.LONG_PRESETS[st.a] || C.LONG_PRESETS[st.b] ? 60 : 12; }
 
   function start() {
@@ -27,6 +46,7 @@
     A.advanceTo(clock); B.advanceTo(clock);
     lastTs = null; ranges = {};
     syncUI();
+    if (active) setCallouts();
   }
 
   // Slope of the alveolar plateau: a straight-line fit over the middle of each expiration,
@@ -57,8 +77,10 @@
     var la = C.label(st.a), lb = C.label(st.b);
     document.querySelectorAll(".lg-a").forEach(function (el) { el.textContent = la; });
     document.querySelectorAll(".lg-b").forEach(function (el) { el.textContent = lb; });
-    $("cmpThA").innerHTML = la + "<small>Condition A</small>";
-    $("cmpThB").innerHTML = lb + "<small>Condition B</small>";
+    $("cmpThA").textContent = la;
+    $("cmpThB").textContent = lb;
+    $("cmpShowA").textContent = shortName(la);
+    $("cmpShowB").textContent = shortName(lb);
   }
 
   function lastBreaths(win, n) { return win.breaths.slice(-n); }
@@ -114,7 +136,7 @@
     $("cmpEelv").innerHTML = '<h3>Air left at the end of each breath</h3>' +
       '<p><i class="dot a"></i>' + C.label(st.a) + '<b>' + fix(ma.vee, 2) + ' L</b></p>' +
       '<p><i class="dot b"></i>' + C.label(st.b) + '<b>' + fix(mb.vee, 2) + ' L</b></p>' +
-      '<p class="d">\u0394 (B \u2212 A)<b>' + (dv >= 0 ? "+" : "") + fix(dv, 2) + ' L</b></p>';
+      '<p class="d">Difference<b>' + (dv >= 0 ? "+" : "") + fix(dv, 2) + ' L</b></p>';
   }
 
   function frame(ts) {
@@ -148,15 +170,12 @@
       if (p.layout === "overlay" || p.layout === "side") st.layout = p.layout;
       if (changed) start(); else syncUI();
       App.stage.defaultView();
-      App.stage.setCallouts([
-        { id: "airways", label: "Small airways", sub: "narrowed in B", tone: "alt", at: "bronchi_l", rel: [0.5, -0.25, 0.2], side: "right", dy: -10 },
-        { id: "phrenic", label: "Phrenic nerve", tone: "drive", at: "phrenicR", side: "left", dy: -30 },
-        { id: "diaphragm", label: "Diaphragm", tone: "drive", at: "diaphragm", rel: [-0.5, 0.45, 0.6], side: "left", dy: 20 }
-      ]);
+      active = true;
+      setCallouts();
       App.stage.highlight(null);
       lastTs = null; ranges = {}; lastLower = 0;
     },
-    deactivate: function () {},
+    deactivate: function () { active = false; },
     frame: frame,
     resize: function () { ranges = {}; },
     hash: function () { return { a: st.a, b: st.b, layout: st.layout }; }

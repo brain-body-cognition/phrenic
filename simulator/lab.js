@@ -162,6 +162,7 @@
       box.appendChild(wrap);
     });
     document.querySelectorAll("#labMode [data-mode]").forEach(function (b) { b.setAttribute("aria-pressed", String(b.dataset.mode === state.mode)); });
+    $("labAside").dataset.mode = state.mode;
     document.querySelectorAll("[data-names]").forEach(function (b) { b.classList.toggle("active", b.dataset.names === state.names); });
     syncControls();
   }
@@ -378,6 +379,7 @@
 
   function schedule() {
     if (!active) return;
+    App.stage.setLayers(labLayers());
     if (live()) { applyLiveSettings(); liveDirty = true; return; }
     if (pending) return;
     pending = true;
@@ -421,9 +423,11 @@
       LP.drawLoops($("fv"), $("km"), win, loops, liveRanges);
       var f = stream.anatomyFrame();
       if (f) { f.pmusPeak = stream.basePmax; App.stage.update(f); }
-      if (ts - lastLower > 250 || state.paused) {
+      if (ts - lastLower > 1000 || lastLower === 0) {
         lastLower = ts;
-        LP.drawNumbers($("numbers"), stream.summary(), true);
+        var w60 = stream.window(60, 0.02);
+        LP.drawStats($("stats"), LP.breathStats(w60, w60.breaths));
+        $("statsNote").textContent = "Medians of ordinary breaths in the last 60 s";
         $("pyCode").textContent = pythonCall();
       }
     } catch (err) {
@@ -467,7 +471,12 @@
     var summary = S.breathSummary(sim);
     drawSnapshotStrips();
     LP.drawLoops($("fv"), $("km"), sim, summary, null);
-    LP.drawNumbers($("numbers"), summary, mech());
+    var rows = summary.breaths.map(function (b) {
+      return { lo: Math.round(b.start * sim.fs), hi: Math.min(sim.n - 1, Math.round(b.end * sim.fs)), sigh: b.sigh,
+        vt: b.vt, tptef: b.tptef, vee: b.vee, phase: b.phase, pmus: b.pmus };
+    });
+    LP.drawStats($("stats"), LP.breathStats(sim, rows));
+    $("statsNote").textContent = "Medians of ordinary breaths in this " + state.duration_s + " s snapshot";
     App.stage.update(snapshotFrame(sim, snapInspectT));
     $("pyCode").textContent = pythonCall();
     syncZoom();
@@ -491,6 +500,12 @@
   // ------------------------------------------------------------------
   // Pins and stage tools
   // ------------------------------------------------------------------
+  // The belt ring appears only while a belt or band recording is on screen.
+  function labLayers() {
+    var beltShown = ["bands", "bandsum", "belt", "imped"].some(function (k) { return state.shown[k]; });
+    return { heart: $("anatHeart").checked, ribs: $("anatRibs").checked, rightLung: $("anatRightLung").checked,
+      fullLeftLung: $("anatLeftLung").checked, belt: $("anatBelt").checked && beltShown };
+  }
   function pinTone() { var p = pinById(state.pin); return p ? p.tone : null; }
   function onPin(kind, c) {
     if (kind === "enter") state.hoverPin = c.id;
@@ -524,7 +539,14 @@
   $("problemSel").addEventListener("change", function (e) { chooseProblem(e.target.value); });
   $("stripsAll").addEventListener("click", function () { state.order.forEach(function (k) { state.shown[k] = true; }); renderStripList(); schedule(); });
   $("stripsNone").addEventListener("click", function () { state.order.forEach(function (k) { state.shown[k] = false; }); renderStripList(); schedule(); });
-  document.querySelectorAll("#labMode [data-mode]").forEach(function (b) { b.addEventListener("click", function () { state.mode = b.dataset.mode; renderControls(); }); });
+  // Simple keeps the core breathing controls; Advanced opens every group.
+  document.querySelectorAll("#labMode [data-mode]").forEach(function (b) {
+    b.addEventListener("click", function () {
+      state.mode = b.dataset.mode;
+      C.GROUPS.forEach(function (g) { openGroups[g.id] = state.mode === "advanced" || !!g.open; });
+      renderControls();
+    });
+  });
   document.querySelectorAll("[data-names]").forEach(function (b) { b.addEventListener("click", function () { state.names = b.dataset.names; renderControls(); }); });
   document.querySelectorAll("#labView [data-view]").forEach(function (b) { b.addEventListener("click", function () { setView(b.dataset.view); }); });
   $("pause").addEventListener("click", togglePause);
@@ -535,8 +557,8 @@
   document.querySelectorAll("#labStageTools [data-anat]").forEach(function (b) {
     b.addEventListener("click", function () { labStageMode = b.dataset.anat; App.stage.setMode(labStageMode); syncStageTools(); });
   });
-  [["anatHeart", "heart"], ["anatRibs", "ribs"], ["anatLeftLung", "fullLeftLung"], ["anatBelt", "belt"]].forEach(function (p) {
-    $(p[0]).addEventListener("change", function (e) { var l = {}; l[p[1]] = e.target.checked; App.stage.setLayers(l); });
+  ["anatHeart", "anatRibs", "anatRightLung", "anatLeftLung", "anatBelt"].forEach(function (id) {
+    $(id).addEventListener("change", function () { App.stage.setLayers(labLayers()); });
   });
   $("anatReset").addEventListener("click", function () { App.stage.resetCamera(); });
 
@@ -597,13 +619,13 @@
       active = true;
       if (params.view === "snapshot" || params.view === "live") { if (params.view !== state.view) { state.view = params.view; renderEvents(); renderControls(); renderStripList(); syncZoom(); } }
       if (params.preset && C.isPreset(params.preset) && params.preset !== state.activePreset) choosePreset(params.preset);
-      App.stage.setLayers({ heart: $("anatHeart").checked, ribs: $("anatRibs").checked, fullLeftLung: $("anatLeftLung").checked, belt: $("anatBelt").checked });
+      App.stage.setLayers(labLayers());
       App.stage.setMode(labStageMode);
       App.stage.setCallouts(PINS, onPin);
       App.stage.highlight(pinTone());
       PINS.forEach(function (p) { if (p.chipEl) p.chipEl.classList.toggle("active", p.id === state.pin); });
       syncStageTools();
-      lastTs = null; liveRanges = {};
+      lastTs = null; liveRanges = {}; lastLower = 0;
       if (live() && !stream) startLive();
       if (!live()) render();
       liveDirty = true;

@@ -66,8 +66,8 @@
   // Lab controls. show(state, lungModel, live) decides visibility.
   var GROUPS = [
     { id: "breathing", title: "Breathing", open: true },
-    { id: "asthma", title: "Asthma", open: true },
-    { id: "recording", title: "Hardware and artefacts", open: true },
+    { id: "asthma", title: "Asthma" },
+    { id: "recording", title: "Hardware and artefacts" },
     { id: "effort", title: "Breath timing and effort" },
     { id: "lungs", title: "Airways and lungs" },
     { id: "chest", title: "Chest and abdomen" },
@@ -81,7 +81,6 @@
   ];
   function lagText(v) { return fix(v, 2) + " s" + (v < 0 ? ", abdomen first" : v > 0 ? ", chest first" : ""); }
   function ratio(v) { return "\u00d7" + fix(v, 2); }
-  function asthmaDetail(s, m) { return m && s.asthma && s.mode === "simple"; }
   var HET_TIP = "Two lung regions, one narrowed more than the other. The narrowed region empties last, which tilts the top of each capnogram breath upwards (the shark-fin shape).";
 
   var CONTROLS = [
@@ -91,21 +90,17 @@
     { k: "peak_pmus_cmh2o", g: "breathing", simple: true, label: "Peak breathing muscle effort", min: 1, max: 30, step: 0.1, fmt: function (v) { return fix(v, 1) + " cmH\u2082O"; },
       show: function (s, m) { return m && s.effort_mode === "pmus"; } },
     { k: "resistance_cmh2o_s_l", g: "breathing", simple: true, mechOnly: true, airway: true, label: "Airway resistance", min: 1, max: 20, step: 0.1, fmt: function (v) { return fix(v, 1) + " cmH\u2082O\u00b7s/L"; } },
-    { k: "rc_ab_lag_s", g: "breathing", simple: true, label: "Chest\u2013abdomen timing", min: -0.5, max: 0.5, step: 0.01, fmt: lagText },
+    { k: "rc_ab_lag_s", g: "breathing", label: "Chest\u2013abdomen timing", min: -0.5, max: 0.5, step: 0.01, fmt: lagText },
 
-    { k: "asthma", g: "asthma", simple: true, mechOnly: true, kind: "check", label: "Narrowed airways, as in asthma", plainOnly: true,
+    { k: "asthma", g: "asthma", mechOnly: true, kind: "check", label: "Narrowed airways, as in asthma", plainOnly: true,
       tip: "Narrowed airways resist flow, most of all when breathing out. Breathing out slows, expiratory flow peaks earlier and air is left in the lungs at the end of each breath." },
-    { k: "narrowing", g: "asthma", simple: true, mechOnly: true, kind: "narrowing", label: "How narrow the airways are", min: 0, max: 1, step: 0.01,
+    { k: "narrowing", g: "asthma", mechOnly: true, kind: "narrowing", label: "How narrow the airways are", min: 0, max: 1, step: 0.01,
       plainOnly: true, tip: "Halfway matches the mild preset; the far end matches the moderate preset.", show: function (s) { return s.asthma; } },
-    { k: "exp_resistance_ratio", g: "asthma", simple: true, mechOnly: true, airway: true, label: "Extra resistance when breathing out", min: 1, max: 2.5, step: 0.05, fmt: ratio, show: asthmaDetail },
-    { k: "volume_resistance_slope", g: "asthma", simple: true, mechOnly: true, airway: true, label: "Narrowing late in breathing out", min: 0, max: 4, step: 0.05, fmt: function (v) { return fix(v, 2); }, show: asthmaDetail },
-    { k: "ventilation_heterogeneity", g: "asthma", simple: true, mechOnly: true, airway: true, label: "Uneven narrowing between lung regions", min: 0, max: 0.9, step: 0.01, fmt: function (v) { return fix(v, 2); }, tip: HET_TIP, show: asthmaDetail },
-    { k: "compliance_l_cmh2o", g: "asthma", simple: true, mechOnly: true, airway: true, label: "Lung and chest stretchiness (compliance)", min: 0.03, max: 0.2, step: 0.002, fmt: function (v) { return fix(v, 3) + " L/cmH\u2082O"; }, show: asthmaDetail },
 
-    { k: "belt_clip", g: "recording", simple: true, label: "AC belt clipping", min: 0.8, max: 1, step: 0.01, param: "belt_clip_quantile",
+    { k: "belt_clip", g: "recording", label: "AC belt clipping", min: 0.8, max: 1, step: 0.01, param: "belt_clip_quantile",
       fmt: function (v) { return v >= 0.999 ? "off" : "top " + Math.round((1 - v) * 100) + "% clipped"; } },
-    { k: "ac_highpass_hz", g: "recording", simple: true, label: "Belt drift back to baseline", min: 0, max: 0.3, step: 0.005, fmt: function (v) { return v === 0 ? "off" : fix(v, 3) + " Hz"; } },
-    { k: "mri_tr_s", g: "recording", simple: true, label: "MRI TR (time per volume)", min: 0.5, max: 3, step: 0.05, fmt: function (v) { return fix(v, 2) + " s"; } },
+    { k: "ac_highpass_hz", g: "recording", label: "Belt drift back to baseline", min: 0, max: 0.3, step: 0.005, fmt: function (v) { return v === 0 ? "off" : fix(v, 3) + " Hz"; } },
+    { k: "mri_tr_s", g: "recording", label: "MRI TR (time per volume)", min: 0.5, max: 3, step: 0.05, fmt: function (v) { return fix(v, 2) + " s"; } },
     { k: "noise_level", g: "recording", label: "Sensor noise", min: 0, max: 0.05, step: 0.001, fmt: function (v) { return fix(v, 3); } },
     { k: "fs", g: "recording", label: "Sampling rate", min: 50, max: 200, step: 10, fmt: function (v) { return v + " Hz"; } },
 

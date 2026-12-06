@@ -19,7 +19,7 @@
   var MODEL_URL = "assets/thorax_v2.glb", DRACO_PATH = "assets/draco/";
   // Node contract: role (how it moves), tones (which highlights light it), side (+1 patient left).
   var NODES = {
-    lung_r: { role: "lung", side: -1, tones: ["air"] },
+    lung_r: { role: "lung", side: -1, tones: ["air"], layer: "rightLung" },
     lung_l: { role: "lung", side: 1, tones: ["air"], layer: "fullLeftLung" },
     lung_l_cut: { role: "hidden" },
     trachea: { role: "airway", tones: ["air", "co2"] },
@@ -40,13 +40,13 @@
   };
   var TONE_HEX = { air: 0x01cfba, drive: 0xf5c542, belt: 0x7fb0de, heart: 0xe85d56, co2: 0xb49ae6, alt: 0xf08a5d };
   var CAMERA = { theta: 0.22, phi: 1.5, radius: 6.3 };
-  var DEFAULT_LAYERS = { heart: true, ribs: false, belt: true, fullLeftLung: false };
+  var DEFAULT_LAYERS = { heart: true, ribs: false, belt: false, fullLeftLung: false, rightLung: true };
 
   function Anatomy() {
     this.mode = "3d";
     this.layers = Object.assign({}, DEFAULT_LAYERS);
     this.cam = Object.assign({}, CAMERA);
-    this.hl = null; this.hoverHl = null; this.callouts = []; this.onCallout = null;
+    this.hl = null; this.hoverHl = null; this.callouts = []; this.onCallout = null; this.showLabels = true;
     this.parts = []; this.anchors = {}; this.nodes = {}; this.lastFrame = null; this.lastT = null;
     this.ready = false; this.loaded = false; this.failed = false;
     this.nerve = { phrenic: { uDrive: { value: 0 }, uPhase: { value: 0 }, uGlow: { value: null } },
@@ -67,6 +67,7 @@
       '<svg class="anat-leaders" aria-hidden="true"></svg>' +
       '<div class="anat-callouts"></div>' +
       '<div class="anat-hint">Drag to rotate \u00b7 scroll to zoom \u00b7 double-click to reset</div>' +
+      '<button type="button" class="anat-labels" aria-pressed="true" title="Show or hide anatomy labels">Labels</button>' +
       '<div class="anat-loading">Loading anatomy\u2026</div>';
     this.el = el;
     this.canvas = el.querySelector(".anat-gl");
@@ -75,7 +76,9 @@
     this.calloutEl = el.querySelector(".anat-callouts");
     this.hint = el.querySelector(".anat-hint");
     this.loading = el.querySelector(".anat-loading");
+    this.labelsBtn = el.querySelector(".anat-labels");
     var self = this;
+    this.labelsBtn.addEventListener("click", function () { self.setLabels(!self.showLabels); });
     if (root.ResizeObserver) new root.ResizeObserver(function () { self.resize(); self.redraw(); }).observe(el);
   };
 
@@ -93,7 +96,12 @@
     this.redraw();
   };
   P.setLayers = function (layers) { Object.assign(this.layers, layers); this.redraw(); };
-  // Workspaces without layer controls show the default cutaway: heart and belt, no ribcage, left lung open.
+  P.setLabels = function (on) {
+    this.showLabels = !!on;
+    this.labelsBtn.setAttribute("aria-pressed", String(this.showLabels));
+    this._placeCallouts();
+  };
+  // Workspaces without layer controls show the default cutaway: heart and right lung, no ribcage or belt, left lung open.
   P.defaultView = function () { this.layers = Object.assign({}, DEFAULT_LAYERS); this.setMode("3d"); };
   P.resetCamera = function () { this.cam = Object.assign({}, CAMERA); this.redraw(); };
   // Persistent semantic highlight ("air", "drive", "belt", "heart", "co2") or null.
@@ -140,9 +148,11 @@
     var end = function () { drag = null; };
     this.canvas.addEventListener("pointerup", end);
     this.canvas.addEventListener("pointercancel", end);
+    // Zoom scales with distance, so each notch or pinch step feels the same near and far.
     this.canvas.addEventListener("wheel", function (e) {
       e.preventDefault();
-      self.cam.radius = clamp(self.cam.radius + e.deltaY * 0.004, 2.6, 9.5);
+      var dy = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1) * (e.ctrlKey ? 4 : 1);
+      self.cam.radius = clamp(self.cam.radius * Math.exp(clamp(dy, -200, 200) * 0.0016), 1.3, 11);
       self.redraw();
     }, { passive: false });
     this.canvas.addEventListener("dblclick", function () { self.resetCamera(); });
@@ -379,16 +389,19 @@
   };
 
   P._placeCallouts = function () {
-    var show = this.mode === "3d" && this.loaded && this.callouts.length;
+    var show = this.mode === "3d" && this.loaded && this.callouts.length && this.showLabels;
+    this.labelsBtn.style.display = this.mode === "3d" && this.loaded && this.callouts.length ? "" : "none";
     this.calloutEl.style.display = this.leaderEl.style.display = show ? "" : "none";
     if (!show) return;
     var w = this.el.clientWidth, h = this.el.clientHeight, narrow = w < 460, lines = "", self = this;
     this.leaderEl.setAttribute("viewBox", "0 0 " + w + " " + h);
     this.callouts.forEach(function (c) {
       var p = self._anchor(c), visible = !!p && !(c.at === "heart" && !self.layers.heart) && !(c.at === "belt" && !self.layers.belt);
+      var v = visible ? p.project(self.camera) : null, sx = v ? (v.x * 0.5 + 0.5) * w : 0, sy = v ? (-v.y * 0.5 + 0.5) * h : 0;
+      // Hide callouts whose anchor is off screen or behind the camera (when zoomed in close).
+      if (v && (v.z > 1 || sx < 4 || sx > w - 4 || sy < 4 || sy > h - 4)) visible = false;
       c.dotEl.style.display = c.chipEl.style.display = visible ? "" : "none";
       if (!visible) return;
-      var v = p.project(self.camera), sx = (v.x * 0.5 + 0.5) * w, sy = (-v.y * 0.5 + 0.5) * h;
       var cw = c.chipEl.offsetWidth, ch = c.chipEl.offsetHeight, side = c.side || (sx < w / 2 ? "left" : "right");
       var lx = side === "left" ? (narrow ? Math.max(6, sx - cw - 34) : 14) : (narrow ? Math.min(w - cw - 6, sx + 34) : w - cw - 14);
       var ly = clamp(sy + (c.dy || 0) - ch / 2, 8, h - ch - 8);

@@ -220,18 +220,117 @@
       yLabel: "Chest band (L)", steady: store ? [store, "km"] : null });
   }
 
-  function drawNumbers(el, summary, lungModel) {
-    function v(x, d) { return isFinite(x) ? Number(x).toFixed(d) : "\u2013"; }
-    var rows = [
-      [v(summary.rate, 1), "breaths per minute"],
-      [v(summary.vt, 2), "litres per breath (tidal volume)"],
-      [v(summary.tptef, 2), "tPTEF/Te: when expiratory flow peaks, as a share of breathing out"],
-      [v(summary.vee, 2), "litres left in the lungs at the end of breathing out"],
-      [isFinite(summary.phase) ? Number(summary.phase).toFixed(0) + "\u00b0" : "\u2013", "chest\u2013abdomen phase (negative: abdomen first)"]
-    ];
-    if (lungModel && isFinite(summary.pmus)) rows.push([v(summary.pmus, 1), "cmH\u2082O peak breathing muscle effort"]);
-    el.innerHTML = rows.map(function (r) { return "<dt>" + r[0] + "</dt><dd>" + r[1] + "</dd>"; }).join("");
+
+  // ------------------------------------------------------------------
+  // Breath statistics along the Respome / Breathalyse axes, from ordinary (non-sigh) breaths.
+  // rows: [{ lo, hi, sigh, vt, tptef, vee, phase, pmus }] with sample indices into sim.
+  // ------------------------------------------------------------------
+  function med(a) { a = a.filter(isFinite).sort(function (x, y) { return x - y; }); var n = a.length; return n ? (n % 2 ? a[(n - 1) / 2] : 0.5 * (a[n / 2 - 1] + a[n / 2])) : NaN; }
+  function mean(a) { a = a.filter(isFinite); return a.length ? a.reduce(function (s, v) { return s + v; }, 0) / a.length : NaN; }
+  function cv(a) {
+    a = a.filter(isFinite);
+    if (a.length < 3) return NaN;
+    var m = mean(a), ss = 0;
+    a.forEach(function (v) { ss += (v - m) * (v - m); });
+    return 100 * Math.sqrt(ss / (a.length - 1)) / m;
+  }
+  // Lag-1 autocorrelation of a breath-by-breath series.
+  function ar1(a) {
+    a = a.filter(isFinite);
+    if (a.length < 6) return NaN;
+    var m = mean(a), num = 0, den = 0;
+    for (var i = 0; i < a.length; i++) { den += (a[i] - m) * (a[i] - m); if (i) num += (a[i] - m) * (a[i - 1] - m); }
+    return den > 0 ? num / den : NaN;
+  }
+  function slopeFit(y, i0, i1, fs) {
+    var n = 0, sx = 0, sy = 0, sxx = 0, sxy = 0;
+    for (var i = i0; i <= i1; i++) { var x = (i - i0) / fs; n++; sx += x; sy += y[i]; sxx += x * x; sxy += x * y[i]; }
+    return n > 2 ? (n * sxy - sx * sy) / (n * sxx - sx * sx) : NaN;
+  }
+  // R peaks: local maxima above 55% of the largest beat, at least 0.3 s apart.
+  function rPeaks(ecg, t) {
+    var out = [], mx = 0, i;
+    if (!ecg || !t || ecg.length < 3) return out;
+    for (i = 0; i < ecg.length; i++) if (ecg[i] > mx) mx = ecg[i];
+    var thr = 0.55 * mx, last = -Infinity;
+    for (i = 1; i < ecg.length - 1; i++) {
+      if (ecg[i] < thr || ecg[i] < ecg[i - 1] || ecg[i] < ecg[i + 1]) continue;
+      if (t[i] - last < 0.3) { if (out.length && ecg[i] > ecg[out[out.length - 1]]) { out[out.length - 1] = i; last = t[i]; } continue; }
+      out.push(i); last = t[i];
+    }
+    return out.map(function (k) { return t[k]; });
   }
 
-  root.PhrenicLabPlots = { STRIPS: STRIPS, colour: colour, drawStrips: drawStrips, drawLoops: drawLoops, drawNumbers: drawNumbers };
+  function breathStats(sim, rows) {
+    var fs = sim.fs, n = sim.n, flow = sim.flow, pmus = sim.pmus, capno = sim.capno, time = sim.time;
+    var d = Math.max(0, Math.round((sim.params.capno_delay_s || 0) * fs));
+    var B = rows.filter(function (r) { return !r.sigh && r.lo >= 0 && r.hi < n && r.hi - r.lo > fs; }).slice(-16);
+    var per = B.map(function (r) {
+      var k, pk = r.lo, pv = -Infinity;
+      for (k = r.lo; k <= r.hi; k++) if (flow[k] > pv) { pv = flow[k]; pk = k; }
+      var ie = r.hi;
+      for (k = pk; k <= r.hi; k++) if (flow[k] <= 0) { ie = k; break; }
+      var ev = Infinity, ek = ie;
+      for (k = ie; k <= r.hi; k++) if (flow[k] < ev) { ev = flow[k]; ek = k; }
+      var qpeak = -ev, thr = Math.max(0.02, 0.08 * qpeak), pause = 0;
+      for (k = r.hi; k > ek && Math.abs(flow[k]) < thr; k--) pause++;
+      var sum = 0, m = 0;
+      for (k = ie; k <= r.hi - pause; k++) { sum += -flow[k]; m++; }
+      var et = NaN, slope = NaN, te = r.hi - ie;
+      if (capno && r.hi + d < n && te > 0.6 * fs) {
+        et = -Infinity;
+        for (k = ie + d; k <= r.hi + d; k++) if (capno[k] > et) et = capno[k];
+        slope = slopeFit(capno, ie + d + Math.round(0.35 * te), r.hi + d - Math.round(0.1 * te), fs);
+      }
+      var pm = r.pmus;
+      if (pmus) { pm = -Infinity; for (k = r.lo; k <= r.hi; k++) if (pmus[k] > pm) pm = pmus[k]; }
+      var tt = (r.hi - r.lo) / fs;
+      return {
+        tt: tt, duty: (ie - r.lo) / fs / tt, pause: pause / fs, tpif: (pk - r.lo) / Math.max(1, ie - r.lo), tptef: r.tptef,
+        flat: qpeak > 1e-6 && m ? sum / m / qpeak : NaN, vt: r.vt, vee: r.vee, phase: r.phase, pmus: pm, etco2: et, slope: slope,
+        t0: time[r.lo], t1: time[r.hi]
+      };
+    });
+    function col(k) { return per.map(function (p) { return p[k]; }); }
+    var rate = 60 / med(col("tt")), vt = med(col("vt"));
+    // Heart rate from R-R intervals; RSA as the median within-breath swing in instantaneous rate.
+    var beats = rPeaks(sim.ecg, sim.ecgTime), hrT = [], hr = [], i;
+    for (i = 1; i < beats.length; i++) { hrT.push(0.5 * (beats[i] + beats[i - 1])); hr.push(60 / (beats[i] - beats[i - 1])); }
+    var rsa = per.map(function (p) {
+      var lo = Infinity, hi = -Infinity, c = 0;
+      for (var j = 0; j < hr.length; j++) if (hrT[j] >= p.t0 && hrT[j] <= p.t1) { lo = Math.min(lo, hr[j]); hi = Math.max(hi, hr[j]); c++; }
+      return c >= 2 ? hi - lo : NaN;
+    });
+    return {
+      n: per.length,
+      rate: rate, cycleCv: cv(col("tt")), ar1: ar1(col("tt")), duty: med(col("duty")), pause: med(col("pause")),
+      vt: vt, ve: vt * rate, vee: med(col("vee")), vtCv: cv(col("vt")),
+      tpif: med(col("tpif")), tptef: med(col("tptef")), flat: med(col("flat")), pmus: med(col("pmus")), phase: med(col("phase")),
+      etco2: med(col("etco2")), slope: med(col("slope")), hr: hr.length ? 60 / med(beats.slice(1).map(function (b, j) { return b - beats[j]; })) : NaN, rsa: med(rsa)
+    };
+  }
+
+  function drawStats(el, s) {
+    function v(x, dd) { return isFinite(x) ? Number(x).toFixed(dd).replace("-", "\u2212") : "\u2013"; }
+    var groups = [
+      ["Timing & variability", "drive", [
+        ["Breathing rate", v(s.rate, 1), "/min"], ["Cycle duration CV", v(s.cycleCv, 1), "%"], ["Timing persistence", v(s.ar1, 2), "AR(1) \u03c6"],
+        ["Duty cycle", v(s.duty, 2), "Ti/Ttot"], ["End-expiratory pause", v(s.pause, 2), "s"]]],
+      ["Volume & ventilation", "air", [
+        ["Tidal volume", v(s.vt, 2), "L"], ["Minute ventilation", v(s.ve, 1), "L/min"], ["Air trapping", v(s.vee, 2), "L, Vee"], ["Depth variability", v(s.vtCv, 1), "% Vt CV"]]],
+      ["Airway shape & mechanics", "belt", [
+        ["Inspiratory peak timing", v(s.tpif, 2), "tPTIF/Ti"], ["Expiratory peak timing", v(s.tptef, 2), "tPTEF/Te"],
+        ["Expiratory flatness", v(s.flat, 2), "Qmean/Qpeak"], ["Peak phrenic effort", v(s.pmus, 1), "cmH\u2082O"], ["Chest\u2013abdomen phase", v(s.phase, 0), "\u00b0"]]],
+      ["Gas & cardiorespiratory", "heart", [
+        ["End-tidal CO\u2082", v(s.etco2, 1), "mmHg"], ["Phase III slope", v(s.slope, 1), "mmHg/s"], ["Heart rate", v(s.hr, 1), "bpm"], ["RSA modulation", v(s.rsa, 1), "bpm"]]]
+    ];
+    el.innerHTML = groups.map(function (g) {
+      return '<section class="stat-group tone-' + g[1] + '"><h4>' + g[0] + '</h4><dl>' + g[2].map(function (r) {
+        return '<dt>' + r[0] + '</dt><dd><b>' + r[1] + '</b><small>' + r[2] + '</small></dd>';
+      }).join("") + '</dl></section>';
+    }).join("");
+  }
+
+
+  root.PhrenicLabPlots = { STRIPS: STRIPS, colour: colour, drawStrips: drawStrips, drawLoops: drawLoops, breathStats: breathStats, drawStats: drawStats };
 })(window);

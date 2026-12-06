@@ -1,11 +1,12 @@
 /* Offline support: network first, falling back to the last cached copy. */
-var CACHE = "phrenic-v1";
+var CACHE = "phrenic-v2";
 var SHELL = ["./", "index.html", "styles.css", "theme.js", "plot.js", "sim.js", "stream.js", "catalog.js", "anatomy2d.js", "anatomy.js",
   "reconstruct_data.js", "reconstruct.js", "explore.js", "compare.js", "lab-plots.js", "lab.js", "shell.js", "boot.js",
   "vendor/three.min.js", "vendor/GLTFLoader.js", "vendor/DRACOLoader.js",
   "assets/draco/draco_decoder.wasm", "assets/draco/draco_wasm_wrapper.js", "assets/thorax_v2.glb", "assets/bbc-logo.png",
   "fonts/newsreader-500.ttf", "fonts/newsreader-600.ttf", "fonts/ibm-plex-sans-400.ttf", "fonts/ibm-plex-sans-500.ttf", "fonts/ibm-plex-sans-600.ttf",
-  "manifest.webmanifest", "assets/icon-192.png", "assets/icon-512.png"];
+  "manifest.webmanifest", "assets/icon-192.png", "assets/icon-512.png",
+  "assets/icon-maskable-192.png", "assets/icon-maskable-512.png"];
 self.addEventListener("install", function (e) { e.waitUntil(caches.open(CACHE).then(function (c) { return c.addAll(SHELL); })); self.skipWaiting(); });
 self.addEventListener("activate", function (e) {
   e.waitUntil(caches.keys().then(function (keys) { return Promise.all(keys.filter(function (k) { return k !== CACHE; }).map(function (k) { return caches.delete(k); })); }));

@@ -3,7 +3,10 @@
 (function () {
   "use strict";
 
-  var INK = "#0b1e33", MUTED = "#586577", ACCENT = "#007a70", BLUE = "#2f5f9e";
+  var TH = window.PhrenicTheme, INK = TH.ink, MUTED = TH.muted, ALT = TH.alt[0];
+  // Semantic colour per channel, matching the other workspaces.
+  var R_TONE = { belt: "belt", chest: "belt", flow: "air", capno: "co2", bold: "co2", dhr: "heart", ecg_in: "heart", ppg: "heart", mri_b0: null };
+  function rToneColour(id) { return TH.on(R_TONE[id]); }
   var LINE = "#d8dde4", GRID = "#e9edf2";
   var SANS = '"IBM Plex Sans", Helvetica, Arial, sans-serif';
   var N_DRAWS = 48;
@@ -598,14 +601,15 @@
     pnl.innerHTML =
       '<div class="rec-legend">' +
         '<span><i class="rec-sw rec-sw-obs"></i>Observed input</span>' +
-        '<span><i class="rec-sw rec-sw-band"></i>Reconstructed median &amp; 90% band</span>' +
-        '<span id="recLegReal"><i class="rec-sw rec-sw-real"></i>Held-out real sensor</span>' +
+        '<span><i class="rec-sw rec-sw-band"></i>Median &amp; 90% band</span>' +
+        '<span id="recLegReal"><i class="rec-sw rec-sw-real"></i>Held-out reference</span>' +
+        '<span class="rec-key">Line colour follows the sensor</span>' +
         '<span class="rec-msg" id="recMsg"></span>' +
       '</div>' +
       '<canvas id="recStrips" role="img" aria-label="Reconstructed breathing sensor array with 90 percent credible bands"></canvas>' +
       '<div class="rec-summary">' +
         '<h3>Reconstruction check</h3>' +
-        '<dl class="numbers rec-nums" id="recNumbers"></dl>' +
+        '<div class="rec-diag" id="recNumbers"></div>' +
       '</div>';
 
     var sel = $("recDataset");
@@ -768,11 +772,11 @@
         var on = c < n && cm[c];
         if (on && start < 0) start = c;
         if (!on && start >= 0) {
-          ctx.fillStyle = "rgba(0,122,112,0.09)";
+          ctx.fillStyle = TH.rgba(ALT, 0.12);
           ctx.fillRect(X(start), top, Math.max(1.5, X(c - 1) - X(start)), plotH);
           if (!labelled) {
-            ctx.fillStyle = ACCENT; ctx.font = "11.5px " + SANS;
-            ctx.fillText("Belt clipped", clamp(X(start), x0, x1 - 70), 12);
+            ctx.fillStyle = ALT; ctx.font = "11.5px " + SANS;
+            ctx.fillText("Rail clipped", clamp(X(start), x0, x1 - 70), 12);
             labelled = true;
           }
           start = -1;
@@ -796,7 +800,7 @@
     ctx.textAlign = "left";
 
     strips.forEach(function (st, idx) {
-      var yTop = top + idx * h, yBot = yTop + h;
+      var yTop = top + idx * h, yBot = yTop + h, col = rToneColour(st.id);
       ctx.strokeStyle = LINE; ctx.lineWidth = 1;
       ctx.beginPath(); ctx.moveTo(0, Math.round(yBot) + 0.5); ctx.lineTo(x1, Math.round(yBot) + 0.5); ctx.stroke();
 
@@ -833,14 +837,14 @@
 
       // 90% credible band + median (whenever channel is projected or partially rescued).
       if (st.env && (!st.obs || st.clipped)) {
-        ctx.fillStyle = "rgba(47,95,158, 0.20)";
+        ctx.fillStyle = TH.rgba(col, 0.16);
         ctx.beginPath();
         for (i = 0; i < n; i++) { if (i) ctx.lineTo(X(i), Y(st.env.p95[i])); else ctx.moveTo(X(i), Y(st.env.p95[i])); }
         for (i = n - 1; i >= 0; i--) ctx.lineTo(X(i), Y(st.env.p05[i]));
         ctx.closePath();
         ctx.fill();
 
-        ctx.strokeStyle = BLUE; ctx.lineWidth = 1.4;
+        ctx.strokeStyle = col; ctx.lineWidth = 1.4;
         ctx.beginPath();
         for (i = 0; i < n; i++) { if (i) ctx.lineTo(X(i), Y(st.env.median[i])); else ctx.moveTo(X(i), Y(st.env.median[i])); }
         ctx.stroke();
@@ -849,16 +853,16 @@
       // Observed input line.
       if (st.obs) {
         if (st.rail !== undefined) {
-          ctx.strokeStyle = ACCENT; ctx.setLineDash([4, 4]); ctx.lineWidth = 1;
+          ctx.strokeStyle = ALT; ctx.setLineDash([4, 4]); ctx.lineWidth = 1;
           ctx.beginPath(); ctx.moveTo(x0, Y(st.rail)); ctx.lineTo(x1, Y(st.rail)); ctx.stroke();
           ctx.setLineDash([]);
         }
-        ctx.strokeStyle = INK; ctx.lineWidth = 1.45;
+        ctx.strokeStyle = col; ctx.lineWidth = 1.7;
         ctx.beginPath();
         for (i = 0; i < n; i++) { if (i) ctx.lineTo(X(i), Y(st.obs[i])); else ctx.moveTo(X(i), Y(st.obs[i])); }
         ctx.stroke();
         if (st.clipped) {
-          ctx.fillStyle = ACCENT;
+          ctx.fillStyle = ALT;
           for (i = 0; i < n; i += 2) {
             if (!st.clipped[i]) continue;
             ctx.beginPath(); ctx.arc(X(i), Y(st.obs[i]), 2.1, 0, 2 * Math.PI); ctx.fill();
@@ -868,81 +872,99 @@
 
       // Revealed held-out real trace.
       if (rState.reveal && st.real) {
-        ctx.strokeStyle = ACCENT; ctx.lineWidth = 1.5; ctx.setLineDash([5, 3]);
+        ctx.strokeStyle = col; ctx.globalAlpha = 0.85; ctx.lineWidth = 1.4; ctx.setLineDash([5, 3]);
         ctx.beginPath();
         for (i = 0; i < n; i++) { if (i) ctx.lineTo(X(i), Y(st.real[i])); else ctx.moveTo(X(i), Y(st.real[i])); }
         ctx.stroke();
-        ctx.setLineDash([]);
+        ctx.setLineDash([]); ctx.globalAlpha = 1;
       }
       ctx.restore();
 
       // Left channel title, units, and status tag.
+      ctx.fillStyle = col; ctx.fillRect(0, yTop + 9, 8, 8);
       ctx.fillStyle = INK; ctx.font = "600 13px " + SANS;
-      ctx.fillText(st.name, 0, yTop + 18, nameW);
+      ctx.fillText(st.name, 12, yTop + 18, nameW - 12);
       ctx.fillStyle = MUTED; ctx.font = "11.5px " + SANS;
-      ctx.fillText(st.unit, 0, yTop + 34, nameW);
+      ctx.fillText(st.unit, 12, yTop + 34, nameW - 12);
 
       var tag = "", tagCol = MUTED;
-      if (st.obs && st.clipped) { tag = "Observed (clipped)"; tagCol = ACCENT; }
-      else if (st.obs) { tag = "Observed input"; tagCol = INK; }
+      if (st.obs && st.clipped) { tag = "Observed (clipped)"; tagCol = ALT; }
+      else if (st.obs) { tag = "Observed input"; tagCol = col; }
       else if (st.real && rState.reveal && st.env) {
         var sc = scoreAgainst(st.real, st.env);
-        tag = Math.round(sc.cov) + "% in band · r = " + fix(sc.r, 2);
-        tagCol = ACCENT;
+        tag = "r " + fix(sc.r, 2) + " · " + Math.round(sc.cov) + "% in band";
+        tagCol = INK;
       } else if (st.real) {
         tag = rec.real ? "Held-out real (hidden)" : "True signal (hidden)";
-        tagCol = BLUE;
+        tagCol = MUTED;
       } else {
         tag = "Projected (unobserved)";
-        tagCol = BLUE;
+        tagCol = MUTED;
       }
       ctx.fillStyle = tagCol; ctx.font = "500 11.5px " + SANS;
-      ctx.fillText(tag, 0, yTop + 52, nameW);
+      ctx.fillText(tag, 12, yTop + 52, nameW - 12);
     });
   }
 
-  function renderSummary(rec, strips, out, blindOut) {
-    var dl = $("recNumbers");
-    if (!dl) return;
-    var pri = out.priors;
-    var primary = null;
-    for (var i = 0; i < strips.length; i++) {
-      if (strips[i].primary && strips[i].real && strips[i].env) { primary = strips[i]; break; }
+  // Dominant breathing rate (breaths/min) from the spectral peak between 6.6 and 42 breaths/min,
+  // above the 0.1 Hz Mayer band in the heart-rate wave.
+  function respRate(x, fs) {
+    var n = x.length, m = 0, i;
+    for (i = 0; i < n; i++) m += x[i];
+    m /= n;
+    var best = -1, bf = NaN, pw = [], fr = [];
+    for (var f = 0.11; f <= 0.7 + 1e-9; f += 0.004) {
+      var re = 0, im = 0, w = 2 * Math.PI * f / fs;
+      for (i = 0; i < n; i++) { var v = x[i] - m; re += v * Math.cos(w * i); im -= v * Math.sin(w * i); }
+      pw.push(re * re + im * im); fr.push(f);
     }
-    if (!primary) {
-      for (i = 0; i < strips.length; i++) {
-        if (strips[i].real && strips[i].env) { primary = strips[i]; break; }
-      }
-    }
-
-    var items = [];
-    if (primary && rState.reveal) {
-      var sc = scoreAgainst(primary.real, primary.env);
-      var pname = primary.name.replace(/^[A-Z][a-z]+/, function (w) { return w.toLowerCase(); });
-      items.push([Math.round(sc.cov) + "%", "of " + pname + " inside the 90% band"]);
-      var dec = primary.unit === "L/s" ? 2 : 1;
-      var wDesc = "mean 90% band width (" + primary.unit + ")";
-      if (rState.useDemo && blindOut) {
-        var bEnv = blindOut[primary.id === "chest" ? "chest_z" : primary.id];
-        if (bEnv) {
-          var bSc = scoreAgainst(primary.real, bEnv);
-          var pct = Math.round(100 * (sc.width - bSc.width) / Math.max(1e-6, bSc.width));
-          var dir = pct <= 0 ? (Math.abs(pct) + "% narrower than blind") : (pct + "% wider than blind");
-          wDesc += ", " + dir + " (" + fix(bSc.width, dec) + " blind)";
-        }
-      }
-      items.push([fix(sc.width, dec), wDesc]);
-      items.push([fix(sc.r, 2), "timing correlation (r) with held-out " + pname]);
-    } else {
-      items.push(["Hidden", "tick “Reveal held-out real sensor” to score the 90% bands"]);
-    }
-    items.push([
-      Math.round(pri.vtMed * 1000) + " mL",
-      (rState.useDemo ? "prior resting tidal volume" : "blind adult tidal volume") +
-        " · RSA prior " + fix(Math.exp(pri.rsaLogMu), 1) + " bpm"
-    ]);
-    dl.innerHTML = items.map(function (it) { return "<dt>" + it[0] + "</dt><dd>" + it[1] + "</dd>"; }).join("");
+    for (i = 1; i < pw.length - 1; i++) if (pw[i] > best && pw[i] >= pw[i - 1] && pw[i] >= pw[i + 1]) { best = pw[i]; bf = i; }
+    if (!isFinite(bf)) return NaN;
+    var a = pw[bf - 1], b = pw[bf], c = pw[bf + 1], den = a - 2 * b + c, off = den !== 0 ? 0.5 * (a - c) / den : 0;
+    return 60 * (fr[bf] + off * 0.004);
   }
+  function medianWidth(env) {
+    var w = new Float64Array(env.p05.length);
+    for (var i = 0; i < w.length; i++) w[i] = env.p95[i] - env.p05[i];
+    return medianVal(w);
+  }
+
+  // Quantitative check per reconstructed channel: held-out r, 90% coverage, median 90% width,
+  // breathing-rate error and, for calibrated units, mean absolute error.
+  function renderSummary(rec, strips, out, blindOut, fs) {
+    var box = $("recNumbers");
+    if (!box) return;
+    var pri = out.priors, primary = null, rows = "";
+    strips.forEach(function (st) {
+      if (!st.env || (st.obs && !st.clipped)) return;
+      var ref = rState.reveal && st.real, calib = st.unit !== "z-score", dec = st.unit === "L/s" ? 2 : st.unit === "mm" ? 2 : 1;
+      var sc = ref ? scoreAgainst(st.real, st.env) : null, wMed = medianWidth(st.env);
+      var rateErr = ref ? respRate(st.env.median, fs) - respRate(st.real, fs) : NaN, mae = NaN;
+      if (ref && calib) { mae = 0; for (var i = 0; i < st.real.length; i++) mae += Math.abs(st.real[i] - st.env.median[i]); mae /= st.real.length; }
+      if (ref && !primary && st.primary) primary = st;
+      var c = rToneColour(st.id), dash = '<td class="na">\u2013</td>';
+      rows += '<tr><th scope="row"><i class="sw" style="background:' + c + '"></i>' + st.name + '<small>' + (st.obs ? "rescued from clipped input" : ref ? "held-out reference" : "projected, no reference") + '</small></th>' +
+        '<td class="u">' + st.unit + '</td>' +
+        (ref ? '<td>' + fix(sc.r, 2) + '</td><td>' + Math.round(sc.cov) + '</td>' : dash + dash) +
+        '<td>' + fix(wMed, dec) + '</td>' +
+        (ref && isFinite(rateErr) ? '<td>' + (Math.abs(rateErr) < 0.05 ? "0.0" : (rateErr > 0 ? "+" : "\u2212") + fix(Math.abs(rateErr), 1)) + '</td>' : dash) +
+        (ref && calib ? '<td>' + fix(mae, dec) + '</td>' : dash) + '</tr>';
+    });
+    var foot = (rState.useDemo ? "Demographic priors (" + rState.demo.age + " y, " + rState.demo.sex + ", " + rState.demo.height_cm + " cm, BMI " + fix(rState.demo.bmi, 1) + ")" : "Blind adult priors") +
+      " \u00b7 prior Vt " + Math.round(pri.vtMed * 1000) + " mL \u00b7 RSA " + fix(Math.exp(pri.rsaLogMu), 1) + " bpm";
+    if (primary && rState.useDemo && blindOut) {
+      var bEnv = blindOut[primary.id === "chest" ? "chest_z" : primary.id];
+      if (bEnv) {
+        var pct = Math.round(100 * (medianWidth(primary.env) - medianWidth(bEnv)) / Math.max(1e-6, medianWidth(bEnv)));
+        foot += " \u00b7 " + primary.name + " band width vs blind priors " + (pct >= 0 ? "+" : "\u2212") + Math.abs(pct) + "%";
+      }
+    }
+    box.innerHTML = '<table><thead><tr><th scope="col">Channel</th><th scope="col">Unit</th><th scope="col"><i>r</i></th><th scope="col">Coverage, %</th>' +
+      '<th scope="col">Median 90% width</th><th scope="col">Rate error, /min</th><th scope="col">MAE</th></tr></thead><tbody>' + rows + '</tbody></table>' +
+      '<p class="note">' + (rState.reveal ? "" : "Reference hidden: tick the reveal box to score r, coverage, rate error and MAE. ") +
+      "Coverage: share of samples inside the 90% band. Rate error: spectral breathing rate of the median minus the reference. " + foot + ".</p>";
+  }
+
 
   function syncAndDraw() {
     if (!mounted || !window.RECONSTRUCT_DATA) return;
@@ -987,7 +1009,7 @@
     var blindOut = rState.useDemo ? rState._blindOut : null;
     var strips = buildStrips(rec, out);
     drawRecStrips(rec, strips, fs);
-    renderSummary(rec, strips, out, blindOut);
+    renderSummary(rec, strips, out, blindOut, fs);
   }
 
   window.ReconstructView = {

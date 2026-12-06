@@ -9,7 +9,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" type="image/png" href="assets/icon-192.png">
 <link rel="apple-touch-icon" href="assets/icon-192.png">
-<link rel="stylesheet" href="styles.css?v=202612060900">
+<link rel="stylesheet" href="styles.css?v=202612061030">
 </head>
 <body data-mode="explore">
 <header class="topbar">
@@ -49,9 +49,9 @@
 <!-- Compare -->
 <section class="ws ws-compare" id="wsCompare" data-ws="compare" role="tabpanel" aria-label="Compare" hidden>
   <div class="cmp-bar">
-    <label class="cond cond-a"><i class="dot a"></i><b>Condition A</b><select id="cmpA" aria-label="Condition A"></select></label>
+    <label class="cond cond-a"><i class="dot a" aria-hidden="true"></i><select id="cmpA" aria-label="First breathing preset (teal)"></select></label>
     <span class="vs">vs</span>
-    <label class="cond cond-b"><i class="dot b"></i><b>Condition B</b><select id="cmpB" aria-label="Condition B"></select></label>
+    <label class="cond cond-b"><i class="dot b" aria-hidden="true"></i><select id="cmpB" aria-label="Second breathing preset (terracotta)"></select></label>
     <span class="bar-gap"></span>
     <div class="seg" id="cmpLayout" role="group" aria-label="Layout"><button type="button" data-layout="overlay">Overlaid</button><button type="button" data-layout="side">Side-by-side</button></div>
     <button type="button" class="btn" id="cmpPause">Pause</button>
@@ -61,7 +61,7 @@
     <div class="cmp-stage">
       <div class="stage-slot" data-stage></div>
       <div class="stage-card" id="cmpEelv"></div>
-      <div class="stage-switch" id="cmpShow" role="group" aria-label="Anatomy follows"><span>Anatomy</span><button type="button" data-show="a">A</button><button type="button" data-show="b">B</button></div>
+      <div class="stage-switch" id="cmpShow" role="group" aria-label="Anatomy follows"><button type="button" data-show="a"><i class="dot a"></i><span id="cmpShowA"></span></button><button type="button" data-show="b"><i class="dot b"></i><span id="cmpShowB"></span></button></div>
     </div>
     <div class="cmp-traces">
       <div class="only-overlay">
@@ -85,7 +85,7 @@
     </div>
     <div class="cmp-table">
       <h2>Respiratory comparison</h2>
-      <table><thead><tr><th scope="col">Measure</th><th scope="col" class="th-a" id="cmpThA"></th><th scope="col" class="th-b" id="cmpThB"></th><th scope="col">&Delta; (B &minus; A)</th></tr></thead><tbody id="cmpTbody"></tbody></table>
+      <table><thead><tr><th scope="col">Measure</th><th scope="col" class="th-a" id="cmpThA"></th><th scope="col" class="th-b" id="cmpThB"></th><th scope="col" title="Terracotta minus teal">Difference</th></tr></thead><tbody id="cmpTbody"></tbody></table>
       <p class="note">Medians of the latest ordinary breaths from each live run.</p>
     </div>
   </div>
@@ -93,18 +93,19 @@
 
 <!-- Lab -->
 <section class="ws ws-lab" id="wsLab" data-ws="lab" role="tabpanel" aria-label="Lab" hidden>
-  <aside class="lab-aside" aria-label="Simulation parameters">
+  <aside class="lab-aside" id="labAside" data-mode="simple" aria-label="Simulation parameters">
     <div class="aside-head"><h2>Simulation parameters</h2><div class="seg sm" id="labMode" role="group" aria-label="Settings detail"><button type="button" data-mode="simple">Simple</button><button type="button" data-mode="advanced">Advanced</button></div></div>
     <div class="field"><label for="breathingSel">Breathing preset</label><select id="breathingSel"></select></div>
     <div class="field"><label for="problemSel">Recording problem</label><select id="problemSel"></select></div>
     <div class="events" id="events"></div>
-    <details class="group">
+    <p class="note simple-only">Advanced opens every group: lung mechanics, timing, variability, heart, sleep patterns, gas and sensor physics.</p>
+    <details class="group adv-only" open>
       <summary>Recordings shown</summary>
       <p class="note"><button type="button" class="linkbtn" id="stripsAll">All</button> &middot; <button type="button" class="linkbtn" id="stripsNone">None</button></p>
       <ul class="strips" id="stripList"></ul>
       <label class="check" title="Draws the true flow or volume faintly behind each recording; where they part company, the recording has stopped following the breathing."><input type="checkbox" id="overlay"> Overlay true flow or volume</label>
     </details>
-    <p class="names">Names: <button type="button" class="linkbtn" data-names="plain">plain</button> &middot; <button type="button" class="linkbtn" data-names="code">phrenic</button></p>
+    <p class="names adv-only">Names: <button type="button" class="linkbtn" data-names="plain">plain</button> &middot; <button type="button" class="linkbtn" data-names="code">phrenic</button></p>
     <div id="controlGroups"></div>
     <div class="copy">
       <div class="copy-head"><h3>Python call</h3><span class="small" id="copyStatus" role="status"></span><button type="button" class="btn sm" id="copyPy" title="Runs the snapshot settings in phrenic. Random breath-to-breath variation will differ from this page.">Copy</button></div>
@@ -117,6 +118,7 @@
       <span class="seg dark sm" role="group" aria-label="Anatomy view"><button type="button" data-anat="3d">3D</button><button type="button" data-anat="diagram">Diagram</button><button type="button" data-anat="jar">Bell jar</button></span>
       <label><input type="checkbox" id="anatHeart" checked> Heart</label>
       <label><input type="checkbox" id="anatRibs"> Ribcage</label>
+      <label><input type="checkbox" id="anatRightLung" checked> Right lung</label>
       <label><input type="checkbox" id="anatLeftLung"> Full left lung</label>
       <label><input type="checkbox" id="anatBelt" checked> Belt</label>
       <button type="button" class="linkbtn" id="anatReset">Reset view</button>
@@ -137,7 +139,10 @@
     <div class="lab-lower">
       <figure><h3>Flow–volume</h3><canvas id="fv" role="img" aria-label="Flow plotted against lung volume for each breath"></canvas></figure>
       <figure><h3>Chest–abdomen</h3><canvas id="km" role="img" aria-label="Chest band plotted against abdomen band for each breath"></canvas></figure>
-      <div><h3>Breath statistics</h3><dl class="numbers" id="numbers"></dl></div>
+    </div>
+    <div class="lab-stats">
+      <div class="stats-head"><h3>Breath statistics</h3><span class="note" id="statsNote"></span></div>
+      <div class="stats-grid" id="stats"></div>
     </div>
   </section>
 </section>
@@ -157,20 +162,20 @@
 <script src="vendor/three.min.js"></script>
 <script src="vendor/GLTFLoader.js"></script>
 <script src="vendor/DRACOLoader.js"></script>
-<script src="theme.js?v=202612060900"></script>
-<script src="plot.js?v=202612060900"></script>
-<script src="sim.js?v=202612060900"></script>
-<script src="stream.js?v=202612060900"></script>
-<script src="catalog.js?v=202612060900"></script>
-<script src="anatomy2d.js?v=202612060900"></script>
-<script src="anatomy.js?v=202612060900"></script>
-<script src="reconstruct_data.js?v=202612060900"></script>
-<script src="reconstruct.js?v=202612060900"></script>
-<script src="shell.js?v=202612060900"></script>
-<script src="explore.js?v=202612060900"></script>
-<script src="compare.js?v=202612060900"></script>
-<script src="lab-plots.js?v=202612060900"></script>
-<script src="lab.js?v=202612060900"></script>
-<script src="boot.js?v=202612060900"></script>
+<script src="theme.js?v=202612061030"></script>
+<script src="plot.js?v=202612061030"></script>
+<script src="sim.js?v=202612061030"></script>
+<script src="stream.js?v=202612061030"></script>
+<script src="catalog.js?v=202612061030"></script>
+<script src="anatomy2d.js?v=202612061030"></script>
+<script src="anatomy.js?v=202612061030"></script>
+<script src="reconstruct_data.js?v=202612061030"></script>
+<script src="reconstruct.js?v=202612061030"></script>
+<script src="shell.js?v=202612061030"></script>
+<script src="explore.js?v=202612061030"></script>
+<script src="compare.js?v=202612061030"></script>
+<script src="lab-plots.js?v=202612061030"></script>
+<script src="lab.js?v=202612061030"></script>
+<script src="boot.js?v=202612061030"></script>
 </body>
 </html>
