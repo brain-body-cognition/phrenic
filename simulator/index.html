@@ -19,6 +19,7 @@
     <a role="tab" href="#mode=compare" data-mode="compare" aria-controls="wsCompare">Compare</a>
     <a role="tab" href="#mode=lab" data-mode="lab" aria-controls="wsLab">Lab</a>
     <a role="tab" href="#mode=reconstruct" data-mode="reconstruct" aria-controls="wsReconstruct">Reconstruct</a>
+    <a role="tab" href="#mode=architecture" data-mode="architecture" aria-controls="wsArchitecture">Architecture</a>
   </nav>
   <nav class="ext" aria-label="Project links"><a href="docs/">Docs</a><span aria-hidden="true">&middot;</span><a href="https://github.com/brain-body-cognition/phrenic">GitHub</a><span aria-hidden="true">&middot;</span><a href="https://brain-body-cognition.github.io/neuroresp/">neuroresp</a></nav>
 </header>
@@ -135,6 +136,9 @@
   <aside class="rec-aside" aria-label="Reconstruction settings"><h2>Reconstruct</h2><p class="note">Run the model in reverse from one or two observed channels and project the unobserved sensors with 90% credible bands.</p><div id="reconstructSidebar"></div></aside>
   <section class="rec-main" aria-label="Reconstructed recordings"><div id="reconstructPanel"></div></section>
 </section>
+
+<!-- Architecture -->
+<section class="ws ws-arch" id="wsArchitecture" data-ws="architecture" role="tabpanel" aria-label="Architecture" hidden></section>
 </main>
 
 <footer class="foot">
@@ -159,6 +163,7 @@
 <script src="compare.js?v=202612061230"></script>
 <script src="lab-plots.js?v=202612061230"></script>
 <script src="lab.js?v=202612061230"></script>
+<script src="architecture.js?v=202612061230"></script>
 <script src="boot.js?v=202612061230"></script>
 </body>
 </html>
