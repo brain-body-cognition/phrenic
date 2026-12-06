@@ -1,0 +1,27 @@
+# Phrenic thorax v2 — sources and attribution
+
+**Asset:** `thorax_v2.glb` (glTF 2.0, Draco-compressed, embedded WebP PBR textures). Built 6 Dec 2026 with Blender 4.3.2 and glTF Transform 4.5.1. Anatomical geometry is a pedagogical model, not clinical data or a patient-specific reconstruction.
+
+## Source geometry (CC BY 4.0)
+
+- **Human Reference Atlas, HuBMAP Common Coordinate Framework 3D Reference Object Library**, Visible Human Male, [source repository](https://github.com/hubmapconsortium/ccf-3d-reference-object-library/tree/f1a3a63f110e27ff0736047d52d04dba5d3087f9), [CC BY 4.0 licence](https://github.com/hubmapconsortium/ccf-3d-reference-object-library/blob/f1a3a63f110e27ff0736047d52d04dba5d3087f9/LICENSE), based on the National Library of Medicine Visible Human Dataset. Used aligned meshes `VH_Male/v1.4/3d-vh-m-lung.glb`, `3d-vh-m-main-bronchus.glb`, `3d-vh-m-trachea.glb`; `VH_Male/v1.2/VH_M_Heart.glb`, `VH_M_Liver.glb`, `VH_M_Blood_Vasculature_Heart.glb`. Source atlas [portal](https://humanatlas.io/3d-reference-library). Adaptations: segment hull reconstruction, voxel union/smoothing into gross lobes, anterior left cutaway, join/decimate selected anatomically labelled meshes, scene scaling, texture mapping, stylised shading, independent pivots and compression.
+- **BodyParts3D, © The Database Center for Life Science licensed under CC Attribution 4.0 International**, via [open-anatomy-3d](https://github.com/MervinR07/open-anatomy-3d), adapted from Phrenic's existing `simulator/assets/thorax.glb` at commit `6889cbece1baa0de6e9b7eb20f81b90af25ce295`. Used the diaphragm and skeletal/costal meshes, simplified and fitted to the HRA geometry. [Archive licence](https://dbarchive.biosciencedbc.jp/en/bodyparts3d/lic.html); [26 November 2026 licence clarification](https://dbarchive.biosciencedbc.jp/update_histories/180). No Z-Anatomy geometry was imported.
+- Original procedural surface maps (rose parenchyma, cartilage, myocardial/liver surface, radial diaphragm fibres), illustrative tendon colour, bilateral phrenic and vagus nerve tubes and distal pulmonary vessel extensions generated for this asset. **The nerve routes and distal pulmonary branches are explicitly schematic**, not reconstructed/validated HRA or BodyParts3D anatomy. Vessel colours follow oxygenation (pulmonary arteries blue, pulmonary veins red); distal branches are illustrative. Lung lobe reconstructions are approximate gross shape envelopes of source bronchopulmonary-segment geometry; the cutaway is pedagogical rather than a surgical section.
+
+The adapted asset is distributed under CC BY 4.0; preserve source credit, modifications and licence link. Phrenic code remains under its separate MIT licence.
+
+## Integration contract
+
+Root `thorax_root`; glTF +Y up, +Z anterior; patient right is negative X. Root centred near origin; independently positioned/pivoted nodes:
+
+- `lung_r`, `lung_l` (full alternate left), `lung_l_cut` (default posterior shell in cutaway; hide `lung_l` on load, never display both simultaneously).
+- `bronchi_l`, `bronchi_r`, `trachea` (cartilaginous and soft tissue material primitives; do not override their PBR maps indiscriminately).
+- `pulm_arteries_l`, `pulm_arteries_r`, `pulm_veins_l`, `pulm_veins_r`, `pulmonary_trunk`, `great_arteries`, `great_veins`, `coronary_vessels`, `heart`, `diaphragm`, `liver`.
+- `phrenic_nerve_l`, `phrenic_nerve_r`, `vagus_nerve_l`, `vagus_nerve_r`: TEXCOORD_0 V measured from proximal neck 0 toward terminal branches 1. Trunk spans 0–0.82; terminal branches span 0.82–1. Independently controllable objects; renderer must drive any impulse shader/event coupling. The asset does not model firing or RSA itself.
+- `ribs_l`, `ribs_r`, `costal_l`, `costal_r`, `sternum`, `spine_thoracic`: optional frame, default hidden in rendered preview. Use a single Three.Group or visibility toggles. Ribs visible in exported file because glTF doesn't preserve Blender render-hidden state; the integration must apply defaults.
+
+`GLTFLoader` must install a `DRACOLoader` with decoder files served from a compatible version/path before loading. The existing Three r128 loader supports EXT_texture_webp. Multi-material objects load as named groups containing primitives, so resolve by `getObjectByName()`/node group rather than matching only mesh nodes. Keep original exported material maps. `lung_l_cut` relies on runtime-generated tangent space for normal mapping. The model is static, with object pivots only; animation, model deformation, nerve glow and lazy loading remain in the existing simulator agent's integration scope. Pulse signals should be presented as schematic model visualisations, not measured nerve activity.
+
+## v2.1 refinements
+
+Same 27 mesh and root names as v2.0 and same longitudinal nerve UV contract. Refined procedural nerve routes; phrenic branches fan across the fitted diaphragm surface. Distal airway and pulmonary vessel trees have additional recursively tapered, curved illustrative branches; fine coronary branches are also schematic extensions. The source liver's inferior half is softly compressed to visually crop the organ without an artificial flat section. The preview hides both left lung surfaces, showing the branching anatomy against navy. Full and posterior left lung nodes remain available for toggling. Deeper slate-blue venous materials. No clinical accuracy is claimed for the illustrative extensions or liver display deformation.

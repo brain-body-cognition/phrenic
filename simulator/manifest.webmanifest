@@ -1,0 +1,14 @@
+{
+  "name": "phrenic breathing simulator",
+  "short_name": "phrenic",
+  "description": "One mechanistic lung model drives airflow, chest bands, capnography, ECG, MEG and MRI recordings, with live 3D anatomy.",
+  "start_url": "./#mode=explore",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#0b1e33",
+  "icons": [
+    { "src": "assets/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "assets/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}
