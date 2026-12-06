@@ -328,7 +328,14 @@
         ["End-tidal CO\u2082", v(s.etco2, 1), "mmHg"], ["Phase III slope", v(s.slope, 1), "mmHg/s"], ["Heart rate", v(s.hr, 1), "bpm"], ["RSA modulation", v(s.rsa, 1), "bpm"]]]
     ];
     if (!el.children.length) {
-      var tips = {"Timing persistence":"ar1","Air trapping":"vee","Inspiratory peak timing":"tptif","Expiratory peak timing":"tptef","Peak phrenic effort":"pmus","Phase III slope":"slope","RSA modulation":"rsa"};
+      var tips = {
+        "Breathing rate": "rate", "Cycle duration CV": "cycleCv", "Timing persistence": "ar1",
+        "Duty cycle": "duty", "End-expiratory pause": "pause", "Tidal volume": "vt",
+        "Minute ventilation": "ve", "Air trapping": "vee", "Depth variability": "vtCv",
+        "Inspiratory peak timing": "tptif", "Expiratory peak timing": "tptef", "Expiratory flatness": "flat",
+        "Peak phrenic effort": "pmus", "Chest–abdomen phase": "phase", "End-tidal CO₂": "etco2",
+        "Phase III slope": "slope", "Heart rate": "hr", "RSA modulation": "rsa"
+      };
       el.innerHTML = groups.map(function (g) {
         return '<section class="stat-group tone-' + g[1] + '"><h4>' + g[0] + '</h4><dl>' + g[2].map(function (r) {
           return '<dt>' + r[0] + (tips[r[0]] ? ' <span data-info="' + tips[r[0]] + '"></span>' : '') + '</dt><dd><b></b><small>' + r[2] + '</small></dd>';

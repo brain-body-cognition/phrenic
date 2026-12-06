@@ -48,7 +48,7 @@
     this.layers = Object.assign({}, DEFAULT_LAYERS);
     this.cam = Object.assign({}, CAMERA);
     this.hl = null; this.hoverHl = null; this.callouts = []; this.onCallout = null; this.showLabels = true;
-    this.sensors = []; this.scene = "lab"; this.revealHidden = false;
+    this.sensors = []; this.subjectScene = "lab"; this.revealHidden = false;
     this.parts = []; this.anchors = {}; this.nodes = {}; this.lastFrame = null; this.lastT = null;
     this.ready = false; this.loaded = false; this.failed = false;
     this.nerve = { phrenic: { uDrive: { value: 0 }, uPhase: { value: 0 }, uGlow: { value: null } },
@@ -124,7 +124,7 @@
   };
   P.setSensors = function (keys, opts) {
     this.sensors = Array.isArray(keys) ? keys.slice() : [];
-    if (opts && opts.scene !== undefined) this.scene = opts.scene || "lab";
+    if (opts && opts.scene !== undefined) this.subjectScene = opts.scene || "lab";
     if (opts && opts.revealHidden !== undefined) this.revealHidden = !!opts.revealHidden;
     if (this.mode === "subject") this.redraw();
   };
@@ -446,7 +446,7 @@
     if (!f) return;
     this.lastFrame = f;
     if (this.mode === "3d" && this.loaded) this._render3D(f);
-    else if (this.mode === "subject" && (SUB || root.PhrenicSubject2D)) (SUB || root.PhrenicSubject2D).draw(this.subjectSvg, f, { scene: this.scene, sensors: this.sensors, showLabels: this.showLabels, revealHidden: this.revealHidden });
+    else if (this.mode === "subject" && (SUB || root.PhrenicSubject2D)) (SUB || root.PhrenicSubject2D).draw(this.subjectSvg, f, { scene: this.subjectScene, sensors: this.sensors, showLabels: this.showLabels, revealHidden: this.revealHidden });
     else if (D2) D2[this.mode === "jar" ? "jar" : "diagram"](this.svg, f, this.layers);
     this._placeCallouts();
   };
