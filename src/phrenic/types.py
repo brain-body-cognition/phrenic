@@ -158,6 +158,13 @@ class Hardware:
     fnirs_dpf: float = 6.0
     fnirs_short_long_hbr_lag_deg: float = 55.0
     fnirs_mayer_scale: float = 1.0
+    pupil_fs_hz: float = 50.0
+    pupil_baseline_mm: float = 4.06
+    pupil_resp_frac: float = 0.0045
+    pupil_hippus_frac: float = 0.015
+    pupil_drift_frac: float = 0.04
+    pupil_sigh_frac: float = 0.0
+    pupil_blink_rate_per_min: float = 15.0
 
 
 @dataclass
@@ -193,3 +200,5 @@ class PhysiologicalState:
     sigh_windows_s: list[tuple[float, float]]
     physiology: Physiology
     protocol: Protocol
+    # Breath-start time and slow tidal-depth drive (unit-SD OU process).
+    depth_drift: np.ndarray | None = None

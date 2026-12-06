@@ -464,6 +464,9 @@ def _synthesize_sensors(
     thermistor_tau_s: float,
     rng: np.random.Generator,
     fnirs: bool = False,
+    pupil: bool = False,
+    sigh_windows=(),
+    depth_drift=None,
 ) -> dict:
     """Shared forward sensor translation layer decoupled from the lung core."""
     n = len(time)
@@ -557,4 +560,14 @@ def _synthesize_sensors(
         out.update(_optics(Hardware(noise_level=noise_level), rng, duration_s,
                            latent_time, volume, vt_l, beats, ecg_time, mayer,
                            time, gas["paco2_mmhg"], ppg_pwa_scale))
+    if pupil:
+        from .pupil import _render_pupil
+        from .types import Hardware
+
+        # Analytic runs default to zero Mayer-to-HR gain. Provide their
+        # spontaneous hippus after rendering the original cardiac channels.
+        if not include_extended and mayer_amp_bpm == 0:
+            mayer = _mayer_wave(ecg_time, rng)
+        out.update(_render_pupil(Hardware(), rng, duration_s, fs, latent_time, volume,
+                                 flow, vt_l, v_floor, ecg_time, mayer, depth_drift, sigh_windows))
     return out

@@ -1,6 +1,6 @@
 """Mechanistic lung, chest-wall, and multi-sensor modelling of human breathing."""
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 
 from .api import simulate_respiration, simulate_sensors_from_flow
 from .drive import simulate_mechanics_core
@@ -24,6 +24,7 @@ from .priors import (
 from .registry import SENSOR_REGISTRY, register_sensor, render_sensors
 from .replay import replay_sensor_array
 from .fnirs import fnirs_from_state
+from .pupil import pupil_from_state
 from .sensors import (
     apply_dc_rip_realism,
     bold_rrf_from_volume,
@@ -56,6 +57,7 @@ __all__ = [
     "fnirs_from_state",
     "meg_head_coils_from_volume",
     "motion_artifact_wave",
+    "pupil_from_state",
     "register_sensor",
     "render_sensors",
     "replay_sensor_array",

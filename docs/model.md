@@ -2,7 +2,7 @@
 
 `phrenic` models breathing in the forward direction: it starts from one underlying physiological trajectory and generates paired recordings across airway, chest-wall, cardiac, and neuroimaging sensors on shared clocks. Known breath timing, volume, and mechanical state make it clear which waveform features come from the body and which come from measurement hardware.
 
-This page covers the structure of the simulator and the mechanisms it models. You can also try the [interactive breathing simulator](https://brain-body-cognition.github.io/phrenic/) in a browser, read the [Optical fNIRS Sensor](fnirs.md) guide, or work through [Simulating lung mechanics and coupled breathing sensors](tutorials/lung-mechanics-and-sensors.md). For recovering breathing from recorded fMRI, fNIRS, MEG, ECG, belts, or spirometry, see the sister package [`neuroresp`](https://github.com/brain-body-cognition/neuroresp).
+This page covers the structure of the simulator and the mechanisms it models. You can also try the [interactive breathing simulator](https://brain-body-cognition.github.io/phrenic/) in a browser, read the [Optical fNIRS Sensor](fnirs.md) and [Pupil Sensor](pupil.md) guides, or work through [Simulating lung mechanics and coupled breathing sensors](tutorials/lung-mechanics-and-sensors.md). For recovering breathing from recorded fMRI, fNIRS, MEG, ECG, belts, or spirometry, see the sister package [`neuroresp`](https://github.com/brain-body-cognition/neuroresp).
 
 ---
 
@@ -19,11 +19,12 @@ flowchart LR
     C --> G["Two-pool gas exchange (gas.py)<br/>alveolar & arterial CO₂ -> BOLD"]
     G --> S["Shared PhysiologicalState<br/>flow (fast/slow), volume, P_mus,<br/>PaCO₂, heartbeats, chest-wall volumes"]
     R["Real calibrated airflow<br/>(simulate_sensors_from_flow)"] --> S
-    subgraph Sensors["Forward sensor layer (sensors.py, fnirs.py, registry.py)"]
+    subgraph Sensors["Forward sensor layer (sensors.py, fnirs.py, pupil.py, registry.py)"]
         S --> A["Airway & gas<br/>flow, pressure, CO₂ capnogram, thermistor"]
         S --> B["Chest wall<br/>dual DC RIP, AC belt, impedance"]
         S --> K["Cardiac<br/>shared beat clock → ECG & PPG"]
         S --> M["Neuroimaging<br/>MRI B0 shifts, BOLD RRF, MEG coils, fNIRS optics"]
+        S --> P["Eye tracking<br/>pupil diameter, hippus, blinks"]
     end
 ```
 
@@ -87,6 +88,7 @@ The table below summarises how each layer turns lung and chest-wall state into a
 | **MRI adapter** | Slow-TR aliasing and scan-polarity sign flips | Total lung volume scaled to signed phase-encoding shift (Raj et al., 2001; Power et al., 2019), sampled on whole-volume (1/TR) and sub-TR shot clocks |
 | **BOLD CO2 adapter** | Delayed cortical BOLD dip 8–15 s after deep sighs | Rolling 6 s respiratory variation (RV) convolved with the Birn et al. (2008) Respiration Response Function on the volume clock |
 | **Optical fNIRS adapter** | Short/long HbO, HbR, natural-log OD, and relative intensity with cardiac pulse, Mayer waves, and slow CO2 | Two-layer scalp and cortical model driven by arterial beats, fast expansion, Mayer waves, and 6.5 s delayed PaCO2, mixed by `fnirs_short_mm / fnirs_long_mm` and projected through Prahl modified Beer-Lambert optics (`fnirs.py`; see [Optical fNIRS Sensor](fnirs.md)) |
+| **Pupil adapter** | Clean and observed pupil diameter (mm) with expiration-peaking breath wave, hippus, slow drift, and blink dropouts | Normalised expansion plus flow lead, shared Mayer-wave hippus, and smoothed tidal-depth drift convolved with a Hoeks-Levelt gamma iris kernel (1.1 s peak), optional sigh pulse, and Poisson blinks with separate post-blink rebound (`pupil.py`; see [Pupil Sensor](pupil.md)) |
 
 `simulate_sensors_from_flow()` reuses these same adapters on recorded spirometry, passing real airflow straight through the Konno-Mead split and any chosen hardware artefacts.
 
@@ -149,6 +151,7 @@ Across the 30 adults, `quiet_rest` falls inside the empirical interquartile rang
 | **MEG head coils (`meg_chpi_*`)** | Volume-coupled AP shift, lagged pitch nodding, micro-BCG, and slow postural drift | Calibrate displacement-per-litre gains, phase offsets, and fidget bursts against Elekta cHPI and CTF HLC MEG cohorts |
 | **fMRI PE shift & delayed BOLD (`mri_*`, `bold_rv_rrf`)** | Ideal signed B0 PE displacement on dual clocks + rolling 6 s RV convolved with Birn et al. (2008) RRF | Uncalibrated idealised imaging traces; omit 3D registration noise, head-motion mixing, and regional BOLD heterogeneity |
 | **Optical fNIRS (`fnirs_*`)** | Fast/slow HbO, HbR, and mOD ranges plus HbO-HbR phase shifts checked against MULPA (57 adults), von Lühmann Dataset I (12 to 14 adults), and DOMRIBrain (25 paired optical/CO2 runs); optical head-PPG recovery tested across 2 to 50 Hz resampling | Observed short-to-long HbR phase and amplitudes vary strongly by montage and wavelength (treat `fnirs_short_long_hbr_lag_deg` as a sweepable distribution rather than a universal constant); DOMRIBrain slow EtCO2 lag correlations were weak (`r = 0.06` to `0.15`), so the 6.5 s CO2 delay remains an explicit model parameterisation |
+| **Pupil diameter (`pupil_*`)** | Expiration-peaking breath harmonic replicated across Synchrony 2 (0.49%, 27 adults) and BBBD 4 (0.42%, 34 adults; both > 199/199 circular-shift surrogates); physical baseline 4.06 mm [3.26-5.20 mm] from Tobii Glasses (`ds007537`, 29 adults); post-blink rebound from BBBD 4 | Sigh-specific dilation (Synchrony +2.44% at 1.25 s) did not replicate in BBBD, so `pupil_sigh_frac` defaults to `0.0`; conditioning pupil on breathing and heart rate did not improve held-out TEPR SNR (Synchrony 0.450 to 0.448; BBBD movie correlation 0.523 to 0.521); millimetre breath amplitude combines cohorts and omits luminance and task reflexes |
 
 ---
 
@@ -159,7 +162,7 @@ In pure NumPy and SciPy, `phrenic` generates a two-minute multi-sensor recording
 | Capability | `phrenic` | Clinical and ICU engines (e.g. Pulse, BioGears, SIMSPIRE) | Signal generators (e.g. NeuroKit2) | Anatomy and ventilator apps |
 | :--- | :--- | :--- | :--- | :--- |
 | Spontaneous lung, chest-wall, and CO₂ physics | Yes | Strong | No (periodic templates) | Varies |
-| Coupled wearable, cardiac, and MRI/MEG sensors with faults | Yes | Limited (clinical monitors) | Partial (no mechanics or imaging) | No |
+| Coupled wearable, cardiac, MRI/MEG/fNIRS, and pupil sensors with faults | Yes | Limited (clinical monitors) | Partial (no mechanics or imaging) | No |
 | Fast Python batch runs, inverse inference, and sensor replay | Yes | Heavy (C++ or clinical focus) | Forward signals only | No |
 | Free interactive browser companion | Yes | Rare | No | Paid or closed apps |
 | ICU mechanical ventilation and full haemodynamics | Out of scope | Strong | No | Strong (ventilator apps) |
@@ -172,12 +175,13 @@ The mechanics engine is built for quiet resting breathing, with a few explicit b
 - **Mechanical regimes:** Presets label resting mechanical states (supine rest, seated rest, mild and moderate resting bronchoconstriction) directly, since well-controlled asthma often looks normal at quiet rest.
 - **Open-loop sleep presets and passive Starling airway:** Sleep presets (`cheyne_stokes`, `obstructive_apnoea`) use prescribed rhythmic modulation and occlusion windows rather than collapsible-airway Starling dynamics, and closed-loop CO₂ chemoreflex feedback (`chemo_gain > 0`) omits hypoxic (O₂) drive.
 - **Simplified imaging and vascular hardware:** Synthetic MRI, PPG, and fNIRS traces omit 3D image-registration noise, arterial-tree compliance, regional BOLD heterogeneity, wavelength-specific DPF differences, multi-channel cap geometry, and optode motion spikes. Optical phase and amplitude parameters represent montage-dependent ranges, and the 6.5 s optical CO2 delay is not yet empirically locked.
+- **Resting pupil scope:** The pupil adapter models resting respiratory phase coupling (~0.45%), hippus, slow drift, optional sigh impulses (off by default), and blink dropouts, omitting pupillary light reflexes, accommodation, gaze-angle foreshortening, and cognitive evoked responses. Across held-out task and movie cohorts, conditioning pupil diameter on breathing and heart rate did not improve TEPR SNR.
 
 ---
 
 ## Appendix: Equations and solver details
 
-For reference, the exact expressions implemented in `mechanics.py`, `drive.py`, `gas.py`, `sensors.py`, `fnirs.py`, and `registry.py` are:
+For reference, the exact expressions implemented in `mechanics.py`, `drive.py`, `gas.py`, `sensors.py`, `fnirs.py`, `pupil.py`, and `registry.py` are:
 
 - **Inspiratory muscle pressure P_mus(t):** For normalised inspiratory time u = t / Ti in [0, 1], effort rises briskly and rounds smoothly into peak inspiration as 0.5 · P_max · (1 − cos(π · u^p)), where p = `insp_drive_exp` (default 0.60). Over early expiration s = t − Ti in [0, T_brake], where T_brake = min(Te, 2.5 · `braking_tau_s`), optional active hold (`exp_active_hold_frac`) maintains P_max over `hold_s = min(0.8 · T_brake, exp_active_hold_frac · T_brake)` before tapering as 0.5 · P_max · (1 + cos(π(s − hold_s) / (T_brake − hold_s))), then stays at zero for s ≥ T_brake.
 - **Causal cue-coupled timing and closed-loop CO₂:** When `cue_strength > 0` and a cue falls in a breath, only post-braking expiration after cue onset is nudged toward `cue_target_phase`, leaving pre-cue muscle pressure untouched. When `chemo_gain > 0`, a causal two-pool alveolar/tissue CO₂ state (with baseline resting CO₂ production fixed from baseline ventilation) feeds delayed, first-order smoothed PaCO₂ back into breath amplitude; `Protocol.inspired_co2_blocks_s` raises inspired CO₂ in both the controller and capnogram.
@@ -189,6 +193,7 @@ For reference, the exact expressions implemented in `mechanics.py`, `drive.py`, 
 - **Airway pressure and AC belt:** Nasal pressure is sign(Q) · Q² + 0.1 plus Gaussian noise; the AC belt passes the scaled abdominal compartment through a first-order high-pass filter with cutoff `ac_highpass_hz`, followed by optional upper-rail clipping and loose-strap flatlines.
 - **Capnography, thermistor, impedance, MEG coils, and BOLD RRF:** Capnography advects CO₂ through a 1D branched anatomical dead space (`dead_space_l`: 40% shared trachea, 30% fast branch, 30% slow branch) with 0.20 s mixing and `capno_delay_s` tubing delay. The thermistor applies a first-order low-pass filter (`thermistor_tau_s`). Thoracic impedance scales V_rc with beat-locked systolic dips, MEG head coils couple V to AP shift and lagged pitch with gentle drift, and `bold_rv_rrf` convolves rolling 6 s RV with the Birn et al. (2008) RRF on `mri_vol_time_s`.
 - **Two-layer optical fNIRS (`fnirs_from_state`):** Evaluates superficial (`shallow`) and cortical (`cortex`) HbO/HbR responses from beat-locked arterial pulses (peaking 0.19 s post-R-peak, 95% HbO / 5% HbR, pulse height scaled by `1 - 0.16 * ppg_pwa_scale * expansion`, 0.48× in cortex), analytic high-passed lung expansion, `fnirs_mayer_scale`-scaled Mayer waves, and 6.5 s delayed, 2 s Gaussian-smoothed `paco2_mmhg`. Cortical gains are calibrated from the 8/35 mm reference mixture with fast short-to-long HbR phase shift `fnirs_short_long_hbr_lag_deg`, re-mixed as `long = (short/long) * shallow + (1 - short/long) * cortex`, projected to natural-log `ΔOD` using Prahl decadic molar extinction coefficients multiplied by `ln(10) * 1e-6 * (distance_mm / 10) * fnirs_dpf`, and converted to relative intensities `exp(-ΔOD + noise)` with OD noise SD `noise_level * 0.001`.
+- **Pupil diameter (`pupil_from_state`):** Forms a physiology-clock fractional drive from normalised expansion `e(t) = 2 * (V(t) - v_floor) / vt_l - 1` with a flow lead `r(t) = e(t) + 0.55 * 2 * Q(t) / vt_l` scaled by `pupil_resp_frac / 1.10`, plus `pupil_hippus_frac * mayer(t)` and `pupil_drift_frac * drift(t)` (breath-held `depth_drift` passed through a 0.035 Hz first-order low-pass filter, or a random-phase 0.025 Hz sinusoid in analytic runs). Convolves `drive - drive[0]` with a 5 s unit-area Hoeks-Levelt gamma kernel `h(u) = (u / 1.1)^10.1 * exp(10.1 * (1 - u / 1.1))`, resamples onto `pupil_time_s` at `pupil_fs_hz`, optionally adds `pupil_sigh_frac * h(t - (start + 0.15))` for each realised sigh window, and scales by `pupil_baseline_mm * (1 + fraction)` to produce `pupil_true_mm`. Homogeneous Poisson blinks (`pupil_blink_rate_per_min / 60` Hz) mask `pupil_diameter_mm` to `NaN` over `clip(N(0.15, 0.03), 0.08, 0.24)` s (stored in `pupil_blink_mask`) and add a post-blink rebound `pupil_baseline_mm * (0.009 * exp(-0.5 * ((age - 0.75) / 0.18)^2) - 0.010 * exp(-0.5 * ((age - 1.25) / 0.30)^2))` from lid reopening to 2.75 s post-onset.
 
 ---
 
@@ -199,6 +204,7 @@ For reference, the exact expressions implemented in `mechanics.py`, `drive.py`, 
 - Birn, R. M., Smith, M. A., Jones, T. B., & Bandettini, P. A. (2008). The respiration response function: The temporal dynamics of fMRI signal fluctuations related to changes in respiration. *NeuroImage*, 40(2), 644–654. https://doi.org/10.1016/j.neuroimage.2007.11.059
 - Charlton, P. H., Bonnici, T., Tarassenko, L., Clifton, D. A., Beale, R., & Watkinson, P. J. (2017). Extraction of respiratory signals from the electrocardiogram and photoplethysmogram: technical and physiological determinants. *Physiological Measurement*, 38(5), 669–690. https://doi.org/10.1088/1361-6579/aa670e
 - Guy, E. F. S., Knopp, J., Lerios, T., & Chase, J. G. (2023). Pressure, flow, and dynamic thoraco-abdominal circumferences data for adults breathing under CPAP therapy (version 1.0.0). *PhysioNet*. https://doi.org/10.13026/25q9-y416
+- Hoeks, B., & Levelt, W. J. M. (1993). Pupillary dilation as a measure of attention: a quantitative system analysis. *Behavior Research Methods, Instruments, & Computers*, 25(1), 16–26. https://doi.org/10.3758/BF03204445
 - Konno, K., & Mead, J. (1967). Measurement of the separate volume changes of rib cage and abdomen during breathing. *Journal of Applied Physiology*, 22(3), 407–422. https://doi.org/10.1152/jappl.1967.22.3.407
 - Mead, J. (1961). Mechanical properties of lungs. *Physiological Reviews*, 41(2), 281–330. https://doi.org/10.1152/physrev.1961.41.2.281
 - Moody, G. B., Mark, R. G., Zoccola, A., & Mantero, S. (1985). Derivation of respiratory signals from multi-lead ECGs. *Computers in Cardiology*, 12, 113–116.
@@ -206,5 +212,6 @@ For reference, the exact expressions implemented in `mechanics.py`, `drive.py`, 
 - Power, J. D., Lynch, C. J., Silver, B. M., Dubin, M. J., Martin, A., & Jones, R. M. (2019). Distinctions among real and apparent respiratory motions in human fMRI data. *NeuroImage*, 201, 116041. https://doi.org/10.1016/j.neuroimage.2019.116041
 - Prahl, S. (1999). Tabulated molar extinction coefficient for hemoglobin in water. Oregon Medical Laser Center. https://omlc.org/spectra/hemoglobin/summary.html
 - Raj, D., Anderson, A. W., & Gore, J. C. (2001). Respiratory effects in human functional magnetic resonance imaging due to bulk susceptibility changes. *Physics in Medicine and Biology*, 46(12), 3331–3340. https://doi.org/10.1088/0031-9155/46/12/318
+- Schaefer, M., Mathôt, S., Lundqvist, M., Lundström, J. N., & Arshamian, A. (2025). The pupillary respiratory-phase response: pupil size is smallest around inhalation onset and largest during exhalation. *The Journal of Physiology*, 603(6), 1607–1625. https://doi.org/10.1113/JP287205
 - Yasuma, F., & Hayano, J.-I. (2004). Respiratory sinus arrhythmia: Why does the heartbeat synchronize with respiratory rhythm? *Chest*, 125(2), 683–690. https://doi.org/10.1378/chest.125.2.683
 

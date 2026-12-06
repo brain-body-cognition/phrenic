@@ -208,6 +208,7 @@ def simulate_respiration(
     thermistor_tau_s=0.70,
     swallow_times_s=(),
     fnirs=False,
+    pupil: bool = False,
 ):
     """Generate coupled multi-sensor respiratory recordings on shared clocks."""
     if model is None:
@@ -239,6 +240,8 @@ def simulate_respiration(
     params = locals().copy()
     if not fnirs:
         params.pop("fnirs")
+    if not pupil:
+        params.pop("pupil")
     positive = {
         "duration_s": duration_s, "fs": fs, "rate_bpm": rate_bpm, "vt_l": vt_l,
         "mri_tr_s": mri_tr_s, "mri_pe_scale_mm_per_l": mri_pe_scale_mm_per_l,
@@ -458,7 +461,8 @@ def simulate_respiration(
         flow_slow=(None if mech is None else mech["flow_slow"]),
         heterogeneity=(0.0 if mech_params is None else mech_params["ventilation_heterogeneity"]),
         capno_delay_s=capno_delay_s, dead_space_l=dead_space_l, etco2_mmhg=etco2_mmhg,
-        thermistor_tau_s=thermistor_tau_s, rng=rng, fnirs=fnirs,
+        thermistor_tau_s=thermistor_tau_s, rng=rng, fnirs=fnirs, pupil=pupil,
+        sigh_windows=sigh_windows, depth_drift=None if mech is None else mech["depth_drift"],
     )
     result = {"time_s": time, "fs": fs, "sigh_windows_s": sigh_windows, "truth": truth_df,
               **sensors, "params": params}

@@ -9,6 +9,7 @@ import numpy as np
 from scipy.signal import lfilter
 
 from .fnirs import fnirs_from_state
+from .pupil import pupil_from_state
 from .sensors import (
     _clock,
     _ecg,
@@ -192,6 +193,7 @@ for _sname, _sfn in (
     ("mri_b0", _adapter_mri_b0),
     ("bold", _adapter_bold),
     ("fnirs", fnirs_from_state),
+    ("pupil", pupil_from_state),
 ):
     register_sensor(_sname, _sfn)
 

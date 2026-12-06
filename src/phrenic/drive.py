@@ -263,6 +263,7 @@ def simulate_mechanics_core(
     tau_drift_s = 50.0
     d_rate = float(rng.standard_normal())
     d_amp = float(rng.standard_normal())
+    depth_drift = [(0.0, d_amp)]
     prev_start_s = 0.0
     prev_was_sigh = False
     arousal_breaths_left = 0
@@ -288,6 +289,7 @@ def simulate_mechanics_core(
             s_ou = math.sqrt(max(0.0, 1.0 - a_ou * a_ou))
             d_rate = a_ou * d_rate + s_ou * float(rng.standard_normal())
             d_amp = a_ou * d_amp + s_ou * float(rng.standard_normal())
+            depth_drift.append((start / fs, d_amp))
         t_start_s = start / fs
         prev_start_s = t_start_s
         # Slow (~50 s) resting drift sits mainly in tidal depth; keeping timing drift gentle
@@ -472,6 +474,7 @@ def simulate_mechanics_core(
         **solved,
         "glottis_closed": glottis_closed,
         "sigh_windows_s": sigh_windows,
+        "depth_drift": np.asarray(depth_drift),
         "truth": truth,
         "vco2_l_min": float(vco2_s * 60.0),
     }

@@ -127,6 +127,7 @@ def _build_simulate_parser(parser: argparse.ArgumentParser) -> None:
                         help="Multiplier on respiratory PPG pulse-wave amplitude modulation (default 1.0 or preset)")
     parser.add_argument("--noise-level", type=float, default=.01, help="Relative sensor noise")
     parser.add_argument("--seed", type=int, default=0, help="Random seed")
+    parser.add_argument("--pupil", action="store_true", help="Write pupil diameter and blink mask to pupil.csv")
     parser.add_argument("--fnirs", action="store_true", help="Write two-distance optical signals to fnirs.csv")
     parser.add_argument("--no-plot", action="store_true", help="Skip overview.png")
     parser.set_defaults(hold_intervals_s=[], loose_intervals_s=[], obstructive_intervals_s=[], motion_intervals_s=[])
@@ -149,6 +150,11 @@ def _run_simulate(params: dict) -> int:
         "time_s": "s", "flow_l_s": "L/s", "nasal_pressure": "arbitrary units",
         "pe_mm": "mm", "ecg": "arbitrary units",
     }
+    if "pupil_time_s" in sim:
+        pupil_units = {"pupil_time_s": "s", "pupil_diameter_mm": "mm",
+                       "pupil_true_mm": "mm", "pupil_blink_mask": "boolean"}
+        pd.DataFrame({k: sim[k] for k in pupil_units}).to_csv(out / "pupil.csv", index=False)
+        channel_units.update(pupil_units)
     if "fnirs_time_s" in sim:
         optical = {key: value for key, value in sim.items() if key.startswith("fnirs_")}
         pd.DataFrame(optical).to_csv(out / "fnirs.csv", index=False)

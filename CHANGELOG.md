@@ -2,6 +2,17 @@
 
 All notable changes to `phrenic` are documented in this file.
 
+## [0.4.0] - 2026-12-06
+
+### Added
+
+- **Pupil diameter sensor (`src/phrenic/pupil.py`):**
+  - Exported `pupil_from_state(state, hardware, rng)` and registered `"pupil"` in `SENSOR_REGISTRY`, driving clean (`pupil_true_mm`) and blink-masked observed (`pupil_diameter_mm`, `pupil_blink_mask`) pupil diameter on the eye tracker's clock (`pupil_time_s`) from respiratory expansion and flow, shared ~0.10 Hz Mayer-wave hippus, slow tidal-depth drift, optional sigh impulses, and Poisson blinks with post-blink rebound through a Hoeks-Levelt gamma iris kernel.
+  - Added 7 configurable parameters on `Hardware`: `pupil_fs_hz` (default `50.0`), `pupil_baseline_mm` (`4.06`), `pupil_resp_frac` (`0.0045`), `pupil_hippus_frac` (`0.015`), `pupil_drift_frac` (`0.04`), `pupil_sigh_frac` (`0.0`), and `pupil_blink_rate_per_min` (`15.0`).
+  - Added `pupil=True` opt-in support to `simulate_respiration()` (preserving existing cardiac and belt channels identically) and the `--pupil` flag to `phrenic simulate`, writing `pupil.csv` with channel units in `metadata.json`.
+  - Calibrated defaults to the expiration-peaking breath wave replicated across Synchrony (0.49%) and BBBD (0.42%, both > 199/199 surrogates) and the 29-person Tobii baseline (4.06 mm, 10th to 90th percentile 3.26 to 5.20 mm), leaving `pupil_sigh_frac=0.0` by default because Synchrony's +2.44% sigh peak at 1.25 s did not replicate in BBBD.
+- **Documentation:** Added the dedicated [Pupil Sensor](docs/pupil.md) guide wired into `mkdocs.yml`, documented all Python, CLI, parameter, and output surfaces across `README.md`, `docs/index.md`, `docs/model.md`, and `docs/sbi-and-extensibility.md`, and stated honest empirical boundaries including the null effect of respiratory and heart-rate conditioning on held-out TEPR SNR.
+
 ## [0.3.0] - 2026-12-06
 
 ### Added

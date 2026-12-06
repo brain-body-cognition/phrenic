@@ -23,6 +23,7 @@ nav:
   - Overview: index.md
   - Model & Calibration: model.md
   - Optical fNIRS Sensor: fnirs.md
+  - Pupil Sensor: pupil.md
   - Custom Sensors & Inference: sbi-and-extensibility.md
   - Tutorials:
       - Lung mechanics and sensors: tutorials/lung-mechanics-and-sensors.md

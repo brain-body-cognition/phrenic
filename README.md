@@ -16,6 +16,7 @@
   <a href="https://brain-body-cognition.github.io/phrenic/docs/">Documentation</a> ·
   <a href="https://brain-body-cognition.github.io/phrenic/docs/model/">Model &amp; Calibration</a> ·
   <a href="https://brain-body-cognition.github.io/phrenic/docs/fnirs/">Optical fNIRS</a> ·
+  <a href="https://brain-body-cognition.github.io/phrenic/docs/pupil/">Pupil Sensor</a> ·
   <a href="https://brain-body-cognition.github.io/phrenic/docs/sbi-and-extensibility/">Custom Sensors &amp; Inference</a> ·
   <a href="https://github.com/brain-body-cognition/phrenic/blob/main/CHANGELOG.md">Changelog</a> ·
   <a href="https://huggingface.co/datasets/brain-body-cognition/harp-public">HARP Archive</a> ·
@@ -29,7 +30,7 @@
 
 `phrenic` is a Python package and browser simulator for modelling human breathing from the lungs and chest wall out to the signals captured by lab, wearable, and brain-imaging sensors.
 
-- **Simulate many sensors from one breathing body:** Generate paired airway flow, breathing belts, exhaled CO₂, ECG, finger pulse, MEG head motion, MRI, and two-layer optical fNIRS traces on the same clock, complete with real hardware problems such as clipped belts, loose straps, ectopic heartbeats, slow MRI sampling, and short/long optical phase shifts.
+- **Simulate many sensors from one breathing body:** Generate paired airway flow, breathing belts, exhaled CO₂, ECG, finger pulse, MEG head motion, MRI, two-layer optical fNIRS, and pupil diameter traces on the same clock, complete with real hardware problems such as clipped belts, loose straps, ectopic heartbeats, slow MRI sampling, short/long optical phase shifts, and eye-tracker blinks.
 - **Predict missing sensors and infer hidden physiology:** Feed in one recorded sensor (a belt, airflow trace, capnogram, or ECG) to estimate what the unrecorded sensors would look like with uncertainty bands, or run fast batches of simulations to estimate underlying breathing parameters from imperfect waveforms.
 - **Explore and teach respiratory physics interactively:** Adjust breathing rate, airway resistance, lung stiffness, and posture live in the free browser simulator with 3D anatomy, cutaway views, and coupled waveforms.
 
@@ -44,7 +45,7 @@ Everything runs in pure NumPy and SciPy with no external binaries. A two-minute 
 | Goal | Entry point | What it does |
 | :--- | :--- | :--- |
 | **Explore or teach live in a browser** | [Interactive simulator](https://brain-body-cognition.github.io/phrenic/) | Vary breathing rate, airway resistance, lung stiffness, and posture with live 3D anatomy and waveforms |
-| **Generate coupled synthetic recordings** | `phrenic simulate` / `simulate()` | Produce paired airway, belt, cardiac, MEG, MRI, and optical fNIRS traces with known ground truth and optional hardware faults |
+| **Generate coupled synthetic recordings** | `phrenic simulate` / `simulate()` | Produce paired airway, belt, cardiac, MEG, MRI, optical fNIRS, and pupil traces with known ground truth and optional hardware faults |
 | **Estimate unrecorded sensors from one trace** | `phrenic replay` / `replay_sensor_array()` | Anchor the breathing clock to a real belt, airflow, capnogram, or ECG trace and draw 5th to 95th percentile bands for missing sensors |
 | **Add perturbations, clinical profiles, or custom sensors** | `Protocol`, `clinical_deviant()`, `register_sensor()` | Insert sighs, breath holds, inhaled CO₂ blocks, task cues, clinical parameter sets, or your own sensor model |
 | **Infer latent breathing traits from waveforms** | `simulate_batch()` + `SimulationPosterior` | Build simulation banks, check calibration on held-out runs, and infer breathing parameters even when channels are missing |
@@ -125,6 +126,42 @@ alt_optodes = fnirs_from_state(
 
 From the command line, `phrenic simulate --out demo --preset quiet_rest --duration-s 120 --fnirs` writes `fnirs.csv` and records units in `metadata.json`. Returned keys are `fnirs_time_s` (`s`), `fnirs_{short,long}_{hbo,hbr}_um` (`µM`), `fnirs_{short,long}_od_<wl>` (`natural-log OD`), and `fnirs_{short,long}_raw_<wl>` (`relative intensity`). See [Optical fNIRS Sensor](https://brain-body-cognition.github.io/phrenic/docs/fnirs/) for the empirical calibration ranges, montage-dependent phase limits, and unresolved CO2 lag details.
 
+### Pupil diameter sensor
+
+`phrenic` also includes a pure-Python pupil diameter adapter that renders clean and observed pupil diameter (in mm) on an eye tracker's clock from shared respiratory expansion and flow, ~0.10 Hz vasomotor hippus, slow tidal-depth drift, and Poisson blinks with post-blink rebound.
+
+```python
+import numpy as np
+from phrenic import Hardware, Physiology, Protocol, pupil_from_state, simulate, simulate_respiration
+
+# Typed pipeline with configurable baseline, coupling weights, optional sigh pulse, and blinks
+sim = simulate(
+    Physiology.from_preset("quiet_rest", rate_bpm=14.0),
+    Protocol(duration_s=120.0, sigh_times_s=(65.0,)),
+    Hardware(
+        sensors=("pupil",),
+        pupil_fs_hz=50.0,
+        pupil_baseline_mm=4.06,
+        pupil_resp_frac=0.0045,
+        pupil_hippus_frac=0.015,
+        pupil_drift_frac=0.04,
+        pupil_sigh_frac=0.0,
+        pupil_blink_rate_per_min=15.0,
+    ),
+    seed=1,
+)
+
+# Quick convenience flag on simulate_respiration(), or direct re-rendering from state
+quick = simulate_respiration(duration_s=120.0, preset="quiet_rest", pupil=True, seed=1)
+with_sigh = pupil_from_state(
+    sim["state"],
+    Hardware(sensors=("pupil",), pupil_sigh_frac=0.024, pupil_blink_rate_per_min=0.0),
+    np.random.default_rng(2),
+)
+```
+
+From the command line, `phrenic simulate --out demo --preset quiet_rest --duration-s 120 --pupil` writes `pupil.csv` and records units in `metadata.json`. Returned keys are `pupil_time_s` (`s`), `pupil_diameter_mm` (`mm`, with `NaN` during blinks), `pupil_true_mm` (`mm`), and `pupil_blink_mask` (`boolean`). Default settings reflect the 0.45% expiration-peaking breath wave replicated across Synchrony (0.49%) and BBBD (0.42%) and the 4.06 mm 29-person baseline, with `pupil_sigh_frac=0.0` because Synchrony's sigh pulse did not replicate in BBBD. Conditioning pupil diameter on breathing and heart rate did not improve held-out TEPR SNR; see [Pupil Sensor](https://brain-body-cognition.github.io/phrenic/docs/pupil/) for full calibration details and limits.
+
 ---
 
 ## Predict missing sensors and infer hidden physiology
@@ -163,7 +200,7 @@ Existing breathing simulators belong to separate worlds. Whole-body clinical eng
 | Capability | `phrenic` | Clinical and ICU engines (e.g. Pulse, BioGears, SIMSPIRE) | Signal generators (e.g. NeuroKit2) | Anatomy and ventilator apps |
 | :--- | :--- | :--- | :--- | :--- |
 | Spontaneous lung, chest-wall, and CO₂ physics | Yes | Strong | No (periodic templates) | Varies |
-| Coupled wearable, cardiac, and MRI/MEG/fNIRS sensors with faults | Yes | Limited (clinical monitors) | Partial (no mechanics or imaging) | No |
+| Coupled wearable, cardiac, MRI/MEG/fNIRS, and pupil sensors with faults | Yes | Limited (clinical monitors) | Partial (no mechanics or imaging) | No |
 | Fast Python batch runs, inverse inference, and sensor replay | Yes | Heavy (C++ or clinical focus) | Forward signals only | No |
 | Free interactive browser companion | Yes | Rare | No | Paid or closed apps |
 | ICU mechanical ventilation and full haemodynamics | Out of scope | Strong | No | Strong (ventilator apps) |
@@ -210,6 +247,7 @@ The documentation site is at [brain-body-cognition.github.io/phrenic/docs](https
 
 - [Model & Calibration](https://brain-body-cognition.github.io/phrenic/docs/model/): how the lung, chest-wall, gas, and sensor models work, real quiet-rest comparisons, and calibration status.
 - [Optical fNIRS Sensor](https://brain-body-cognition.github.io/phrenic/docs/fnirs/): two-layer scalp and cortex optical model, configurable `Hardware` parameters, CLI `--fnirs` outputs, empirical calibration ranges, and `neuroresp` integration.
+- [Pupil Sensor](https://brain-body-cognition.github.io/phrenic/docs/pupil/): eye-tracker pupil diameter model, all 7 `Hardware` parameters, CLI `--pupil` outputs, empirical calibration, and honest task-pupillometry bounds.
 - [Custom Sensors & Inference](https://brain-body-cognition.github.io/phrenic/docs/sbi-and-extensibility/): separating biology from hardware, registering custom sensors, priors and clinical profiles, and simulation-based inference.
 - [Changelog](https://github.com/brain-body-cognition/phrenic/blob/main/CHANGELOG.md): release notes across versions.
 - [Interactive breathing simulator](https://brain-body-cognition.github.io/phrenic/): browser companion running the same lung and sensor core.
@@ -220,11 +258,13 @@ The documentation site is at [brain-body-cognition.github.io/phrenic/docs](https
 - Bates, J. H. T. (2009). *Lung Mechanics: An Inverse Modeling Approach*. Cambridge University Press. https://doi.org/10.1017/CBO9780511627156
 - Birn, R. M., Smith, M. A., Jones, T. B., & Bandettini, P. A. (2008). The respiration response function: The temporal dynamics of fMRI signal fluctuations related to changes in respiration. *NeuroImage*, 40(2), 644–654. https://doi.org/10.1016/j.neuroimage.2007.11.059
 - Charlton, P. H., Bonnici, T., Tarassenko, L., Clifton, D. A., Beale, R., & Watkinson, P. J. (2017). Extraction of respiratory signals from the electrocardiogram and photoplethysmogram: technical and physiological determinants. *Physiological Measurement*, 38(5), 669–690. https://doi.org/10.1088/1361-6579/aa670e
+- Hoeks, B., & Levelt, W. J. M. (1993). Pupillary dilation as a measure of attention: a quantitative system analysis. *Behavior Research Methods, Instruments, & Computers*, 25(1), 16–26. https://doi.org/10.3758/BF03204445
 - Konno, K., & Mead, J. (1967). Measurement of the separate volume changes of rib cage and abdomen during breathing. *Journal of Applied Physiology*, 22(3), 407–422. https://doi.org/10.1152/jappl.1967.22.3.407
 - Otis, A. B., McKerrow, C. B., Bartlett, R. A., Mead, J., McIlroy, M. B., Selverstone, N. J., & Radford, E. P. (1956). Mechanical factors in distribution of pulmonary ventilation. *Journal of Applied Physiology*, 8(4), 427–443. https://doi.org/10.1152/jappl.1956.8.4.427
 - Power, J. D., Lynch, C. J., Silver, B. M., Dubin, M. J., Martin, A., & Jones, R. M. (2019). Distinctions among real and apparent respiratory motions in human fMRI data. *NeuroImage*, 201, 116041. https://doi.org/10.1016/j.neuroimage.2019.116041
 - Prahl, S. (1999). Tabulated molar extinction coefficient for hemoglobin in water. Oregon Medical Laser Center. https://omlc.org/spectra/hemoglobin/summary.html
 - Raj, D., Anderson, A. W., & Gore, J. C. (2001). Respiratory effects in human functional magnetic resonance imaging due to bulk susceptibility changes. *Physics in Medicine and Biology*, 46(12), 3331–3340. https://doi.org/10.1088/0031-9155/46/12/318
+- Schaefer, M., Mathôt, S., Lundqvist, M., Lundström, J. N., & Arshamian, A. (2025). The pupillary respiratory-phase response: pupil size is smallest around inhalation onset and largest during exhalation. *The Journal of Physiology*, 603(6), 1607–1625. https://doi.org/10.1113/JP287205
 
 ## Citation and licence
 

@@ -10,7 +10,7 @@ This gives you coupled optical intensity, natural-log optical density, and appar
 
 ### Python API
 
-Select `"fnirs"` in `Hardware.sensors` to render only the optical channels (or leave `Hardware.sensors=None` to render all 12 registered built-in sensors together):
+Select `"fnirs"` in `Hardware.sensors` to render only the optical channels (or leave `Hardware.sensors=None` to render all 13 registered built-in sensors together):
 
 ```python
 from phrenic import Hardware, Physiology, Protocol, simulate

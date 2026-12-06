@@ -124,6 +124,7 @@ def simulate(
         mri_vol_time_s=mri_vol_time_s, mri_subtr_time_s=mri_subtr_time_s,
         motion_latent=motion_latent, motion_n=motion_n,
         truth=mech["truth"], sigh_windows_s=mech["sigh_windows_s"],
+        depth_drift=mech["depth_drift"],
         physiology=p, protocol=pr,
     )
     sensors = render_sensors(state, hw, rng)
