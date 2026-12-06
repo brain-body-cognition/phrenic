@@ -1,11 +1,12 @@
 import ast
+import itertools
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
-from scipy.signal import butter, sosfiltfilt
+from scipy.signal import butter, sosfiltfilt, welch
 
 from phrenic import Hardware, Physiology, Protocol, simulate
 from phrenic.cardiopulm import bp_from_state, imu_from_state, spo2_from_state
@@ -67,6 +68,26 @@ def test_mayer_band_and_inspiratory_dip(resting):
             expiration = (t >= b.insp_end_s) & (t < b.end_s)
             dips.append(envelope[expiration].max() - envelope[inspiration].min())
     assert np.median(dips) == pytest.approx(3.3, abs=0.75)
+
+
+def test_resting_vasomotor_spectra_and_pulse_heights():
+    hw = Hardware(sensors=("ppg", "bp"), noise_level=0)
+    out = simulate(Physiology.from_preset("quiet_rest"), Protocol(duration_s=180, fs=50), hw, seed=5)
+    resting = out["state"]
+    t = resting.time_s
+    assert 0.45 < resting.truth.duration_s.iloc[:-1].std() < 0.8
+    # Same 64 s Welch window and unit-variance scaling as the HARP atlas.
+    f, ppg = welch(out["ppg"] / out["ppg"].std(), resting.fs, nperseg=round(64 * resting.fs))
+    assert 0.005 < np.interp(0.10, f, ppg) < 0.13  # awake-rest AABC envelope
+    beats = resting.beats_s
+    edges = t.searchsorted(beats)
+    heights = [np.ptp(out["ppg"][i:j]) for i, j in itertools.pairwise(edges)]
+    tone = np.interp(beats[:-1], resting.ecg_time_s, resting.mayer)
+    assert np.corrcoef(heights, tone)[0, 1] < -0.7
+
+    f, bp = welch(out["bp_mmhg"] / out["bp_mmhg"].std(), hw.bp_fs_hz, nperseg=round(64 * hw.bp_fs_hz))
+    slow = (f >= 0.02) & (f < 0.10)
+    assert 0.1 < bp[slow].mean() < 1.7  # healthy resting slow-wave power density
 
 
 @pytest.mark.parametrize("event", ["hold_intervals_s", "obstructive_intervals_s"])

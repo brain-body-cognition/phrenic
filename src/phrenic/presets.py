@@ -82,7 +82,7 @@ MECHANICS_PRESETS: dict[str, dict[str, float]] = {
 # Optional physiological defaults for top-level rate/depth/cardiac arguments when
 # the caller leaves them unspecified (None). Explicit arguments always override.
 PRESET_SHARED_DEFAULTS: dict[str, dict[str, float]] = {
-    "quiet_rest": {"rsa_amp_bpm": 3.0},
+    "quiet_rest": {"rate_sd_bpm": 2.0, "vt_cv": 0.12, "rsa_amp_bpm": 3.0},
     "seated_rest": {"rsa_amp_bpm": 3.0},
     "slow_deep": {"rate_bpm": 6.0, "rate_sd_bpm": 0.35, "vt_l": 0.85, "vt_cv": 0.05, "rsa_amp_bpm": 11.0},
     "fast_stressed": {"rate_bpm": 22.0, "rate_sd_bpm": 1.6, "vt_l": 0.36, "vt_cv": 0.10, "rsa_amp_bpm": 3.0},

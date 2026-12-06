@@ -244,10 +244,12 @@ class Hardware:
             mri_head_drift_mm=(10 ** rng.uniform(-1.8, -0.55)
                                if selected is None or "mri_b0" in selected else 0.0),
             polarity_flip=bool(rng.integers(2)), loose_intervals_s=loose,
-            belt_clip_quantile=rng.uniform(0.86, 0.99) if has_belt and rng.random() < 0.35 else None,
-            dual_rail_clip_quantile=(rng.uniform(0.88, 0.99)
-                                     if has_impedance and rng.random() < 0.35 else None),
+            belt_clip_quantile=rng.uniform(0.94, 0.995) if has_belt and rng.random() < 0.14 else None,
+            dual_rail_clip_quantile=(rng.uniform(0.94, 0.995)
+                                     if has_impedance and rng.random() < 0.14 else None),
             ectopic_rate_per_min=rng.uniform(0.3, 4.0) if rng.random() < 0.25 else 0.0,
+            bp_mayer_mmhg=(np.exp(rng.uniform(np.log(0.25), np.log(1.1)))
+                           if selected is not None and "bp" in selected else cls.bp_mayer_mmhg),
         )
 
 

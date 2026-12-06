@@ -935,6 +935,19 @@ def test_stochastic_hardware_draws_reproduce_and_cover_nuisances():
     assert not off.loose_intervals_s and off.dual_rail_clip_quantile is None and off.mri_head_drift_mm == 0
 
 
+def test_stochastic_clipping_incidence_rail_range_and_pressure_spread():
+    rng = np.random.default_rng(24)
+    draws = [Hardware.sample_stochastic(rng, ("ac_belt", "impedance", "bp")) for _ in range(4096)]
+    for rail in ("belt_clip_quantile", "dual_rail_clip_quantile"):
+        levels = [getattr(hw, rail) for hw in draws if getattr(hw, rail) is not None]
+        assert 0.12 < len(levels) / len(draws) < 0.16
+        assert 0.94 <= min(levels) < max(levels) <= 0.995
+    amplitudes = [hw.bp_mayer_mmhg for hw in draws]
+    assert 0.25 <= min(amplitudes) < 0.3
+    assert 1.0 < max(amplitudes) <= 1.1
+    assert Hardware.sample_stochastic(rng, ("ecg",)).bp_mayer_mmhg == Hardware().bp_mayer_mmhg
+
+
 def test_broadband_sensor_rendering_clipping_and_mri_clocks():
     from dataclasses import replace
 

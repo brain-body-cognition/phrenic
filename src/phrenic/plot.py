@@ -5,8 +5,6 @@ from __future__ import annotations
 from pathlib import Path
 
 import numpy as np
-from matplotlib.backends.backend_agg import FigureCanvasAgg
-from matplotlib.figure import Figure
 
 _TEAL = "#17698d"
 _ORANGE = "#b85d19"
@@ -15,6 +13,9 @@ _INK = "#334155"
 
 def save_simulation_figure(sim: dict, output_path: str | Path) -> Path:
     """Plot the coupled sensor recordings on their native clocks."""
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+    from matplotlib.figure import Figure
+
     output_path = Path(output_path)
     output_path.parent.mkdir(parents=True, exist_ok=True)
     fig = Figure(figsize=(10, 7.8), layout="constrained")

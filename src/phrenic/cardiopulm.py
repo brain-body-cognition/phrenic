@@ -3,7 +3,7 @@
 import numpy as np
 from scipy.interpolate import PchipInterpolator
 from scipy.optimize import brentq
-from scipy.signal import lfilter
+from scipy.signal import butter, lfilter, sosfilt
 
 from .gas import _fresh_alveolar_flow
 from .sensors import _clock, motion_artifact_wave
@@ -25,7 +25,7 @@ _PULSE = PchipInterpolator(
 _PULSE_MEAN = _PULSE.integrate(0, 1)
 
 
-def _pressure_envelopes(hardware, stiffness, mayer_wave, expansion):
+def _pressure_envelopes(hardware, stiffness, mayer_wave, expansion, fs):
     sbp = getattr(hardware, "bp_sbp_mmhg", 119.0)
     dbp = getattr(hardware, "bp_dbp_mmhg", 61.0)
     mayer = getattr(hardware, "bp_mayer_mmhg", 0.67)
@@ -34,17 +34,21 @@ def _pressure_envelopes(hardware, stiffness, mayer_wave, expansion):
         raise ValueError("Expected systolic > diastolic > 0 and nonnegative pressure amplitudes")
     # bp_mayer_mmhg specifies SBP SD in the calibration band (0.07–0.13 Hz).
     slow = (mayer / 0.67) * mayer_wave
+    # Slow peripheral resistance shifts both pressure envelopes together.
+    # The steep roll-off preserves the separately calibrated Mayer band.
+    cutoff = min(0.05, 0.45 * fs)
+    resistance = 6.0 * sosfilt(butter(6, cutoff, fs=fs, output="sos"), slow)
     diastolic_gain = (0.37 / 0.67 - _PULSE_MEAN) / (1 - _PULSE_MEAN)
     systolic_dip = -0.57 * dip * expansion
     pulse_pressure = (sbp - dbp) * (1 + 0.12 * max(0, stiffness - 1))
-    high = dbp + pulse_pressure + slow + systolic_dip
-    low = dbp + diastolic_gain * slow + 0.2 * systolic_dip
+    high = dbp + pulse_pressure + resistance + slow + systolic_dip
+    low = dbp + resistance + diastolic_gain * slow + 0.2 * systolic_dip
     return high, low, dbp + _PULSE_MEAN * pulse_pressure
 
 
 def vascular_response(p, hw, fs, paco2, mayer, expansion, intrinsic_hr):
     """Couple resistance, mean pressure and chronotropy on the gas-exchange clock."""
-    high, low, resting_map = _pressure_envelopes(hw, p.arterial_stiffness, mayer, expansion)
+    high, low, resting_map = _pressure_envelopes(hw, p.arterial_stiffness, mayer, expansion, fs)
     pulse_pressure = high - low
     baseline_map = low + _PULSE_MEAN * pulse_pressure
     # Four-second smooth-muscle recruitment, bounded at 50% excess resistance.
@@ -88,11 +92,11 @@ def bp_from_state(state: PhysiologicalState, hardware: Hardware,
     if state.map_mmhg is None:
         high, low, _ = _pressure_envelopes(
             hardware, state.physiology.arterial_stiffness,
-            np.interp(anchors, state.ecg_time_s, state.mayer),
-            np.interp(anchors, state.ecg_time_s, state.expansion),
+            np.interp(state.time_s, state.ecg_time_s, state.mayer),
+            np.interp(state.time_s, state.ecg_time_s, state.expansion), state.fs,
         )
-        systolic = np.interp(t, anchors, high)
-        diastolic = np.interp(t, anchors, low)
+        systolic = np.interp(t, anchors, np.interp(anchors, state.time_s, high))
+        diastolic = np.interp(t, anchors, np.interp(anchors, state.time_s, low))
         mean_pressure = diastolic + (systolic - diastolic) * _PULSE_MEAN
     else:
         mean_pressure = np.interp(t, state.time_s, state.map_mmhg)

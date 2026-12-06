@@ -210,7 +210,8 @@ def _ppg(
     else:
         riav = eff_pwa * (0.055 * exp_beats)
         ptt_beats = base_ptt + 0.008 * exp_beats - 0.006 * mayer_beats
-    # Peripheral vasomotor tone modulates pulse height as well as transit time.
+    # Vasomotor fluctuations enter through pulse height and transit time; the
+    # changing pulse area already contributes power at the Mayer frequency.
     vascular_gain = 0.05 * mayer_amp_bpm * mayer_beats
     pulse_amp = np.clip(1.0 - riav - vascular_gain, 0.30, 1.45)
     if vascular_tone is not None:
@@ -221,7 +222,6 @@ def _ppg(
         ptt_beats /= np.sqrt(resistance_ratio)
     ppg = (
         -0.08 * np.clip(expansion, -1.5, 1.5)
-        - 0.05 * mayer_amp_bpm * mayer_ppg
         + (0.45 * motion if motion is not None else 0.0)
         + noise * rng.standard_normal(len(clock))
     )
