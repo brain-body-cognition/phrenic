@@ -2,6 +2,21 @@
 
 All notable changes to `phrenic` are documented in this file.
 
+## [0.5.0] - 2026-12-06
+
+### Added
+
+- **HARP-calibrated cardiopulmonary and motion sensors (`src/phrenic/cardiopulm.py`):**
+  - Exported `bp_from_state(state, hardware, rng)` and registered opt-in `"bp"` in `SENSOR_REGISTRY`, rendering continuous arterial pressure with a dicrotic notch (`bp_mmhg`) plus `bp_sbp_mmhg`, `bp_dbp_mmhg`, and `bp_map_mmhg` envelopes driven by `state.beats_s`, shared ~0.1 Hz Mayer waves, inspiratory systolic dips, and `Physiology.arterial_stiffness` (`Hardware`: `bp_fs_hz`, `bp_sbp_mmhg=119.0`, `bp_dbp_mmhg=61.0`, `bp_mayer_mmhg=0.67`, `bp_resp_dip_mmhg=3.3`, anchored to 29 perioperative VitalDB arterial-line cases with unresolved ventilation mode noted explicitly).
+  - Exported `spo2_from_state(state, hardware, rng)` and registered opt-in `"spo2"`, modelling a well-mixed alveolar O₂ store driven by realised fresh alveolar airflow through the Severinghaus dissociation curve, 0.8 s arterial mixing, 1.0 s probe averaging, peripheral transit delay, and display quantisation (`spo2_time_s`, `spo2_pct`, `spo2_true_pct`, `pao2_mmhg`; `Hardware`: `spo2_fs_hz=1.0`, `spo2_baseline_pct=97.0`, `spo2_delay_s=12.0`, `spo2_quantize_pct=1.0`, anchored to BOAS wake, PSG-IPA, and UCDDB post-event desaturation nadirs).
+  - Exported `imu_from_state(state, hardware, rng)` and registered opt-in `"imu"`, rendering dynamic gravity-removed AP/SI head acceleration (`imu_acc_ap_m_s2`, `imu_acc_si_m_s2`) and pitch velocity (`imu_gyro_pitch_deg_s`) from tidal tilt, ECG-locked biphasic BCG pulses, and shared `motion_intervals_s` bursts (`Hardware`: `imu_fs_hz=50.0`, `imu_resp_acc_m_s2=0.016`, `imu_resp_gyro_deg_s=0.16`, `imu_bcg_acc_m_s2=0.0074`, `imu_fidget_peak_m_s2=0.27`, calibrated to 40 resting head recordings in MULPA; chest IMU remains uncalibrated).
+- **Autonomic and electrophysiology sensors (`src/phrenic/neuro_autonomic.py`):**
+  - Exported `eda_from_state(state, hardware, rng)` and registered opt-in `"eda"`, combining smoothed `depth_drift` tonic skin conductance (`eda_tonic_us`) with Bateman bi-exponential phasic SCRs (`eda_phasic_us`, 1.5 s rise / 8.0 s decay) on sighs, breath holds, and cues (`Hardware`: `eda_fs_hz=10.0`, `eda_tonic_us=4.0`, `eda_drift_us=0.5`, `eda_sigh_scr_us=0.45`, `eda_hold_scr_us=0.35`, `eda_cue_scr_us=0.25`; literature-parameterised).
+  - Exported `resp_emg_from_state(state, hardware, rng)` and registered opt-in `"resp_emg"`, driving a 20 to 100 Hz motor-unit carrier from `emg_gain_uv_per_cmh2o * sqrt(max(P_mus, 0))` (`resp_emg_env_uv`) plus beat-locked QRS ECG bleed (`resp_emg_uv`; `Hardware`: `emg_fs_hz=250.0`, `emg_gain_uv_per_cmh2o=6.0`, `emg_ecg_bleed_uv=40.0`; literature-parameterised), cleanly separating obstructive apnoea effort from central apnoea silence.
+  - Exported `eeg_from_state(state, hardware, rng)` and registered opt-in `"eeg"`, rendering single-channel phenomenological scalp EEG (`eeg_uv`), companion vertical EOG (`eog_uv`), phenomenological limbic iEEG (`ieeg_uv`), and instantaneous PaCO₂-shifted alpha frequency (`eeg_alpha_hz_inst`). Clean scalp wake spectrum and ocular peaks are anchored to BOAS wake (n = 40) and scalp QRS bleed to PSG-IPA wake (n = 20), with tunable nasal-airflow-gated PAC defaulting to a strict null `0.0` on scalp (`eeg_nasal_pac_depth`) and `0.35` on limbic theta/gamma (`ieeg_nasal_pac_depth`).
+- **Opt-in registry, API, and CLI integration:** Added `OPT_IN_SENSORS` in `registry.py` (bringing `SENSOR_REGISTRY` to 19 built-in sensors while keeping `Hardware.sensors=None` on the 13 default sensors), added `bp`, `spo2`, `imu`, `eda`, `resp_emg`, and `eeg` flags to `simulate_respiration()`, and added `--bp`, `--spo2`, `--imu`, `--eda`, `--resp-emg`, and `--eeg` to `phrenic simulate` writing `<sensor>.csv` and recording channel units in `metadata.json`.
+- **Documentation:** Added the dedicated [Cardiopulmonary, Autonomic & EEG Sensors](docs/sensors.md) guide wired into `mkdocs.yml`, and updated `README.md`, `docs/index.md`, `docs/model.md`, `docs/sbi-and-extensibility.md`, `docs/fnirs.md`, and `docs/pupil.md` with full parameter tables, equations, HARP calibration targets, and honest caveats.
+
 ## [0.4.0] - 2026-12-06
 
 ### Added

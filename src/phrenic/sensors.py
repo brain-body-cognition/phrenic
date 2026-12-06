@@ -465,6 +465,9 @@ def _synthesize_sensors(
     rng: np.random.Generator,
     fnirs: bool = False,
     pupil: bool = False,
+    extra_sensors=(),
+    hold_intervals=(),
+    truth=None,
     sigh_windows=(),
     depth_drift=None,
 ) -> dict:
@@ -550,13 +553,15 @@ def _synthesize_sensors(
         out["bold_rv_rrf"] = bold_rrf_from_volume(
             volume[:n], time, fs, vol_time, noise_level=noise_level, rng=rng,
         )
-    if fnirs:
-        from .fnirs import _optics
+    if fnirs or "eeg" in extra_sensors:
         from .gas import simulate_two_pool_co2
-        from .types import Hardware
 
         gas = simulate_two_pool_co2(flow[:n], fs, dead_space_l=dead_space_l,
                                     paco2_init_mmhg=etco2_mmhg)
+    if fnirs:
+        from .fnirs import _optics
+        from .types import Hardware
+
         out.update(_optics(Hardware(noise_level=noise_level), rng, duration_s,
                            latent_time, volume, vt_l, beats, ecg_time, mayer,
                            time, gas["paco2_mmhg"], ppg_pwa_scale))
@@ -570,4 +575,28 @@ def _synthesize_sensors(
             mayer = _mayer_wave(ecg_time, rng)
         out.update(_render_pupil(Hardware(), rng, duration_s, fs, latent_time, volume,
                                  flow, vt_l, v_floor, ecg_time, mayer, depth_drift, sigh_windows))
+    if extra_sensors:
+        from types import SimpleNamespace
+
+        from .registry import render_sensors
+        from .types import Hardware, Physiology, Protocol
+
+        physiology = Physiology(rate_bpm=rate_bpm, vt_l=vt_l, duty_cycle=duty_cycle,
+                                heart_rate_bpm=heart_rate_bpm, oral_leak_frac=oral_leak_frac,
+                                dead_space_l=dead_space_l, etco2_mmhg=etco2_mmhg)
+        if pmus is None and "resp_emg" in extra_sensors:
+            # Analytic lobes prescribe airflow. Estimate inspiratory effort
+            # from elastic recoil and resistive pressure on the same breath.
+            pmus = np.where(flow > 0, (volume - v_floor) / physiology.compliance_l_cmh2o
+                            + flow * physiology.resistance_cmh2o_s_l, 0.0)
+        state = SimpleNamespace(
+            physiology=physiology, protocol=Protocol(duration_s=duration_s, fs=fs,
+                                                      hold_intervals_s=hold_intervals),
+            fs=fs, time_s=time, latent_time_s=latent_time, volume=volume, flow=flow,
+            pmus=pmus, beats_s=beats, ecg_time_s=ecg_time, expansion=expansion,
+            mayer=mayer, motion_latent=motion_latent, truth=truth,
+            depth_drift=depth_drift, sigh_windows_s=sigh_windows,
+            paco2_mmhg=gas["paco2_mmhg"] if "eeg" in extra_sensors else None,
+        )
+        out.update(render_sensors(state, Hardware(sensors=extra_sensors, noise_level=noise_level), rng))
     return out

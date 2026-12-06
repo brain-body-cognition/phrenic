@@ -134,7 +134,7 @@ class Protocol:
 class Hardware:
     """Observable sensor selection and measurement/nuisance parameters (nu)."""
 
-    # None renders all built-in sensors; pass a tuple (e.g. ("ac_belt", "mri_b0", "ppg"))
+    # None renders the default sensor set; pass a tuple (e.g. ("ac_belt", "mri_b0", "ppg"))
     # to render only selected adapters cleanly and cheaply.
     sensors: tuple[str, ...] | None = None
     ac_highpass_hz: float = 0.05
@@ -165,6 +165,40 @@ class Hardware:
     pupil_drift_frac: float = 0.04
     pupil_sigh_frac: float = 0.0
     pupil_blink_rate_per_min: float = 15.0
+    bp_fs_hz: float = 100.0
+    bp_sbp_mmhg: float = 119.0
+    bp_dbp_mmhg: float = 61.0
+    bp_mayer_mmhg: float = 0.67
+    bp_resp_dip_mmhg: float = 3.3
+    spo2_fs_hz: float = 1.0
+    spo2_baseline_pct: float = 97.0
+    spo2_delay_s: float = 12.0
+    spo2_quantize_pct: float = 1.0
+    imu_fs_hz: float = 50.0
+    imu_resp_acc_m_s2: float = 0.016
+    imu_resp_gyro_deg_s: float = 0.16
+    imu_bcg_acc_m_s2: float = 0.0074
+    imu_fidget_peak_m_s2: float = 0.27
+    eda_fs_hz: float = 10.0
+    eda_tonic_us: float = 4.0
+    eda_drift_us: float = 0.5
+    eda_sigh_scr_us: float = 0.45
+    eda_hold_scr_us: float = 0.35
+    eda_cue_scr_us: float = 0.25
+    emg_fs_hz: float = 250.0
+    emg_gain_uv_per_cmh2o: float = 6.0
+    emg_ecg_bleed_uv: float = 40.0
+    eeg_fs_hz: float = 250.0
+    eeg_broadband_uv: float = 10.0
+    eeg_alpha_uv: float = 3.3
+    eeg_beta_uv: float = 3.4
+    eeg_alpha_hz: float = 10.1
+    eeg_1f_exponent: float = 1.1
+    eeg_nasal_pac_depth: float = 0.0
+    ieeg_nasal_pac_depth: float = 0.35
+    eeg_qrs_bleed_uv: float = 18.0
+    eeg_blink_uv: float = 32.0
+    eeg_co2_alpha_shift_hz_per_mmhg: float = -0.08
 
 
 @dataclass

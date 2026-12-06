@@ -8,6 +8,8 @@ from collections.abc import Callable, Mapping
 import numpy as np
 from scipy.signal import lfilter
 
+from .cardiopulm import bp_from_state, imu_from_state, spo2_from_state
+from .neuro_autonomic import eda_from_state, eeg_from_state, resp_emg_from_state
 from .fnirs import fnirs_from_state
 from .pupil import pupil_from_state
 from .sensors import (
@@ -180,6 +182,9 @@ def _adapter_bold(state: PhysiologicalState, hw: Hardware, rng: np.random.Genera
     }
 
 
+OPT_IN_SENSORS = ('bp', 'spo2', 'imu', 'eda', 'resp_emg', 'eeg')
+
+
 for _sname, _sfn in (
     ("airway", _adapter_airway),
     ("rip", _adapter_rip),
@@ -194,6 +199,12 @@ for _sname, _sfn in (
     ("bold", _adapter_bold),
     ("fnirs", fnirs_from_state),
     ("pupil", pupil_from_state),
+    ("bp", bp_from_state),
+    ("spo2", spo2_from_state),
+    ("imu", imu_from_state),
+    ("eda", eda_from_state),
+    ("resp_emg", resp_emg_from_state),
+    ("eeg", eeg_from_state),
 ):
     register_sensor(_sname, _sfn)
 
@@ -207,7 +218,7 @@ def render_sensors(
 ) -> dict:
     """Render the requested sensor adapters from a shared PhysiologicalState."""
     reg = SENSOR_REGISTRY if registry is None else registry
-    selected = tuple(reg) if hw.sensors is None else tuple(hw.sensors)
+    selected = tuple(name for name in reg if name not in OPT_IN_SENSORS) if hw.sensors is None else tuple(hw.sensors)
     out: dict = {}
     for name in selected:
         if name not in reg:

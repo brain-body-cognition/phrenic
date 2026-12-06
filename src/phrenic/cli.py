@@ -18,6 +18,19 @@ from .replay import _SOURCES as _REPLAY_SOURCES
 from .replay import replay_sensor_array
 
 
+_SENSOR_UNITS = {
+    "bp": {"bp_time_s": "s", "bp_mmhg": "mmHg", "bp_sbp_mmhg": "mmHg",
+           "bp_dbp_mmhg": "mmHg", "bp_map_mmhg": "mmHg"},
+    "spo2": {"spo2_time_s": "s", "spo2_pct": "%", "spo2_true_pct": "%", "pao2_mmhg": "mmHg"},
+    "imu": {"imu_time_s": "s", "imu_acc_ap_m_s2": "m/s²", "imu_acc_si_m_s2": "m/s²",
+            "imu_gyro_pitch_deg_s": "deg/s"},
+    "eda": {"eda_time_s": "s", "eda_us": "µS", "eda_tonic_us": "µS", "eda_phasic_us": "µS"},
+    "resp_emg": {"emg_time_s": "s", "resp_emg_uv": "µV", "resp_emg_env_uv": "µV"},
+    "eeg": {"eeg_time_s": "s", "eeg_uv": "µV", "eog_uv": "µV", "ieeg_uv": "µV",
+            "eeg_alpha_hz_inst": "Hz"},
+}
+
+
 def _interval(value: str) -> tuple[float, float]:
     try:
         start, duration = value.split(":")
@@ -129,6 +142,9 @@ def _build_simulate_parser(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--seed", type=int, default=0, help="Random seed")
     parser.add_argument("--pupil", action="store_true", help="Write pupil diameter and blink mask to pupil.csv")
     parser.add_argument("--fnirs", action="store_true", help="Write two-distance optical signals to fnirs.csv")
+    for name in _SENSOR_UNITS:
+        parser.add_argument("--" + name.replace("_", "-"), action="store_true",
+                            help=f"Write {name} channels to {name}.csv")
     parser.add_argument("--no-plot", action="store_true", help="Skip overview.png")
     parser.set_defaults(hold_intervals_s=[], loose_intervals_s=[], obstructive_intervals_s=[], motion_intervals_s=[])
 
@@ -150,6 +166,10 @@ def _run_simulate(params: dict) -> int:
         "time_s": "s", "flow_l_s": "L/s", "nasal_pressure": "arbitrary units",
         "pe_mm": "mm", "ecg": "arbitrary units",
     }
+    for name, units in _SENSOR_UNITS.items():
+        if params[name]:
+            pd.DataFrame({key: sim[key] for key in units}).to_csv(out / f"{name}.csv", index=False)
+            channel_units.update(units)
     if "pupil_time_s" in sim:
         pupil_units = {"pupil_time_s": "s", "pupil_diameter_mm": "mm",
                        "pupil_true_mm": "mm", "pupil_blink_mask": "boolean"}

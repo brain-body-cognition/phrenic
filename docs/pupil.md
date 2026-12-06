@@ -10,7 +10,7 @@ This gives you coupled respiratory, autonomic, and eye-tracking traces with exac
 
 ### Python API
 
-Select `"pupil"` in `Hardware.sensors` to render only the eye-tracker channels (or leave `Hardware.sensors=None` to render all 13 registered built-in sensors together):
+Select `"pupil"` in `Hardware.sensors` to render only the eye-tracker channels (or leave `Hardware.sensors=None` to render the 13 default built-in sensors together; 6 further opt-in sensors are documented in [Cardiopulmonary, Autonomic & EEG Sensors](sensors.md)):
 
 ```python
 from phrenic import Hardware, Physiology, Protocol, simulate

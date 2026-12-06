@@ -1,6 +1,6 @@
 """Mechanistic lung, chest-wall, and multi-sensor modelling of human breathing."""
 
-__version__ = "0.4.0"
+__version__ = "0.5.0"
 
 from .api import simulate_respiration, simulate_sensors_from_flow
 from .drive import simulate_mechanics_core
@@ -23,6 +23,8 @@ from .priors import (
 )
 from .registry import SENSOR_REGISTRY, register_sensor, render_sensors
 from .replay import replay_sensor_array
+from .cardiopulm import bp_from_state, imu_from_state, spo2_from_state
+from .neuro_autonomic import eda_from_state, eeg_from_state, resp_emg_from_state
 from .fnirs import fnirs_from_state
 from .pupil import pupil_from_state
 from .sensors import (
@@ -54,6 +56,12 @@ __all__ = [
     "capnogram_from_flow",
     "clinical_deviant",
     "demographic_prior_params",
+    "bp_from_state",
+    "spo2_from_state",
+    "imu_from_state",
+    "eda_from_state",
+    "resp_emg_from_state",
+    "eeg_from_state",
     "fnirs_from_state",
     "meg_head_coils_from_volume",
     "motion_artifact_wave",

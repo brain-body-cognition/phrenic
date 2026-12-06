@@ -15,7 +15,7 @@ flowchart LR
 
 ## 1. Separate biology from hardware (and swap sensors on the same breaths)
 
-Passing `Physiology`, `Protocol`, and `Hardware` to `simulate()` lets you render only the channels you need (leaving `Hardware.sensors=None` renders all 13 registered sensors, including `"fnirs"` and `"pupil"`). Because the returned dictionary also includes `state`, you can re-render the exact same breathing trajectory under a faster MRI repetition time, a different ECG sampling rate, harsher belt clipping, alternate fNIRS optode wavelengths and distances, or different eye-tracker baselines and blink rates without regenerating the person.
+Passing `Physiology`, `Protocol`, and `Hardware` to `simulate()` lets you render only the channels you need. `SENSOR_REGISTRY` ships with 19 registered built-in sensors: leaving `Hardware.sensors=None` renders the 13 default sensors (including `"fnirs"` and `"pupil"`), while the 6 opt-in sensors (`"bp"`, `"spo2"`, `"imu"`, `"eda"`, `"resp_emg"`, and `"eeg"`) are rendered whenever listed in `Hardware.sensors`. Because the returned dictionary also includes `state`, you can re-render the exact same breathing trajectory under a faster MRI repetition time, a different ECG sampling rate, harsher belt clipping, alternate fNIRS optode wavelengths and distances, different eye-tracker baselines and blink rates, or new arterial pressure, oximetry, IMU, EDA, EMG, and EEG settings without regenerating the person.
 
 ```python
 import numpy as np
@@ -43,7 +43,7 @@ alt = render_sensors(
 )
 ```
 
-The optical fNIRS and pupil adapters expose the same direct re-rendering pattern: `fnirs_from_state(sim["state"], hw, rng)` sweeps optical wavelengths, optode distances, DPF, sampling rate, HbR phase lag, and Mayer-wave scale (see [Optical fNIRS Sensor](fnirs.md)), and `pupil_from_state(sim["state"], hw, rng)` sweeps `pupil_fs_hz`, `pupil_baseline_mm`, `pupil_resp_frac`, `pupil_hippus_frac`, `pupil_drift_frac`, `pupil_sigh_frac`, and `pupil_blink_rate_per_min` on the same physiological state (see [Pupil Sensor](pupil.md)).
+The optical fNIRS, pupil, cardiopulmonary, autonomic, and electrophysiology adapters all expose the same direct re-rendering pattern on `sim["state"]`: `fnirs_from_state` sweeps wavelengths, distances, DPF, sampling rate, HbR phase lag, and Mayer-wave scale (see [Optical fNIRS Sensor](fnirs.md)); `pupil_from_state` sweeps baseline diameter, coupling weights, sigh pulses, and blink rates (see [Pupil Sensor](pupil.md)); and `bp_from_state`, `spo2_from_state`, `imu_from_state`, `eda_from_state`, `resp_emg_from_state`, and `eeg_from_state` re-render the 6 opt-in sensors directly (see [Cardiopulmonary, Autonomic & EEG Sensors](sensors.md)).
 
 ## 2. Add a custom sensor
 

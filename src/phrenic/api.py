@@ -11,6 +11,7 @@ from scipy.signal import butter, sosfiltfilt
 
 from .drive import simulate_mechanics_core
 from .mechanics import _split_chest_wall
+from .registry import OPT_IN_SENSORS
 from .presets import PRESET_SHARED_DEFAULTS, resolve_mechanics_params
 from .sensors import _clock, _synthesize_sensors
 
@@ -209,6 +210,12 @@ def simulate_respiration(
     swallow_times_s=(),
     fnirs=False,
     pupil: bool = False,
+    bp: bool = False,
+    spo2: bool = False,
+    imu: bool = False,
+    eda: bool = False,
+    resp_emg: bool = False,
+    eeg: bool = False,
 ):
     """Generate coupled multi-sensor respiratory recordings on shared clocks."""
     if model is None:
@@ -238,6 +245,10 @@ def simulate_respiration(
         ppg_pwa_scale = shared_defaults.get("ppg_pwa_scale", 1.0)
 
     params = locals().copy()
+    extra_sensors = tuple(name for name in OPT_IN_SENSORS if params[name])
+    for name in OPT_IN_SENSORS:
+        if not params[name]:
+            params.pop(name)
     if not fnirs:
         params.pop("fnirs")
     if not pupil:
@@ -462,6 +473,7 @@ def simulate_respiration(
         heterogeneity=(0.0 if mech_params is None else mech_params["ventilation_heterogeneity"]),
         capno_delay_s=capno_delay_s, dead_space_l=dead_space_l, etco2_mmhg=etco2_mmhg,
         thermistor_tau_s=thermistor_tau_s, rng=rng, fnirs=fnirs, pupil=pupil,
+        extra_sensors=extra_sensors, hold_intervals=params["hold_intervals_s"], truth=truth_df,
         sigh_windows=sigh_windows, depth_drift=None if mech is None else mech["depth_drift"],
     )
     result = {"time_s": time, "fs": fs, "sigh_windows_s": sigh_windows, "truth": truth_df,
