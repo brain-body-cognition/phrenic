@@ -10,7 +10,7 @@ import pandas as pd
 
 from .api import _windows
 from .drive import simulate_mechanics_core
-from .gas import simulate_two_pool_co2
+from .gas import _inspired_co2_series, simulate_two_pool_co2
 from .registry import (
     OPT_IN_SENSORS,
     SENSOR_REGISTRY,
@@ -20,18 +20,6 @@ from .registry import (
 )
 from .sensors import _cardiac_beats, _clock, motion_artifact_wave
 from .types import Hardware, PhysiologicalState, Physiology, Protocol
-
-
-def _inspired_co2_series(time_s: np.ndarray, blocks: tuple[tuple[float, float, float], ...]) -> np.ndarray | None:
-    if not blocks:
-        return None
-    arr = np.zeros(len(time_s), dtype=float)
-    for start_s, dur_s, rise_mmhg in blocks:
-        if dur_s <= 0 or rise_mmhg < 0:
-            raise ValueError("inspired_co2_blocks_s entries must have positive duration and nonnegative rise")
-        mask = (time_s >= start_s) & (time_s < start_s + dur_s)
-        arr[mask] += float(rise_mmhg)
-    return arr
 
 
 def simulate(

@@ -9,6 +9,7 @@ import pandas as pd
 from scipy.integrate import trapezoid
 from scipy.optimize import brentq
 
+from .gas import _PB_DRY_MMHG, _CO2Balance, _fresh_flow_chunk, _inspired_co2_series
 from .mechanics import _phase_angle_deg, solve_lung_mechanics
 
 _MECHANICS_TRUTH_COLUMNS = (
@@ -174,6 +175,49 @@ def _extract_mechanics_truth(
     return pd.DataFrame(records, columns=_MECHANICS_TRUTH_COLUMNS)
 
 
+class _FeedbackLung:
+    """Continue the RC plant between drive decisions, retaining trapped gas in each unit."""
+
+    def __init__(self, n, fs, resistance, k2, compliance, exp_ratio, vol_slope, heterogeneity):
+        self.fs = fs
+        self.k2 = k2
+        self.compliance = compliance
+        h = heterogeneity
+        # Express each parallel unit per unit of lung fraction (2*V_unit and
+        # 2*Q_unit). In these coordinates compliance and K2 are the whole-lung
+        # values; averaging unit flows recovers total delivered flow.
+        self.units = [(resistance, exp_ratio, vol_slope)]
+        if h > 0:
+            self.units = [
+                (resistance * (1 - 0.72 * h), 1 + (exp_ratio - 1) * (1 - h), vol_slope * (1 - h)),
+                (resistance * (1 + 2.20 * h), 1 + (exp_ratio - 1) * (1 + h), vol_slope * (1 + h)),
+            ]
+        self.volumes = np.zeros((len(self.units), n))
+        self.next_sample = 0
+
+    def advance(self, pmus, closed, end, initial_volume):
+        start = self.next_sample
+        # Keep the last state and, if a glottic opening straddles the boundary,
+        # replay from its last closed sample to retain the 60-ms aperture ramp.
+        edge = max(0, start - 1)
+        lo = max(0, edge - round(0.06 * self.fs))
+        recent_closed = np.flatnonzero(closed[lo:edge + 1])
+        origin = lo + recent_closed[-1] if recent_closed.size else edge
+        span = slice(origin, end)
+        flow = np.zeros(end - start)
+        for volumes, (r, er, slope) in zip(self.volumes, self.units):
+            out = solve_lung_mechanics(
+                pmus[span], closed[span], self.fs, resistance_cmh2o_s_l=r,
+                rohrer_k2=self.k2, compliance_l_cmh2o=self.compliance,
+                exp_resistance_ratio=er, volume_resistance_slope=slope, rc_ab_lag_s=0,
+                initial_volume=initial_volume if origin == 0 else volumes[origin],
+            )
+            volumes[span] = out["volume"]
+            flow += out["flow"][start - origin:]
+        self.next_sample = end
+        return flow / len(self.units)
+
+
 def simulate_mechanics_core(
     *,
     n: int,
@@ -271,20 +315,31 @@ def simulate_mechanics_core(
     cues_arr = np.asarray(cue_times_s, dtype=float) if len(cue_times_s) else np.empty(0, dtype=float)
 
     use_chemo = chemo_gain > 0.0
-    pa_co2 = float(etco2_mmhg)
-    g_blood = (float(cardiac_output_l_min) / 60.0) * 0.0055
     va_base = max(1e-4, max(0.05, vt_l - dead_space_l) / base_period_s)
-    vco2_s = va_base * (pa_co2 / 713.0)
-    pv_co2 = pa_co2 + vco2_s / max(1e-9, g_blood)
-    co2_hist_t = [-60.0, 0.0]
-    co2_hist_p = [pa_co2, pa_co2]
-    sensed_co2 = pa_co2
+    vco2_s = va_base * (etco2_mmhg / _PB_DRY_MMHG)
+    sensed_co2 = etco2_mmhg
+    swallowed = np.zeros(n + 1, dtype=bool)
+    for swallow_s in swallows:
+        lo = round(float(swallow_s) * fs)
+        swallowed[lo:min(n + 1, lo + max(1, round(0.6 * fs)))] = True
+    glottis_closed |= swallowed
+    for lo, hi in occ_windows:
+        glottis_closed[lo:hi] = True
+    if use_chemo:
+        feedback_lung = _FeedbackLung(n, fs, resistance_cmh2o_s_l, rohrer_k2, compliance_l_cmh2o,
+                                      exp_resistance_ratio, volume_resistance_slope, ventilation_heterogeneity)
+        balance = _CO2Balance(fs, v_alv_l, v_store_l, cardiac_output_l_min, vco2_s, etco2_mmhg)
+        sample_time = np.arange(n + 1) / fs
+        inspired = _inspired_co2_series(sample_time, inspired_co2_blocks_s)
+        arterial = np.empty(n + 1)
+        arterial[0] = etco2_mmhg
+        inhaled = 0.0
 
     while start < n:
+        dt_breath = start / fs - prev_start_s
         if start > 0:
             z_rate = ar1_phi * z_rate + innov_scale_rate * float(rng.standard_normal())
             z_amp = ar1_phi_depth * z_amp + innov_scale_depth * float(rng.standard_normal())
-            dt_breath = (start / fs) - prev_start_s
             a_ou = math.exp(-dt_breath / tau_drift_s)
             s_ou = math.sqrt(max(0.0, 1.0 - a_ou * a_ou))
             d_rate = a_ou * d_rate + s_ou * float(rng.standard_normal())
@@ -356,6 +411,7 @@ def simulate_mechanics_core(
             hi_occ = min(n, start + occ_dur_samples)
             if hi_occ > start + 2:
                 occ_windows.append((start, hi_occ))
+                glottis_closed[start:hi_occ] = True
             next_auto_occ_s = (start / fs) + obstructive_period_s
         sigh = bool(np.any((sighs >= start / fs) & (sighs < end / fs)))
         if sigh:
@@ -370,8 +426,14 @@ def simulate_mechanics_core(
         drive_scale = amp_drift * math.exp(-0.5 * sigma * sigma + sigma * z_amp) * (sigh_scale if sigh else recovery)
         if use_chemo:
             t_query = (start / fs) - chemo_delay_s
-            p_del = float(np.interp(t_query, co2_hist_t, co2_hist_p))
-            a_ch = math.exp(-(period / fs) / max(0.5, chemo_tau_s)) if chemo_tau_s > 0.0 else 0.0
+            previous = feedback_lung.next_sample
+            if start > previous:
+                flow = feedback_lung.advance(pmus, glottis_closed, start, initial_volume)
+                fresh, inhaled = _fresh_flow_chunk(flow, fs, dead_space_l, inhaled)
+                pin = None if inspired is None else inspired[previous:start]
+                _, _, arterial[previous + 1:start + 1] = balance.advance(fresh, pin)
+            p_del = float(np.interp(t_query, sample_time[:start + 1], arterial[:start + 1]))
+            a_ch = math.exp(-dt_breath / max(0.5, chemo_tau_s)) if chemo_tau_s > 0.0 else 0.0
             sensed_co2 = a_ch * sensed_co2 + (1.0 - a_ch) * p_del
             chemo_mult = math.exp(float(np.clip(chemo_gain * (sensed_co2 - etco2_mmhg), -0.65, 1.0)))
             drive_scale *= chemo_mult
@@ -415,23 +477,8 @@ def simulate_mechanics_core(
                 pmus[idx] = _breath_drive_value(
                     (idx - start) / fs, ti_s, te_s, pmax, braking_tau_s, insp_drive_exp, exp_active_hold_frac,
                 )
-        if use_chemo:
-            dt_b = max(0.2, (end - start) / fs)
-            t_mid = (start + 0.5 * (end - start)) / fs
-            p_insp = 0.0
-            for b_start, b_dur, b_mmhg in inspired_co2_blocks_s:
-                if b_start <= t_mid < b_start + b_dur:
-                    p_insp += float(b_mmhg)
-            vt_est = vt_l * drive_scale if (hold_start is None and in_occ is None) else 0.0
-            va_b = max(0.0, vt_est - dead_space_l) / dt_b
-            sub_n = max(4, math.ceil(dt_b / 0.25))
-            h_b = dt_b / sub_n
-            for _ in range(sub_n):
-                flux = g_blood * (pv_co2 - pa_co2)
-                pa_co2 = max(12.0, pa_co2 + h_b * (713.0 / v_alv_l) * (flux - va_b * ((pa_co2 - p_insp) / 713.0)))
-                pv_co2 = max(16.0, pv_co2 + h_b * (1.0 / (v_store_l * 0.0055)) * (vco2_s - flux))
-            co2_hist_t.append(end / fs)
-            co2_hist_p.append(pa_co2)
+        region = slice(start, min(end + 1, n + 1))
+        np.copyto(pmus[region], 0.0, where=swallowed[region])
 
         breaths_meta.append({
             "drive_start": start,
@@ -444,15 +491,6 @@ def simulate_mechanics_core(
         })
         prev_was_sigh = sigh
         start = end
-
-    swallow_len = max(1, round(0.6 * fs))
-    for sw_t in swallows:
-        lo = round(float(sw_t) * fs)
-        hi = min(n + 1, lo + swallow_len)
-        glottis_closed[lo:hi] = True
-        pmus[lo:hi] = 0.0
-    for lo, hi in occ_windows:
-        glottis_closed[lo:min(hi, n + 1)] = True
 
     solved = solve_lung_mechanics(
         pmus, glottis_closed, fs,

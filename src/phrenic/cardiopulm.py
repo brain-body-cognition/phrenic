@@ -48,9 +48,9 @@ def bp_from_state(state: PhysiologicalState, hardware: Hardware,
     cycles = np.interp(t, anchors, np.arange(anchors.size))
     shape = _PULSE(cycles % 1) if beats.size else np.zeros_like(t)
 
-    # The state Mayer driver has nominal unit RMS. Choose the diastolic gain
-    # so that integrating the beat yields the calibrated MAP/SBP gain ratio.
-    slow = mayer * np.interp(anchors, state.ecg_time_s, state.mayer)
+    # bp_mayer_mmhg specifies SBP SD in the calibration band (0.07–0.13 Hz).
+    # Roughly two-thirds of broadband driver RMS survives bandpass and beat sampling.
+    slow = (mayer / 0.67) * np.interp(anchors, state.ecg_time_s, state.mayer)
     diastolic_gain = (0.37 / 0.67 - _PULSE_MEAN) / (1 - _PULSE_MEAN)
     expansion = np.interp(anchors, state.ecg_time_s, state.expansion)
     # Beat sampling misses part of the inspiratory extremum at resting HR.
@@ -120,11 +120,15 @@ def spo2_from_state(state: PhysiologicalState, hardware: Hardware,
     # Pulmonary mixing and probe averaging each smooth the individual breath.
     art_decay = np.exp(-1 / (0.8 * fs))
     arterial = rest + lfilter([1 - art_decay], [1, -art_decay], oxygen - rest)
-    probe_decay = np.exp(-1 / (1.0 * fs))
+    probe_tau_s = 4.0
+    probe_decay = np.exp(-1 / (probe_tau_s * fs))
     averaged = baseline + lfilter([1 - probe_decay], [1, -probe_decay],
                                   _saturation(arterial) - baseline)
     clean = np.interp(t - delay, state.latent_time_s, averaged, left=baseline)
-    measured = clean + rng.normal(0, 20 * getattr(hardware, "noise_level", 0.01), t.size)
+    # Optical measurement noise enters upstream of display averaging and rounding.
+    noise = rng.normal(0, 20 * getattr(hardware, "noise_level", 0.01), t.size)
+    display_decay = np.exp(-1 / (probe_tau_s * getattr(hardware, "spo2_fs_hz", 1.0)))
+    measured = clean + lfilter([1 - display_decay], [1, -display_decay], noise)
     if step:
         measured = step * np.round(measured / step)
     return {

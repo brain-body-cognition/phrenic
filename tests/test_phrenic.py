@@ -236,7 +236,7 @@ def test_mechanics_chest_wall_lag_and_events():
 
 def test_zero_neuroimaging_or_neuroresp_imports_and_external_drive():
     pkg_dir = Path(__file__).resolve().parents[1] / "src" / "phrenic"
-    for path in sorted(pkg_dir.glob("*.py")):
+    for path in sorted(pkg_dir.rglob("*.py")):
         tree = ast.parse(path.read_text())
         imported = {
             alias.name.split(".")[0]
@@ -248,7 +248,7 @@ def test_zero_neuroimaging_or_neuroresp_imports_and_external_drive():
             for node in ast.walk(tree)
             if isinstance(node, ast.ImportFrom) and node.level == 0
         }
-        assert not (imported & {"nibabel", "mne", "nilearn", "neuroresp"}), f"Unexpected import in {path.name}"
+        assert not (imported & {"nibabel", "mne", "nilearn", "neuroresp", "sklearn", "torch"}), f"Unexpected import in {path.name}"
 
     t = np.arange(1000) / 100.0
     pmus = 6.0 * np.maximum(0.0, np.sin(2 * np.pi * 0.25 * t))
@@ -789,3 +789,115 @@ def test_bold_only_includes_volume_clock():
                       Hardware(sensors=("bold",), mri_tr_s=0.8), seed=1)
     np.testing.assert_allclose(result["mri_vol_time_s"], np.arange(50) * 0.8)
     assert result["bold_co2_pct"].shape == result["bold_rv_rrf"].shape == (50,)
+
+
+def test_loaded_lung_feedback_uses_reported_arterial_co2():
+    from dataclasses import replace
+
+    phys = Physiology(peak_pmus_cmh2o=7, resistance_cmh2o_s_l=24, exp_resistance_ratio=2.5,
+                      ventilation_heterogeneity=0.4, volume_resistance_slope=0.3,
+                      rate_sd_bpm=0, vt_cv=0, chemo_gain=0.045, chemo_tau_s=0, chemo_delay_s=3.33)
+    pr = Protocol(duration_s=180, fs=30, inspired_co2_blocks_s=((65.6, 3.2, 20),),
+                  hold_intervals_s=((0, 8), (34, 9)), hold_phase="peak",
+                  obstructive_intervals_s=((85, 8.3),), swallow_times_s=(103.1,))
+    hw = Hardware(sensors=(), ecg_fs=40)
+    closed = simulate(phys, pr, hw)
+    fixed = simulate(replace(phys, chemo_gain=0), pr, hw)
+    # A delayed sample of the *reported* arterial trajectory must explain the
+    # pressure on every recovered breath, even when closure interrupts inspiration.
+    breaths = closed["truth"].merge(fixed["truth"], on="drive_start_s", suffixes=("", "_fixed"))
+    assert len(breaths) >= 30
+    sensed = np.interp(breaths.drive_start_s - phys.chemo_delay_s, closed["time_s"],
+                       closed["state"].paco2_mmhg)
+    expected = breaths.peak_pmus_cmh2o_fixed * np.exp(np.clip(phys.chemo_gain * (sensed - 38), -0.65, 1))
+    np.testing.assert_allclose(breaths.peak_pmus_cmh2o, expected, atol=1e-10, rtol=1e-10)
+    last = breaths.tail(10)
+    assert last.end_exp_volume_l.mean() > 0.25
+    assert last.vt_l.mean() > 1.3 * last.vt_l_fixed.mean()
+    assert closed["state"].paco2_mmhg[-600:].mean() < fixed["state"].paco2_mmhg[-600:].mean() - 2
+
+
+def test_probe_averages_measurement_noise_before_rounding():
+    from dataclasses import replace
+
+    from phrenic.cardiopulm import spo2_from_state
+
+    state = simulate(protocol=Protocol(duration_s=180, fs=30), hardware=Hardware(sensors=()))["state"]
+    # A half-integer baseline isolates fast toggling at the display threshold.
+    hw = Hardware(spo2_baseline_pct=97.5, noise_level=0.03)
+    state = replace(state, flow=np.full_like(state.flow, (0.50 - 0.15) * 14 / 60),
+                    physiology=replace(state.physiology, dead_space_l=0))
+    out = spo2_from_state(state, hw, np.random.default_rng(17))
+    white = np.round(out["spo2_true_pct"] + np.random.default_rng(17).normal(0, 0.6, 180))
+    changes = np.flatnonzero(np.diff(out["spo2_pct"]))
+    assert 2 < changes.size < 0.55 * np.count_nonzero(np.diff(white))
+    assert np.mean(np.diff(changes)) > 4
+
+
+def test_broadband_autonomic_clock_spreads_hrv_power():
+    from scipy.signal import welch
+
+    from phrenic.sensors import _cardiac_beats
+
+    t = np.arange(0, 600, 0.05)
+    volume = 0.25 * (1 - np.cos(2 * np.pi * 0.24 * t))
+    for seed in (4, 19, 53):
+        beats, _, _ = _cardiac_beats(t, volume, t, 0.5, 68, 3, mayer_amp_bpm=2.5,
+                                     rng=np.random.default_rng(seed))
+        clock = np.arange(5, 595, 0.25)
+        hr = np.interp(clock, beats[1:], 60 / np.diff(beats))
+        f, power = welch(hr, fs=4, nperseg=1024)
+        vlf = power[(f > 0) & (f < 0.04)]
+        lf = power[(f >= 0.04) & (f <= 0.15)]
+        assert 0.04 < vlf.sum() / power.sum() < 0.20
+        assert lf.max() < 0.16 * lf.sum()
+
+
+def test_stochastic_hardware_draws_reproduce_and_cover_nuisances():
+    sensors = ("rip", "ac_belt", "mri_b0", "impedance")
+    rng = np.random.default_rng(8)
+    draws = [Hardware.sample_stochastic(rng, sensors, duration_s=12) for _ in range(64)]
+    assert draws[0] == Hardware.sample_stochastic(np.random.default_rng(8), sensors, duration_s=12)
+    assert {hw.polarity_flip for hw in draws} == {False, True}
+    assert max(hw.noise_level for hw in draws) > 20 * min(hw.noise_level for hw in draws)
+    for name in ("loose_intervals_s", "belt_clip_quantile", "dual_rail_clip_quantile", "ectopic_rate_per_min"):
+        assert {bool(getattr(hw, name)) for hw in draws} == {False, True}
+    for hw in draws:
+        assert hw.sensors == sensors
+        assert hw.pink_noise_scale > 0 and hw.postural_drift_scale > 0 and hw.mri_head_drift_mm > 0
+        assert all(start >= 0 and start + length <= 12 for start, length in hw.loose_intervals_s)
+    off = Hardware.sample_stochastic(rng, ("ecg",))
+    assert not off.loose_intervals_s and off.dual_rail_clip_quantile is None and off.mri_head_drift_mm == 0
+
+
+def test_broadband_sensor_rendering_clipping_and_mri_clocks():
+    from dataclasses import replace
+
+    hw = Hardware(sensors=("rip", "ac_belt", "thermistor", "impedance", "mri_b0"), noise_level=0)
+    state = simulate(protocol=Protocol(duration_s=180, fs=30), hardware=hw)["state"]
+
+    def render(hardware):
+        return render_sensors(state, hardware, np.random.default_rng(37))
+
+    clean = render(hw)
+    drifted = render(replace(hw, postural_drift_scale=0.3))
+    pink = render(replace(hw, pink_noise_scale=0.15))
+    flipped = render(replace(hw, polarity_flip=True))
+    for name in ("rip_abdomen_volume", "rip_chest_volume", "ac_belt", "thermistor",
+                 "thoracic_impedance", "mri_subtr_pe_mm"):
+        np.testing.assert_array_equal(flipped[name], -clean[name])
+        fs = hw.mri_shots_per_tr / hw.mri_tr_s if name.startswith("mri") else state.fs
+        f, d = periodogram(drifted[name] - clean[name], fs)
+        assert d[(f > 0) & (f < 0.08)].sum() > 0.85 * d.sum()
+        f, p = periodogram(pink[name] - clean[name], fs)
+        assert p[(f > 0.04) & (f < 0.5)].mean() > 2 * p[f > 2].mean()
+    degraded = render(replace(hw, mri_head_drift_mm=0.12, loose_intervals_s=((20, 4),),
+                              dual_rail_clip_quantile=0.90))
+    z = degraded["thoracic_impedance"]
+    np.testing.assert_allclose([z.min(), z.max()], np.quantile(clean["thoracic_impedance"], [0.1, 0.9]))
+    assert (z == z.min()).mean() >= 0.1 and (z == z.max()).mean() >= 0.1
+    np.testing.assert_array_equal(degraded["mri_vol_pe_mm"], degraded["mri_subtr_pe_mm"][::hw.mri_shots_per_tr])
+    assert np.std(degraded["mri_vol_pe_mm"] - clean["mri_vol_pe_mm"]) > 0.02
+    assert np.ptp(degraded["rip_abdomen_volume"][600:720]) == np.ptp(degraded["ac_belt"][600:720]) == 0
+    np.testing.assert_array_equal(degraded["lung_volume_l"], clean["lung_volume_l"])
+    np.testing.assert_allclose(degraded["rip_volume"], degraded["rip_abdomen_volume"] + degraded["rip_chest_volume"])

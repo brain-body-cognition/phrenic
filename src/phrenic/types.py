@@ -200,6 +200,51 @@ class Hardware:
     eeg_blink_uv: float = 32.0
     eeg_co2_alpha_shift_hz_per_mmhg: float = -0.08
 
+    # RMS in units of clean signal SD, except absolute MRI head drift (mm).
+    postural_drift_scale: float = 0.0
+    pink_noise_scale: float = 0.0
+    mri_head_drift_mm: float = 0.0
+    polarity_flip: bool = False
+    dual_rail_clip_quantile: float | None = None  # Upper quantile; lower is 1-q.
+
+    def __post_init__(self):
+        for scale in (self.postural_drift_scale, self.pink_noise_scale, self.mri_head_drift_mm):
+            if not np.isfinite(scale) or scale < 0:
+                raise ValueError("Hardware background scales must be finite and nonnegative")
+        q = self.dual_rail_clip_quantile
+        if q is not None and not 0.5 < q < 1.0:
+            raise ValueError("dual_rail_clip_quantile must lie in (0.5, 1)")
+
+    @classmethod
+    def sample_stochastic(cls, rng: np.random.Generator, sensors: tuple[str, ...] | None = None,
+                          *, duration_s: float = 180.0) -> Hardware:
+        """Draw recording-level nuisance parameters for SBI domain randomisation.
+
+        The ranges are simulation priors, not estimated HARP device frequencies.
+        Pass the protocol duration to place loose-strap episodes inside the recording.
+        """
+        if not np.isfinite(duration_s) or duration_s <= 0:
+            raise ValueError("duration_s must be finite and positive")
+        selected = None if sensors is None else tuple(sensors)
+        has_belt = selected is None or bool({"ac_belt", "rip"}.intersection(selected))
+        has_impedance = selected is None or "impedance" in selected
+        loose = ()
+        if has_belt and rng.random() < 0.30:
+            length = min(duration_s * 0.25, rng.uniform(2, 12))
+            loose = ((float(rng.uniform(0, duration_s - length)), float(length)),)
+        return cls(
+            sensors=selected, noise_level=10 ** rng.uniform(-2.7, -0.8),
+            postural_drift_scale=10 ** rng.uniform(-1.4, -0.25),
+            pink_noise_scale=10 ** rng.uniform(-2.0, -0.7),
+            mri_head_drift_mm=(10 ** rng.uniform(-1.8, -0.55)
+                               if selected is None or "mri_b0" in selected else 0.0),
+            polarity_flip=bool(rng.integers(2)), loose_intervals_s=loose,
+            belt_clip_quantile=rng.uniform(0.86, 0.99) if has_belt and rng.random() < 0.35 else None,
+            dual_rail_clip_quantile=(rng.uniform(0.88, 0.99)
+                                     if has_impedance and rng.random() < 0.35 else None),
+            ectopic_rate_per_min=rng.uniform(0.3, 4.0) if rng.random() < 0.25 else 0.0,
+        )
+
 
 @dataclass
 class PhysiologicalState:

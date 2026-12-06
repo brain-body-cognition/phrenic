@@ -18,6 +18,7 @@ from .sensors import (
     _blink_onsets,
     _clock,
     _ecg,
+    _measurement_trace,
     _ppg,
     apply_dc_rip_realism,
     bold_rrf_from_volume,
@@ -87,6 +88,18 @@ def _adapter_rip(state: PhysiologicalState, hw: Hardware, rng: np.random.Generat
         state.rip_chest[:n], state.rip_abdomen[:n], state.time_s, state.fs, state.beats_s,
         v_total=state.volume[:n], vt_l=state.physiology.vt_l, noise_level=hw.noise_level, rng=rng,
     )
+    if hw.postural_drift_scale or hw.pink_noise_scale or hw.polarity_flip or hw.loose_intervals_s:
+        rc_obs = _measurement_trace(rc_obs, state.fs, hw, rng)
+        ab_obs = _measurement_trace(ab_obs, state.fs, hw, rng)
+        if hw.loose_intervals_s:
+            # This strap loses contact; retain the other channel as a paired reference.
+            ab_obs = ab_obs.copy()
+            for start_s, length_s in hw.loose_intervals_s:
+                lo = max(0, round(start_s * state.fs))
+                hi = min(n, round((start_s + length_s) * state.fs))
+                if hi > lo:
+                    ab_obs[lo:hi] = ab_obs[max(0, lo - 1)]
+        rip_obs = rc_obs + ab_obs
     return {
         "lung_volume_l": state.volume[:n],
         "rip_volume": rip_obs,
@@ -101,6 +114,7 @@ def _adapter_ac_belt(state: PhysiologicalState, hw: Hardware, rng: np.random.Gen
     belt_source = state.rip_abdomen[:n] / max(1e-6, 1.0 - p.rc_fraction)
     a = math.exp(-2.0 * math.pi * hw.ac_highpass_hz / state.fs)
     belt = lfilter([a, -a], [1.0, -a], belt_source) + hw.noise_level * p.vt_l * rng.standard_normal(n)
+    belt = _measurement_trace(belt, state.fs, hw, rng)
     rail = None if hw.belt_clip_quantile is None else float(np.quantile(belt, hw.belt_clip_quantile))
     clipped = np.zeros(n, dtype=bool) if rail is None else belt >= rail
     if rail is not None:
@@ -128,21 +142,23 @@ def _adapter_capnogram(state: PhysiologicalState, hw: Hardware, rng: np.random.G
 
 def _adapter_thermistor(state: PhysiologicalState, hw: Hardware, rng: np.random.Generator) -> dict:
     n = len(state.time_s)
-    return {
-        "thermistor": thermistor_from_flow(
-            state.flow[:n], state.fs, tau_s=hw.thermistor_tau_s, noise_level=hw.noise_level, rng=rng,
-        ),
-    }
+    therm = thermistor_from_flow(
+        state.flow[:n], state.fs, tau_s=hw.thermistor_tau_s, noise_level=hw.noise_level, rng=rng,
+    )
+    return {"thermistor": _measurement_trace(therm, state.fs, hw, rng)}
 
 
 def _adapter_impedance(state: PhysiologicalState, hw: Hardware, rng: np.random.Generator) -> dict:
     n = len(state.time_s)
-    return {
-        "thoracic_impedance": thoracic_impedance_from_chest(
-            state.rip_chest[:n], state.time_s, state.beats_s,
-            motion=state.motion_n, noise_level=hw.noise_level, rng=rng,
-        ),
-    }
+    z = thoracic_impedance_from_chest(
+        state.rip_chest[:n], state.time_s, state.beats_s,
+        motion=state.motion_n, noise_level=hw.noise_level, rng=rng,
+    )
+    z = _measurement_trace(z, state.fs, hw, rng)
+    q = hw.dual_rail_clip_quantile
+    if q is not None:
+        z = np.clip(z, *np.quantile(z, [1 - q, q]))
+    return {"thoracic_impedance": z}
 
 
 def _adapter_ecg(state: PhysiologicalState, hw: Hardware, rng: np.random.Generator) -> dict:
@@ -189,11 +205,15 @@ def _adapter_mri_b0(state: PhysiologicalState, hw: Hardware, rng: np.random.Gene
     pe = state.volume * hw.mri_pe_scale_mm_per_l * hw.mri_polarity
     if state.motion_latent is not None:
         pe = pe + 1.80 * state.motion_latent
+    shots = np.interp(mri_subtr_time_s, state.latent_time_s, pe)
+    shots = _measurement_trace(shots, shot_rate, hw, rng, head_drift_mm=hw.mri_head_drift_mm)
+    if hw.mri_head_drift_mm:
+        shots += rng.normal(0, 0.01, len(shots))  # 10 µm registration uncertainty per shot
     return {
         "mri_vol_time_s": mri_vol_time_s,
-        "mri_vol_pe_mm": np.interp(mri_vol_time_s, state.latent_time_s, pe),
+        "mri_vol_pe_mm": shots[::hw.mri_shots_per_tr],
         "mri_subtr_time_s": mri_subtr_time_s,
-        "mri_subtr_pe_mm": np.interp(mri_subtr_time_s, state.latent_time_s, pe),
+        "mri_subtr_pe_mm": shots,
     }
 
 

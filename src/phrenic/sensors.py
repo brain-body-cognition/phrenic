@@ -69,14 +69,47 @@ def apply_dc_rip_realism(
     return rc_out, ab_out, rc_out + ab_out
 
 
+def _measurement_trace(signal, fs, hw, rng, *, head_drift_mm=0.0):
+    """Add transducer drift and band-limited pink noise in signal SD units."""
+    scale = float(np.std(signal)) if hw.postural_drift_scale or hw.pink_noise_scale else 0.0
+    drift = np.hypot(hw.postural_drift_scale * scale, head_drift_mm)
+    pink = hw.pink_noise_scale * scale
+    if len(signal) > 1 and (drift or pink):
+        f = np.fft.rfftfreq(len(signal), 1 / fs)
+        # Independent Gaussian processes add in power. Normalise each spectrum
+        # to its requested RMS, accounting for the one-sided FFT endpoints.
+        power = np.zeros_like(f)
+        for amplitude, shape in (
+            (drift, 1 / (1 + (f / 0.035)**2)**2),
+            (pink, 1 / ((0.025 + f) * (1 + (f / 1.5)**4))),
+        ):
+            shape[0] = 0
+            norm = 2 * shape.sum() - (shape[-1] if len(signal) % 2 == 0 else 0)
+            power += amplitude**2 * len(signal) * shape / norm
+        noise = np.fft.rfft(rng.standard_normal(len(signal))) * np.sqrt(power)
+        if pink:
+            # Finite analogue bandwidth also rolls off the white electronics floor.
+            decay = math.exp(-2 * math.pi * 2.0 / fs)
+            signal = lfilter([1 - decay], [1, -decay], signal, zi=[decay * signal[0]])[0]
+        signal = signal + np.fft.irfft(noise, n=len(signal))
+    return -signal if hw.polarity_flip else signal
+
+
 def _mayer_wave(clock: np.ndarray, rng: np.random.Generator) -> np.ndarray:
-    """Zero-mean unit-SD broadband vasomotor wave centred near 0.10 Hz (0.075-0.125 Hz)."""
-    freqs = np.linspace(0.075, 0.125, 9)
-    weights = np.exp(-0.5 * ((freqs - 0.10) / 0.014) ** 2)
-    weights /= np.sqrt(0.5 * np.sum(weights ** 2))
-    phases = rng.uniform(0.0, 2.0 * np.pi, size=len(freqs))
-    wave = np.sum(weights[:, None] * np.sin(2.0 * np.pi * freqs[:, None] * clock[None, :] + phases[:, None]), axis=0)
-    return np.clip(wave, -2.5, 2.5)
+    """Shared vasomotor driver with a red VLF continuum and a broad LF hump."""
+    # Draw a low-rate Fourier series; the ECG and PPG sample the same process.
+    # At least four minutes of modes keep even short recordings broadband.
+    rate = 4.0
+    n = max(1024, math.ceil((clock[-1] + 1) * rate)) if clock.size else 1024
+    f = np.fft.rfftfreq(n, 1 / rate)
+    red = 0.48 / (1 + (f / 0.021)**2)
+    lf = np.exp(-0.5 * ((f - 0.095) / 0.032)**2)
+    amplitude = np.sqrt(red + lf) / np.sqrt(1 + (f / 0.17)**8)
+    amplitude[0] = amplitude[-1] = 0
+    phase = rng.uniform(0, 2 * np.pi, len(f))
+    wave = np.fft.irfft(amplitude * np.exp(1j * phase), n=n)
+    wave /= wave.std()
+    return np.interp(clock, np.arange(n) / rate, wave)
 
 
 def _cardiac_beats(
@@ -167,7 +200,9 @@ def _ppg(
     else:
         riav = eff_pwa * (0.055 * exp_beats)
         ptt_beats = base_ptt + 0.008 * exp_beats - 0.006 * mayer_beats
-    pulse_amp = np.clip(1.0 - riav, 0.30, 1.45)
+    # Peripheral vasomotor tone modulates pulse height as well as transit time.
+    vascular_gain = 0.05 * mayer_amp_bpm * mayer_beats
+    pulse_amp = np.clip(1.0 - riav - vascular_gain, 0.30, 1.45)
     ppg = (
         -0.08 * np.clip(expansion, -1.5, 1.5)
         - 0.05 * mayer_amp_bpm * mayer_ppg

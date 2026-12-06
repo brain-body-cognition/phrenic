@@ -16,27 +16,80 @@ _PB_DRY_MMHG = 713.0  # Dry barometric pressure at BTPS (760 - 47 mmHg).
 _BETA_CO2_L_PER_L_MMHG = 0.0055  # Linearised blood CO2 dissociation slope near 40 mmHg.
 
 
+def _inspired_co2_series(time_s: np.ndarray, blocks: tuple[tuple[float, float, float], ...]) -> np.ndarray | None:
+    if not blocks:
+        return None
+    arr = np.zeros(len(time_s), dtype=float)
+    for start_s, dur_s, rise_mmhg in blocks:
+        if dur_s <= 0 or rise_mmhg < 0:
+            raise ValueError("inspired_co2_blocks_s entries must have positive duration and nonnegative rise")
+        mask = (time_s >= start_s) & (time_s < start_s + dur_s)
+        arr[mask] += float(rise_mmhg)
+    return arr
+
+
 def _fresh_alveolar_flow(flow: np.ndarray, fs: float, dead_space_l: float) -> np.ndarray:
     """Inspiratory airflow (L/s) entering alveoli after clearing anatomical dead space."""
+    return _fresh_flow_chunk(flow, fs, dead_space_l, 0.0)[0]
+
+
+def _fresh_flow_chunk(flow, fs, dead_space_l, v_inh):
+    """Carry inspired volume across chunks, resetting at expiration or closure."""
     dt = 1.0 / fs
     n = len(flow)
     q_fresh = np.zeros(n, dtype=float)
-    v_inh = 0.0
-    in_insp = False
     for i in range(n):
         qi = float(flow[i])
         if qi > 0.0:
-            if not in_insp:
-                v_inh = 0.0
-                in_insp = True
             v_next = v_inh + qi * dt
             if v_next > dead_space_l:
                 fresh_dv = v_next - max(v_inh, dead_space_l)
                 q_fresh[i] = fresh_dv / dt
             v_inh = v_next
         else:
-            in_insp = False
-    return q_fresh
+            v_inh = 0.0
+    return q_fresh, v_inh
+
+
+class _CO2Balance:
+    """Two mixed CO2 stores and arterial transit state, advanced on the airway clock."""
+
+    def __init__(self, fs, v_alv_l, v_store_l, cardiac_output_l_min, vco2_l_s, initial):
+        self.dt = 1.0 / fs
+        self.inv_va = _PB_DRY_MMHG / v_alv_l
+        self.inv_vs = 1.0 / (v_store_l * _BETA_CO2_L_PER_L_MMHG)
+        self.g_blood = cardiac_output_l_min / 60 * _BETA_CO2_L_PER_L_MMHG
+        self.vco2_l_s = vco2_l_s
+        self.pa = self.arterial = initial
+        self.pv = initial + vco2_l_s / self.g_blood
+
+    def advance(self, fresh, inspired):
+        """Return end-of-sample alveolar, venous and arterial partial pressures."""
+        dt = self.dt
+        n = len(fresh)
+        pa, pv = self.pa, self.pv
+        g_blood, vco2_l_s = self.g_blood, self.vco2_l_s
+        inv_va, inv_vs = self.inv_va, self.inv_vs
+        pa_arr, pv_arr = np.empty(n), np.empty(n)
+        qf_list = fresh.tolist()
+        pinsp_list = None if inspired is None else inspired.tolist()
+        # Limit each Euler step to 20 ms on slower acquisition clocks.
+        sub = max(1, math.ceil(dt / 0.02))
+        h = dt / sub
+        for i in range(n):
+            qf = qf_list[i]
+            p_in = 0.0 if pinsp_list is None else pinsp_list[i]
+            for _ in range(sub):
+                flux = g_blood * (pv - pa)
+                dpa = inv_va * (flux - qf * ((pa - p_in) / _PB_DRY_MMHG))
+                dpv = inv_vs * (vco2_l_s - flux)
+                pa = max(10.0, pa + h * dpa)
+                pv = max(15.0, pv + h * dpv)
+            pa_arr[i], pv_arr[i] = pa, pv
+        decay = math.exp(-dt / 1.5)
+        arterial, _ = lfilter([1 - decay], [1, -decay], pa_arr, zi=[decay * self.arterial])
+        self.pa, self.pv, self.arterial = pa, pv, arterial[-1]
+        return pa_arr, pv_arr, arterial
 
 
 def simulate_two_pool_co2(
@@ -78,8 +131,6 @@ def simulate_two_pool_co2(
     dt = 1.0 / fs
     time_s = np.arange(n, dtype=float) / fs
     q_fresh = _fresh_alveolar_flow(flow, fs, float(dead_space_l))
-    q_blood_l_s = float(cardiac_output_l_min) / 60.0
-    g_blood = q_blood_l_s * _BETA_CO2_L_PER_L_MMHG  # L_CO2 / (s * mmHg)
 
     if vco2_l_min is None:
         va_mean = max(1e-4, float(np.mean(q_fresh)))
@@ -87,39 +138,17 @@ def simulate_two_pool_co2(
     else:
         vco2_l_s = float(vco2_l_min) / 60.0
 
-    pa = float(paco2_init_mmhg)
-    pv = pa + vco2_l_s / g_blood
-    pa_arr = np.empty(n, dtype=float)
-    pv_arr = np.empty(n, dtype=float)
-    inv_va = _PB_DRY_MMHG / float(v_alv_l)
-    inv_vs = 1.0 / (float(v_store_l) * _BETA_CO2_L_PER_L_MMHG)
-    qf_list = q_fresh.tolist()
+    inspired = None
     if inspired_co2_mmhg is not None:
-        pinsp_arr = np.asarray(inspired_co2_mmhg, dtype=float)
-        if pinsp_arr.shape != flow.shape or not np.isfinite(pinsp_arr).all():
+        inspired = np.asarray(inspired_co2_mmhg, dtype=float)
+        if inspired.shape != flow.shape or not np.isfinite(inspired).all():
             raise ValueError("inspired_co2_mmhg must be a finite 1D array matching flow_l_s")
-        pinsp_list = pinsp_arr.tolist()
-    else:
-        pinsp_list = None
-
-    # Explicit sub-stepping keeps integration unconditionally stable at low sample rates.
-    sub = max(1, math.ceil(dt / 0.02))
-    h = dt / sub
-    for i in range(n):
-        pa_arr[i] = pa
-        pv_arr[i] = pv
-        qf = qf_list[i]
-        p_in = 0.0 if pinsp_list is None else pinsp_list[i]
-        for _ in range(sub):
-            flux = g_blood * (pv - pa)
-            dpa = inv_va * (flux - qf * ((pa - p_in) / _PB_DRY_MMHG))
-            dpv = inv_vs * (vco2_l_s - flux)
-            pa = max(10.0, pa + h * dpa)
-            pv = max(15.0, pv + h * dpv)
-
-    # Smooth alveolar gas through brief pulmonary-capillary / arterial transit (~1.5 s).
-    a_art = math.exp(-dt / 1.5)
-    paco2 = lfilter([1.0 - a_art], [1.0, -a_art], pa_arr - pa_arr[0]) + pa_arr[0]
+    balance = _CO2Balance(fs, v_alv_l, v_store_l, cardiac_output_l_min, vco2_l_s, paco2_init_mmhg)
+    pv_init = balance.pv
+    pa, pv, arterial = balance.advance(q_fresh[:-1], None if inspired is None else inspired[:-1])
+    pa_arr = np.r_[paco2_init_mmhg, pa]
+    pv_arr = np.r_[pv_init, pv]
+    paco2 = np.r_[paco2_init_mmhg, arterial]
 
     # Delayed vascular BOLD response driven directly by arterial PaCO2 deviations.
     delta_co2 = paco2 - float(np.median(paco2))
