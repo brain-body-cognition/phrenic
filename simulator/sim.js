@@ -765,18 +765,21 @@
       for (i = 0; i < n; i++) expP[i] = 2 * (vClock[i] - vMid) / vt;
       var expBeats = interp(beats, time, expP), mayerPpg = interp(time, ecgTime, mayer), mayerBeats = interp(beats, time, mayerPpg);
       var effort = pmus ? interp(beats, latent, pmus) : null, ppg = new Float64Array(n);
+      var pttMs = new Float64Array(beats.length), pulseAmp = new Float64Array(beats.length);
       for (i = 0; i < n; i++) ppg[i] = -0.15 * clip(expP[i], -1.5, 1.5) - 0.05 * p.mayer_amp_bpm * mayerPpg[i] + p.noise_level * rng.normal();
       for (b = 0; b < beats.length; b++) {
         var eb = clip(expBeats[b], -1.5, 1.5), riav, ptt;
         if (effort) { var ef = clip(effort[b] / 7.5, 0, 3); riav = 0.04 * eb + 0.14 * ef; ptt = 0.20 + 0.010 * ef - 0.006 * mayerBeats[b]; }
         else { riav = 0.12 * eb; ptt = 0.20 + 0.008 * eb - 0.006 * mayerBeats[b]; }
         var pa = clip(1 - riav, 0.30, 1.45), lo2 = searchLeft(time, beats[b] + 0.02), hi2 = searchLeft(time, beats[b] + 0.75);
+        pttMs[b] = 1000 * ptt; pulseAmp[b] = pa;
         for (k = lo2; k < hi2; k++) {
           var tt = time[k] - beats[b];
           ppg[k] += pa * (gauss(tt, ptt, 0.065) + 0.38 * gauss(tt, ptt + 0.22, 0.10));
         }
       }
       out.ppg = ppg;
+      out.pulseTransit = pttMs; out.pulseAmp = pulseAmp;
       var het = extra.het || 0, nz = p.noise_level;
       var half = extra.flowFast ? null : Float64Array.from(flow, function (q) { return 0.5 * q; });
       out.capno = capnogram(p, fs, extra.flowFast || half, extra.flowSlow || half, het, n, rng);
@@ -855,6 +858,7 @@
       looseWindows: sens.looseWindows.map(function (w) { return [w[0] / fs, w[1] / fs]; }),
       mriVolTime: sens.mriVolTime, mriVol: sens.mriVol, mriSubTime: sens.mriSubTime, mriSub: sens.mriSub,
       pe: sens.pe.subarray(0, n), ecgTime: sens.ecgTime, ecg: sens.ecg, beats: sens.beats, ppg: sens.ppg,
+      pulseTransit: sens.pulseTransit || null, pulseAmp: sens.pulseAmp || null,
       closed: core.closed ? core.closed.subarray(0, n) : null,
       alveolar: core.alveolar ? core.alveolar.subarray(0, n) : null,
       volFast: core.volFast ? core.volFast.subarray(0, n) : null,

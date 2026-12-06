@@ -54,7 +54,7 @@
     this.nextShotT = 0; this.shotInVol = 0; this.mri = [];
     this.ecgN = 0; this.cycles = 0; this.prevHr = 0; this.nextHalf = 0.5; this.ecgClear = -1; this.pulseClear = -1; this.lastBeatT = -10; this.vFast = 0; this.vSlow = 0;
     this.capEng = null; this.capKey = null; this.thermY = 0; this.flowMs = 0.04; this.rcMid = 0; this.pitchY = 0; this.driftAp = 0; this.driftPi = 0;
-    this.sighW = []; this.holdW = []; this.swallowW = []; this.looseW = []; this.breaths = []; this.beats = [];
+    this.sighW = []; this.holdW = []; this.swallowW = []; this.looseW = []; this.breaths = []; this.beats = []; this.pulses = [];
     this.n = 0;
   };
 
@@ -155,6 +155,7 @@
     var mz = p.mayer_amp_bpm > 0 ? this.mayer(tb) : 0;
     var eb = I.clip(2 * (vb - this.volMid) / vt, -1.5, 1.5), ef = I.clip(this.interpRing(this.pmus, tb, k) / 7.5, 0, 3);
     var ptt = 0.20 + 0.010 * ef - 0.006 * mz, pa = I.clip(1 - (0.04 * eb + 0.14 * ef), 0.30, 1.45);
+    this.pulses.push([1000 * ptt, pa]);
     var plo = Math.ceil((tb + 0.02) * fs), phi = Math.ceil((tb + 0.75) * fs);
     this.clearPulses(phi - 1);
     for (i = plo; i < phi; i++) {
@@ -352,7 +353,7 @@
   L.trim = function (tk) {
     var old = tk - KEEP_S + 5;
     while (this.mri.length && this.mri[0][0] < old) this.mri.shift();
-    while (this.beats.length && this.beats[0] < old) this.beats.shift();
+    while (this.beats.length && this.beats[0] < old) { this.beats.shift(); this.pulses.shift(); }
     ["sighW", "holdW", "swallowW", "looseW", "occW"].forEach(function (key) { this[key] = this[key].filter(function (w) { return w[1] >= old; }); }, this);
   };
 
@@ -384,12 +385,18 @@
       return list.filter(function (w) { return w[1] > ws && w[0] < tEnd; })
         .map(function (w) { return [Math.max(0, w[0] - ws), Math.min(dur, w[1] - ws)]; });
     }
+    // Per-beat pulse transit time (ms) and pulse amplitude, aligned with beats.
+    var beatsIn = [], pttIn = [], paIn = [];
+    for (i = 0; i < this.beats.length; i++) {
+      var tb = this.beats[i];
+      if (tb >= ws - 2 && tb <= tEnd) { beatsIn.push(tb - ws); pttIn.push(this.pulses[i][0]); paIn.push(this.pulses[i][1]); }
+    }
     return {
       live: true, params: Object.assign({}, p, { duration_s: dur }), labelOffset: ws, fs: fs, n: n, time: time,
       flow: sl(this.flow), volume: volume, pmus: sl(this.pmus), rc: sl(this.rc), ab: sl(this.ab), beltSource: sl(this.beltSrc),
       pressure: sl(this.pres), belt: sl(this.belt), clipped: sl(this.clipped, Uint8Array), rail: this.rail, ppg: sl(this.ppg),
       capno: sl(this.capno), therm: sl(this.therm), imped: sl(this.imp), megAp: sl(this.megAp), megPitch: sl(this.megPitch), bold: bold,
-      beats: this.beats.filter(function (tb) { return tb >= ws - 2 && tb <= tEnd; }).map(function (tb) { return tb - ws; }),
+      beats: beatsIn, pulseTransit: pttIn, pulseAmp: paIn,
       ecgTime: ecgTime, ecg: this.ecg.slice(e0, e1 + 1), pe: pe,
       mriSubTime: Float64Array.from(subT), mriSub: Float64Array.from(subV), mriVolTime: Float64Array.from(volT), mriVol: Float64Array.from(volV),
       sighWindows: inView(this.sighW), obstructiveWindows: inView(this.occW), holdWindows: inView(this.holdW), swallowWindows: inView(this.swallowW), looseWindows: inView(this.looseW),

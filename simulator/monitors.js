@@ -66,10 +66,28 @@
       var pr = spanOf(sim.ppg);
       ppgLevel = clamp((sim.ppg[lastK] - pr[0]) / Math.max(1e-6, pr[1] - pr[0]), 0.08, 1);
     }
+    // Pulse transit time (ECG R wave to pleth pulse) and its within-breath swing, straight from the beat model.
+    var ptt = NaN, pttSwing = NaN, pav = NaN, pt = sim.pulseTransit, pa = sim.pulseAmp, bt = sim.beats || [];
+    if (pt && pt.length && pt.length === bt.length) {
+      ptt = S.median(Array.prototype.slice.call(pt, -8));
+      var swings2 = [], avs = [];
+      normal.forEach(function (b) {
+        var t0 = b.lo / sim.fs, t1 = b.hi / sim.fs, lo = Infinity, hi = -Infinity, alo = Infinity, ahi = -Infinity, cnt = 0;
+        for (var u = 0; u < bt.length; u++) if (bt[u] >= t0 && bt[u] <= t1) {
+          lo = Math.min(lo, pt[u]); hi = Math.max(hi, pt[u]);
+          if (pa) { alo = Math.min(alo, pa[u]); ahi = Math.max(ahi, pa[u]); }
+          cnt++;
+        }
+        if (cnt >= 2) { swings2.push(hi - lo); if (pa) avs.push(200 * (ahi - alo) / (ahi + alo)); }
+      });
+      if (swings2.length) pttSwing = S.median(swings2);
+      if (avs.length) pav = S.median(avs);
+    }
     return { rr: rr, vt: vt, ve: ve, tptef: tptef, vee: vee, phase: phase, pmus: pmus, etco2: etco2,
-      hr: hr, rsa: rsa, spo2: occNow ? 95 : 99, clipped: clippedNow, loose: looseNow, occ: occNow,
+      hr: hr, rsa: rsa, ptt: ptt, pttSwing: pttSwing, pav: pav, clipped: clippedNow, loose: looseNow, occ: occNow,
       peAmp: peAmp, aliased: aliased, boldPeak: boldPeak, ppgLevel: ppgLevel, tr: p.mri_tr_s || 1.5, hp: p.ac_highpass_hz || 0.05 };
   }
+  var PTT_TIP = "Pulse transit time: ECG R wave to the modelled pleth pulse. Inspiratory effort lengthens it; Mayer waves shorten it.";
 
   // Mini device SVG icons for the Lab multi-instrument left dock.
   var ICONS = {
@@ -245,7 +263,7 @@
     if (k === "bold") return '<div class="fp fp-mri"><div class="fp-h">fMRI BOLD</div><div class="fp-big lav" data-m="boldPeak">–</div><div class="fp-sub" data-m="trOnly">TR 1.50 s</div></div>';
     if (k === "capno") return '<div class="fp fp-ls"><div class="fp-ls-bars"><span class="b-g">15\u25b255</span><span class="b-v">6\u25b228</span></div><div class="fp-ls-nums"><div><small>EtCO\u2082</small><b class="c-g" data-m="etco2">38</b></div><div><small>RR</small><b class="c-v" data-m="rrInt">14</b></div></div></div>';
     if (k === "ecg") return '<div class="fp fp-bed"><div class="fp-h">ECG Lead II</div><div class="fp-hr"><span class="hr-heart">\u2665</span><b data-m="hr">68</b><small>bpm</small></div><div class="fp-sub" data-m="rsa">RSA 6.0</div></div>';
-    if (k === "ppg") return '<div class="fp fp-ox"><div class="fp-ox-l"><div><small>SpO\u2082</small><b class="c-c" data-m="spo2">99</b></div><div><small>PR</small><b class="c-g" data-m="hr">68</b></div></div><div class="fp-pbar"><i data-m="pbar"></i></div></div>';
+    if (k === "ppg") return '<div class="fp fp-ox"><div class="fp-ox-l"><div title="' + PTT_TIP + '"><small>PTT ms</small><b class="c-c" data-m="ptt">\u2013</b></div><div><small>PR</small><b class="c-g" data-m="hr">68</b></div></div><div class="fp-pbar"><i data-m="pbar"></i></div></div>';
     if (k === "imped") return '<div class="fp fp-bed"><div class="fp-h">Impedance</div><div class="fp-hr white"><b data-m="rrInt">14</b><small>/min</small></div><div class="fp-sub">50 kHz</div></div>';
     if (k === "effort") return '<div class="fp fp-daq"><div class="fp-h">Neural drive</div><div class="fp-big gold" data-m="pmus">–</div><div class="fp-sub">peak P_mus</div></div>';
     return '<div class="fp fp-daq"><div class="fp-h">MEG cHPI</div><div class="fp-big cyan" data-m="rr">–</div><div class="fp-sub">293 Hz coils</div></div>';
@@ -256,7 +274,7 @@
     set("vt", f1(m.vt, 2)); set("ve", f1(m.ve, 1)); set("vee", f1(m.vee, 2));
     set("rr", f1(m.rr, 1) + " /min"); set("rrInt", String(Math.round(m.rr)));
     set("etco2", String(Math.round(m.etco2))); set("hr", String(Math.round(m.hr)));
-    set("rsa", "RSA " + f1(m.rsa, 1) + " bpm"); set("spo2", String(m.spo2));
+    set("rsa", "RSA " + f1(m.rsa, 1) + " bpm"); set("ptt", f1(m.ptt, 0));
     set("phase", isFinite(m.phase) ? f1(m.phase, 0) + "\u00b0 phase" : "DC\u201315 Hz");
     set("hp", "HP " + f1(m.hp, 2) + " Hz");
     set("mriInfo", "TR " + f1(m.tr, 2) + " s \u00b7 \u00b1" + f1(m.peAmp, 2) + " mm");
@@ -346,7 +364,7 @@
             '<div class="hw-ls-screen">' +
               '<div class="hw-ls-tiles">' +
                 '<div class="ls-tile t-or"><div class="ls-lim">\u25bc 50 &nbsp; \u25b2 120</div><div class="ls-lbl"><span>PR</span><span>BPM</span></div><div class="ls-val" data-em="hr">68</div></div>' +
-                '<div class="ls-tile t-cy"><div class="ls-lim">\u25bc 85 &nbsp; \u25b2 100</div><div class="ls-lbl"><span>SpO\u2082</span><span>%</span></div><div class="ls-val" data-em="spo2">99</div></div>' +
+                '<div class="ls-tile t-cy" title="' + PTT_TIP + '"><div class="ls-lim" data-em="pttSwing">\u0394 \u2013 ms / breath</div><div class="ls-lbl"><span>PTT</span><span>ms</span></div><div class="ls-val" data-em="ptt">\u2013</div></div>' +
                 '<div class="ls-tile t-gr"><div class="ls-lim">\u25bc 15 &nbsp; \u25b2 55</div><div class="ls-lbl"><span>EtCO\u2082</span><span>mmHg</span></div><div class="ls-val" data-em="etco2">38</div></div>' +
                 '<div class="ls-tile t-vi"><div class="ls-lim">\u25bc 6 &nbsp; \u25b2 28</div><div class="ls-lbl"><span>RR</span><span>BrPM</span></div><div class="ls-val" data-em="rrInt">14</div></div>' +
               '</div>' +
@@ -404,7 +422,7 @@
           '<div class="hw-ox">' +
             '<div class="hw-ox-screen">' +
               '<div class="hw-ox-top">' +
-                '<div class="ox-nums"><div><small>SpO\u2082 %</small><b class="c-c" data-em="spo2">99</b></div><div><small>PR bpm</small><b class="c-g" data-em="hr">68</b></div></div>' +
+                '<div class="ox-nums"><div title="' + PTT_TIP + '"><small>PTT ms</small><b class="c-c" data-em="ptt">\u2013</b></div><div><small>PR bpm</small><b class="c-g" data-em="hr">68</b></div></div>' +
                 '<div class="ox-bar"><i data-em="pbar"></i></div>' +
               '</div>' +
               '<div class="hw-ox-cv"><canvas data-ek="ppg"></canvas></div>' +
@@ -419,7 +437,8 @@
     if (host.dataset.story !== storyId) buildExploreShell(host, storyId);
     var m = liveMetrics(sim);
     function set(key, txt) { host.querySelectorAll('[data-em="' + key + '"]').forEach(function (el) { el.textContent = txt; }); }
-    set("hr", String(Math.round(m.hr))); set("spo2", String(m.spo2)); set("etco2", String(Math.round(m.etco2)));
+    set("hr", String(Math.round(m.hr))); set("ptt", f1(m.ptt, 0)); set("etco2", String(Math.round(m.etco2)));
+    set("pttSwing", "\u0394" + f1(m.pttSwing, 0) + " ms" + (isFinite(m.pav) ? " \u00b7 pleth \u00b1" + f1(m.pav / 2, 0) + "%" : "") + " / breath");
     set("rrInt", String(Math.round(m.rr))); set("rr", f1(m.rr, 1) + " /min");
     set("vt", f1(m.vt, 2)); set("tptef", f1(m.tptef, 2)); set("vee", f1(m.vee, 2));
     set("rsaNum", f1(m.rsa, 1)); set("mriInfo", "TR " + f1(m.tr, 2) + " s \u00b7 \u00b1" + f1(m.peAmp, 2) + " mm");

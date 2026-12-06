@@ -301,7 +301,8 @@ dl.numbers.rec-nums dd { grid-row: 2; }
 @media (max-width: 480px) {
   .topbar { padding: 0 10px; gap: 6px; }
   .wordmark { display: none; }
-  .tabs a { padding: 0 7px; font-size: 15px; }
+  .tabs { min-width: 0; overflow-x: auto; scrollbar-width: none; }
+  .tabs a { padding: 0 5px; font-size: 14px; flex: none; }
 }
 
 

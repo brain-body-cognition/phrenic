@@ -1,6 +1,6 @@
 /* Offline support: network first, falling back to the last cached copy. */
-var CACHE = "phrenic-v7";
-var SHELL = ["./", "index.html", "styles.css", "theme.js", "plot.js", "sim.js", "stream.js", "catalog.js", "anatomy2d.js", "subject2d.js", "anatomy.js",
+var CACHE = "phrenic-v8";
+var SHELL = ["./", "index.html", "styles.css", "theme.js", "plot.js", "sim.js", "stream.js", "catalog.js", "anatomy2d.js", "subject2d-body.js", "subject2d.js", "anatomy.js",
   "reconstruct_data.js", "reconstruct.js", "lab-plots.js", "monitors.js", "explore.js", "compare.js", "lab.js", "architecture.js", "shell.js", "boot.js",
   "vendor/three.min.js", "vendor/GLTFLoader.js", "vendor/DRACOLoader.js",
   "assets/draco/draco_decoder.wasm", "assets/draco/draco_wasm_wrapper.js", "assets/thorax_v2.glb", "assets/bbc-logo.png",
