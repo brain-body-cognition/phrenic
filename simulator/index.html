@@ -9,7 +9,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" type="image/png" href="assets/icon-192.png">
 <link rel="apple-touch-icon" href="assets/icon-192.png">
-<link rel="stylesheet" href="styles.css?v=202612061230">
+<link rel="stylesheet" href="styles.css?v=202612061400">
 </head>
 <body data-mode="explore">
 <header class="topbar">
@@ -104,9 +104,6 @@
       <pre id="pyCode"></pre>
     </div>
   </aside>
-  <div class="lab-stage">
-    <div class="stage-slot" data-stage></div>
-  </div>
   <section class="lab-traces" aria-label="Simulated recordings">
     <div class="lab-head">
       <h2>Simulated recordings</h2>
@@ -115,20 +112,26 @@
         <button type="button" class="btn sm" id="pause">Pause</button>
         <select id="speedSel" aria-label="Speed"><option value="0.25">0.25&times;</option><option value="0.5">0.5&times;</option><option value="1">1&times;</option><option value="2">2&times;</option><option value="4">4&times;</option></select>
         <span class="zoom"><button type="button" class="btn sm" id="zoomOut" aria-label="Zoom out" title="Show more time (or Ctrl/&#8984; + scroll)">&minus;</button><span id="spanLabel">30 s</span><button type="button" class="btn sm" id="zoomIn" aria-label="Zoom in" title="Show less time">+</button></span>
+        <button type="button" class="btn sm" id="labAnatToggle" aria-pressed="true" title="Show or hide the 3D anatomy panel">Anatomy</button>
       </div>
     </div>
     <div class="montage"><h3>Montage quick-presets</h3><div class="montage-options" id="labMontages" role="group" aria-label="Recording montage"></div></div>
     <p id="status" role="status"></p>
     <div class="strips-wrap"><span id="labCapnoInfo" class="strip-info" hidden><span data-info="capno"></span></span><canvas id="strips" role="img" aria-label="Simulated recordings stacked on a shared time axis"></canvas></div>
-    <div class="lab-lower">
-      <figure><h3>Flow–volume loop <span data-info="fv"></span></h3><canvas id="fv" role="img" aria-label="Flow plotted against lung volume for each breath"></canvas></figure>
-      <figure><h3>Chest–abdomen loop <span data-info="km"></span></h3><canvas id="km" role="img" aria-label="Chest band plotted against abdomen band for each breath"></canvas></figure>
-    </div>
     <div class="lab-stats">
       <div class="stats-head"><h3>Breath statistics</h3><span class="note" id="statsNote"></span></div>
       <div class="stats-grid" id="stats"></div>
     </div>
   </section>
+  <aside class="lab-rail" id="labStageCol" aria-label="Anatomy and phase-plane loops">
+    <div class="lab-stage" id="labAnatBox">
+      <div class="stage-slot" data-stage></div>
+    </div>
+    <div class="lab-lower">
+      <figure><h3>Flow–volume loop <span data-info="fv"></span></h3><canvas id="fv" role="img" aria-label="Flow plotted against lung volume for each breath"></canvas></figure>
+      <figure><h3>Chest–abdomen loop <span data-info="km"></span></h3><canvas id="km" role="img" aria-label="Chest band plotted against abdomen band for each breath"></canvas></figure>
+    </div>
+  </aside>
 </section>
 
 <!-- Reconstruct -->
@@ -149,21 +152,21 @@
 <script src="vendor/three.min.js"></script>
 <script src="vendor/GLTFLoader.js"></script>
 <script src="vendor/DRACOLoader.js"></script>
-<script src="theme.js?v=202612061230"></script>
-<script src="plot.js?v=202612061230"></script>
-<script src="sim.js?v=202612061230"></script>
-<script src="stream.js?v=202612061230"></script>
-<script src="catalog.js?v=202612061230"></script>
-<script src="anatomy2d.js?v=202612061230"></script>
-<script src="anatomy.js?v=202612061230"></script>
-<script src="reconstruct_data.js?v=202612061230"></script>
-<script src="reconstruct.js?v=202612061230"></script>
-<script src="shell.js?v=202612061230"></script>
-<script src="explore.js?v=202612061230"></script>
-<script src="compare.js?v=202612061230"></script>
-<script src="lab-plots.js?v=202612061230"></script>
-<script src="lab.js?v=202612061230"></script>
-<script src="architecture.js?v=202612061230"></script>
-<script src="boot.js?v=202612061230"></script>
+<script src="theme.js?v=202612061400"></script>
+<script src="plot.js?v=202612061400"></script>
+<script src="sim.js?v=202612061400"></script>
+<script src="stream.js?v=202612061400"></script>
+<script src="catalog.js?v=202612061400"></script>
+<script src="anatomy2d.js?v=202612061400"></script>
+<script src="anatomy.js?v=202612061400"></script>
+<script src="reconstruct_data.js?v=202612061400"></script>
+<script src="reconstruct.js?v=202612061400"></script>
+<script src="shell.js?v=202612061400"></script>
+<script src="explore.js?v=202612061400"></script>
+<script src="compare.js?v=202612061400"></script>
+<script src="lab-plots.js?v=202612061400"></script>
+<script src="lab.js?v=202612061400"></script>
+<script src="architecture.js?v=202612061400"></script>
+<script src="boot.js?v=202612061400"></script>
 </body>
 </html>

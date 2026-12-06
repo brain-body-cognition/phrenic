@@ -1,5 +1,5 @@
 /* Offline support: network first, falling back to the last cached copy. */
-var CACHE = "phrenic-v4";
+var CACHE = "phrenic-v5";
 var SHELL = ["./", "index.html", "styles.css", "theme.js", "plot.js", "sim.js", "stream.js", "catalog.js", "anatomy2d.js", "anatomy.js",
   "reconstruct_data.js", "reconstruct.js", "explore.js", "compare.js", "lab-plots.js", "lab.js", "architecture.js", "shell.js", "boot.js",
   "vendor/three.min.js", "vendor/GLTFLoader.js", "vendor/DRACOLoader.js",

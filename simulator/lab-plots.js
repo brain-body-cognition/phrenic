@@ -216,9 +216,10 @@
     });
   }
   function drawLoops(fv, km, sim, summary, store) {
-    PL.loop(fv, { segments: loopSegments(sim, summary, sim.volume, sim.flow, T.air[0]), xLabel: "Volume above rest (L)",
+    var narrow = fv && fv.parentElement && fv.parentElement.clientWidth <= 360;
+    PL.loop(fv, { height: narrow ? 196 : undefined, segments: loopSegments(sim, summary, sim.volume, sim.flow, T.air[0]), xLabel: "Volume above rest (L)",
       yLabel: "Flow (L/s), breathing in up", xFromZero: true, steady: store ? [store, "fv"] : null });
-    PL.loop(km, { segments: loopSegments(sim, summary, sim.ab, sim.rc, T.belt[0]), xLabel: "Abdomen band (L)",
+    PL.loop(km, { height: narrow ? 196 : undefined, segments: loopSegments(sim, summary, sim.ab, sim.rc, T.belt[0]), xLabel: "Abdomen band (L)",
       yLabel: "Chest band (L)", steady: store ? [store, "km"] : null });
   }
 

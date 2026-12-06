@@ -54,7 +54,7 @@
     this.nextShotT = 0; this.shotInVol = 0; this.mri = [];
     this.ecgN = 0; this.cycles = 0; this.prevHr = 0; this.nextHalf = 0.5; this.ecgClear = -1; this.pulseClear = -1; this.lastBeatT = -10; this.vFast = 0; this.vSlow = 0;
     this.capEng = null; this.capKey = null; this.thermY = 0; this.flowMs = 0.04; this.rcMid = 0; this.pitchY = 0; this.driftAp = 0; this.driftPi = 0;
-    this.sighW = []; this.holdW = []; this.swallowW = []; this.looseW = []; this.breaths = [];
+    this.sighW = []; this.holdW = []; this.swallowW = []; this.looseW = []; this.breaths = []; this.beats = [];
     this.n = 0;
   };
 
@@ -142,6 +142,7 @@
 
   L.beat = function (tb, k) {
     this.lastBeatT = tb;
+    this.beats.push(tb);
     var p = this.p, fs = this.fs, vt = p.vt_l, i, vb = this.interpRing(this.vol, tb, k);
     var amp = 1 + p.qrs_mod_depth * (2 * (vb - this.volFloor) / vt - 1);
     var lo = Math.max(0, Math.ceil((tb - 0.27) * ECG_FS)), hi = Math.ceil((tb + 0.48) * ECG_FS);
@@ -351,6 +352,7 @@
   L.trim = function (tk) {
     var old = tk - KEEP_S + 5;
     while (this.mri.length && this.mri[0][0] < old) this.mri.shift();
+    while (this.beats.length && this.beats[0] < old) this.beats.shift();
     ["sighW", "holdW", "swallowW", "looseW", "occW"].forEach(function (key) { this[key] = this[key].filter(function (w) { return w[1] >= old; }); }, this);
   };
 
@@ -387,6 +389,7 @@
       flow: sl(this.flow), volume: volume, pmus: sl(this.pmus), rc: sl(this.rc), ab: sl(this.ab), beltSource: sl(this.beltSrc),
       pressure: sl(this.pres), belt: sl(this.belt), clipped: sl(this.clipped, Uint8Array), rail: this.rail, ppg: sl(this.ppg),
       capno: sl(this.capno), therm: sl(this.therm), imped: sl(this.imp), megAp: sl(this.megAp), megPitch: sl(this.megPitch), bold: bold,
+      beats: this.beats.filter(function (tb) { return tb >= ws - 2 && tb <= tEnd; }).map(function (tb) { return tb - ws; }),
       ecgTime: ecgTime, ecg: this.ecg.slice(e0, e1 + 1), pe: pe,
       mriSubTime: Float64Array.from(subT), mriSub: Float64Array.from(subV), mriVolTime: Float64Array.from(volT), mriVol: Float64Array.from(volV),
       sighWindows: inView(this.sighW), obstructiveWindows: inView(this.occW), holdWindows: inView(this.holdW), swallowWindows: inView(this.swallowW), looseWindows: inView(this.looseW),

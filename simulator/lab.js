@@ -51,8 +51,13 @@
     App.stage.setCallouts(pins, onPin);
     App.stage.highlight(pinTone());
     document.querySelectorAll("#labMontages button").forEach(function (b) {
-      var want = C.MONTAGES[b.dataset.montage].keys;
-      b.setAttribute("aria-pressed", String(keys.length === want.length && want.every(function (k) { return keys.indexOf(k) >= 0; })));
+      if (b.dataset.montage === "all") {
+        var avail = state.order.filter(available);
+        b.setAttribute("aria-pressed", String(avail.length > 0 && avail.every(function (k) { return state.shown[k]; })));
+      } else {
+        var want = C.MONTAGES[b.dataset.montage].keys;
+        b.setAttribute("aria-pressed", String(keys.length === want.length && want.every(function (k) { return keys.indexOf(k) >= 0; })));
+      }
     });
   }
   function pinById(id) { for (var i = 0; i < PINS.length; i++) if (PINS[i].id === id) return PINS[i]; return null; }
@@ -291,7 +296,8 @@
     state.order.forEach(function (k, i) {
       var li = document.createElement("li"), st = LP.STRIPS[k];
       if (!available(k)) li.className = "na";
-      li.innerHTML = '<label><i class="sw" style="background:' + LP.colour(k) + '"></i><input type="checkbox"> ' + st.name + (available(k) ? "" : " (lung model only)") + '</label>' +
+      var col = LP.colour(k);
+      li.innerHTML = '<label><i class="sw" style="background:' + col + '"></i><input type="checkbox" style="accent-color:' + col + '"> ' + st.name + (available(k) ? "" : " (lung model only)") + '</label>' +
         '<button type="button" aria-label="Move ' + st.name + ' up">\u2191</button><button type="button" aria-label="Move ' + st.name + ' down">\u2193</button>';
       var cb = li.querySelector("input"), btns = li.querySelectorAll("button");
       cb.checked = !!state.shown[k];
@@ -548,15 +554,33 @@
   $("problemSel").addEventListener("change", function (e) { chooseProblem(e.target.value); });
   $("labMontages").innerHTML = Object.keys(C.MONTAGES).map(function (k) {
     return '<button type="button" data-montage="' + k + '" aria-pressed="false">' + C.MONTAGES[k].short + '</button>';
-  }).join("");
+  }).join("") + '<button type="button" data-montage="all" aria-pressed="false">All sensors</button>';
   $("labMontages").addEventListener("click", function (e) {
     var b = e.target.closest("[data-montage]"); if (!b) return;
-    var keys = C.MONTAGES[b.dataset.montage].keys;
-    state.order.forEach(function (k) { state.shown[k] = keys.indexOf(k) >= 0; });
-    state.order = keys.concat(state.order.filter(function (k) { return keys.indexOf(k) < 0; }));
+    if (b.dataset.montage === "all") {
+      state.order.forEach(function (k) { state.shown[k] = available(k); });
+    } else {
+      var keys = C.MONTAGES[b.dataset.montage].keys;
+      state.order.forEach(function (k) { state.shown[k] = keys.indexOf(k) >= 0; });
+      state.order = keys.concat(state.order.filter(function (k) { return keys.indexOf(k) < 0; }));
+    }
     state.overlay = false;
     renderStripList(); renderControls(); schedule();
   });
+  var showAnatomy = true;
+  function syncAnatomyPanel() {
+    $("wsLab").classList.toggle("no-anatomy", !showAnatomy);
+    $("labAnatBox").hidden = !showAnatomy;
+    $("labAnatToggle").setAttribute("aria-pressed", String(showAnatomy));
+    $("labAnatToggle").textContent = showAnatomy ? "Hide anatomy" : "Show anatomy";
+    if (active) {
+      if (showAnatomy) App.stage.resize();
+      if (live()) liveDirty = true; else drawSnapshotStrips();
+      if (!live() && lastSim) render();
+    }
+  }
+  $("labAnatToggle").addEventListener("click", function () { showAnatomy = !showAnatomy; syncAnatomyPanel(); });
+  syncAnatomyPanel();
   $("stripsAll").addEventListener("click", function () { state.order.forEach(function (k) { state.shown[k] = true; }); renderStripList(); schedule(); });
   $("stripsNone").addEventListener("click", function () { state.order.forEach(function (k) { state.shown[k] = false; }); renderStripList(); schedule(); });
   // Simple keeps the core breathing controls; Advanced opens every group.
@@ -624,6 +648,19 @@
   });
 
   renderEvents(); renderControls(); renderStripList(); syncZoom();
+
+  // Shared read/sync hook so Architecture feeds live directly from the active Lab settings.
+  window.PhrenicLab = {
+    liveParams: liveParams,
+    choosePreset: choosePreset,
+    meta: function () {
+      var pid = state.activePreset && mech() ? state.activePreset : "custom";
+      var prb = state.problem ? find(C.PROBLEMS, state.problem) : null;
+      var label = pid !== "custom" ? C.label(pid) : "Custom settings";
+      if (prb) label += " + " + prb[1];
+      return { activePreset: pid, preset: state.preset, problem: state.problem, label: label };
+    }
+  };
 
   App.register("lab", {
     title: "Lab",
