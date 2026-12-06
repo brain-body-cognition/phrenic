@@ -9,6 +9,7 @@ import numpy as np
 import pandas as pd
 
 from .api import _windows
+from .cardiopulm import vascular_response
 from .drive import simulate_mechanics_core
 from .gas import _inspired_co2_series, simulate_two_pool_co2
 from .registry import (
@@ -18,7 +19,7 @@ from .registry import (
     render_sensors,
     sensor_metadata,
 )
-from .sensors import _cardiac_beats, _clock, motion_artifact_wave
+from .sensors import _beat_times, _cardiac_drive, _clock, motion_artifact_wave
 from .types import Hardware, PhysiologicalState, Physiology, Protocol
 
 
@@ -40,6 +41,8 @@ def simulate(
         raise ValueError("Expected 0 < duty_cycle < 1 and hold_phase of trough or peak")
     if not 0.0 <= p.oral_leak_frac <= 1.0:
         raise ValueError("oral_leak_frac must lie in [0, 1]")
+    if not all(0 <= gain < np.inf for gain in (p.baroreflex_gain_bpm_per_mmhg, p.symp_vasoconstriction_gain)):
+        raise ValueError("Vascular gains must be finite and nonnegative")
     if hw.belt_clip_quantile is not None and not 0.0 < hw.belt_clip_quantile < 1.0:
         raise ValueError("belt_clip_quantile must lie in (0, 1)")
 
@@ -86,11 +89,9 @@ def simulate(
     motion_n = None if motion_latent is None else motion_latent[:n]
 
     v_floor = float(np.percentile(mech["volume"], 5))
-    beats, expansion, mayer = _cardiac_beats(
+    expansion, mayer, intrinsic_hr = _cardiac_drive(
         latent_time_s, mech["volume"], ecg_time_s, p.vt_l,
-        p.heart_rate_bpm, p.rsa_amp_bpm,
-        mayer_amp_bpm=p.mayer_amp_bpm, ectopic_rate_per_min=hw.ectopic_rate_per_min,
-        baseline_volume=v_floor, rng=rng,
+        p.heart_rate_bpm, p.rsa_amp_bpm, p.mayer_amp_bpm, v_floor, rng,
     )
 
     pinsp = _inspired_co2_series(time_s, pr.inspired_co2_blocks_s)
@@ -103,6 +104,14 @@ def simulate(
         inspired_co2_mmhg=pinsp, cvr_pct_per_mmhg=p.cvr_pct_per_mmhg,
         bold_lag_s=p.bold_lag_s, bold_tau_s=p.bold_tau_s, bold_time_s=mri_vol_time_s,
     )
+    tone = mean_pressure = pulse_pressure = None
+    if p.symp_vasoconstriction_gain or p.baroreflex_gain_bpm_per_mmhg:
+        tone, mean_pressure, pulse_pressure, hr_change = vascular_response(
+            p, hw, pr.fs, gas["paco2_mmhg"], np.interp(time_s, ecg_time_s, mayer),
+            np.interp(time_s, ecg_time_s, expansion), np.interp(time_s, ecg_time_s, intrinsic_hr),
+        )
+        intrinsic_hr = intrinsic_hr + np.interp(ecg_time_s, time_s, hr_change)
+    beats = _beat_times(ecg_time_s, intrinsic_hr, rng, hw.ectopic_rate_per_min)
 
     state = PhysiologicalState(
         time_s=time_s, latent_time_s=latent_time_s, fs=pr.fs,
@@ -120,6 +129,7 @@ def simulate(
         truth=mech["truth"], sigh_windows_s=mech["sigh_windows_s"],
         depth_drift=mech["depth_drift"],
         physiology=p, protocol=pr,
+        vascular_tone=tone, map_mmhg=mean_pressure, pulse_pressure_mmhg=pulse_pressure,
     )
     sensors = render_sensors(state, hw, rng)
     selected = (

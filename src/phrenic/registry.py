@@ -184,7 +184,7 @@ def _adapter_ppg(state: PhysiologicalState, hw: Hardware, rng: np.random.Generat
             hw.noise_level, rng, pmus=state.pmus, mayer_clock=state.ecg_time_s,
             mayer=state.mayer, mayer_amp_bpm=p.mayer_amp_bpm,
             ppg_pwa_scale=p.ppg_pwa_scale, arterial_stiffness=p.arterial_stiffness,
-            motion=state.motion_n,
+            motion=state.motion_n, vascular_tone=state.vascular_tone,
         ),
     }
 

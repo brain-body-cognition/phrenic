@@ -537,6 +537,71 @@ def _top_level_dummy_sensor(state: PhysiologicalState, hardware: Hardware, rng: 
     return {"dummy_signal": 2.0 * state.volume[: len(state.time_s)]}
 
 
+def test_zero_vascular_gains_preserve_seeded_waveforms():
+    protocol = Protocol(duration_s=50, hold_intervals_s=((20, 15),))
+    hw = Hardware(sensors=("ecg", "bp", "ppg"), ectopic_rate_per_min=4)
+    default = simulate(protocol=protocol, hardware=hw, seed=71)
+    explicit = simulate(Physiology(baroreflex_gain_bpm_per_mmhg=0, symp_vasoconstriction_gain=0),
+                        protocol, hw, seed=71)
+    for key in ("ecg", "bp_mmhg", "bp_map_mmhg", "ppg"):
+        np.testing.assert_array_equal(explicit[key], default[key])
+    np.testing.assert_array_equal(explicit["state"].beats_s, default["state"].beats_s)
+    assert default["state"].map_mmhg is None and default["state"].vascular_tone is None
+
+
+@pytest.mark.parametrize("challenge", [
+    {"hold_intervals_s": ((40, 20),)},
+    {"inspired_co2_blocks_s": ((40, 20, 30),)},
+], ids=["breath-hold", "inhaled-co2"])
+def test_vasoconstriction_raises_pressure_and_damps_finger_pulses(challenge):
+    protocol = Protocol(duration_s=80, fs=100, **challenge)
+    hw = Hardware(sensors=("ecg", "bp", "ppg"), noise_level=0, bp_resp_dip_mmhg=0)
+    p = Physiology(rsa_amp_bpm=0, mayer_amp_bpm=0)
+    control = simulate(p, protocol, hw, seed=71)
+    active = simulate(p.with_updates(symp_vasoconstriction_gain=0.08), protocol, hw, seed=71)
+    state = active["state"]
+    t = state.time_s
+    pre, late = (33 <= t) & (t < 40), (54 <= t) & (t < 60)
+    assert state.paco2_mmhg[late].mean() > state.paco2_mmhg[pre].mean() + 2
+    assert state.vascular_tone[late].mean() > state.vascular_tone[pre].mean()
+    np.testing.assert_array_equal(active["bp_map_mmhg"], state.map_mmhg)
+    for key in ("bp_mmhg", "bp_map_mmhg"):
+        assert active[key][late].mean() > active[key][pre].mean() + 5
+    np.testing.assert_array_equal(state.beats_s, control["state"].beats_s)
+    # Pair complete finger pulses on identical ECG beats to isolate vascular effects.
+    for start, end in zip(state.beats_s[:-1], state.beats_s[1:]):
+        if 54 <= start < end <= 60:
+            inside = (t >= start) & (t < end)
+            pulse, reference = active["ppg"][inside], control["ppg"][inside]
+            assert np.ptp(pulse) < 0.9 * np.ptp(reference)
+            assert pulse.argmax() < reference.argmax()
+
+
+@pytest.mark.parametrize("stiffness", [0.8, 1.6])
+def test_delayed_baroreflex_slows_shared_beats_and_buffers_map(stiffness):
+    protocol = Protocol(duration_s=80, fs=100, hold_intervals_s=((40, 20),))
+    hw = Hardware(sensors=("ecg", "bp", "ppg"), ecg_fs=100, noise_level=0, bp_resp_dip_mmhg=0)
+    p = Physiology(arterial_stiffness=stiffness, rsa_amp_bpm=0, mayer_amp_bpm=0, symp_vasoconstriction_gain=0.08)
+    pressor = simulate(p, protocol, hw, seed=71)
+    gain = 1.0
+    active = simulate(p.with_updates(baroreflex_gain_bpm_per_mmhg=gain), protocol, hw, seed=71)
+    state = active["state"]
+    np.testing.assert_array_equal(state.vascular_tone, pressor["state"].vascular_tone)
+    t, pressure = state.time_s, active["bp_map_mmhg"]
+    late = (54 <= t) & (t < 60)
+    assert pressure[0] + 3 < pressure[late].mean() < pressor["bp_map_mmhg"][late].mean() - 3
+    # Independently recover the ECG clock from the arterial-line MAP.
+    delayed_map = np.interp(t - 1.75, t, pressure)
+    hr = p.heart_rate_bpm - gain * (delayed_map - pressure[0])
+    cycles = cumulative_trapezoid(hr / 60, t, initial=0)
+    expected_beats = np.interp(np.arange(0.5, cycles[-1], 1), cycles, t)
+    np.testing.assert_allclose(state.beats_s, expected_beats, atol=1e-9, rtol=0)
+    r_peaks = t[find_peaks(active["ecg"], height=0.5, distance=40)[0]]
+    np.testing.assert_allclose(r_peaks, state.beats_s, atol=0.01, rtol=0)
+    rr = np.diff(r_peaks[(54 <= r_peaks) & (r_peaks < 60)])
+    assert np.mean(60 / rr) < p.heart_rate_bpm - 3
+
+
 def test_typed_pipeline_selective_sensors_and_custom_registry():
     phys = Physiology.from_preset("quiet_rest", rate_bpm=15.0, vt_l=0.52)
     prot = Protocol(duration_s=45.0, fs=50.0)

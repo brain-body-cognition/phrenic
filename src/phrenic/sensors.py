@@ -125,9 +125,18 @@ def _cardiac_beats(
     ectopic_rate_per_min: float = 0.0,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Shared cardiac beat clock with breath-linked RSA and optional ~0.1 Hz Mayer waves."""
+    expansion, mayer, inst_hr = _cardiac_drive(time, volume, clock, vt, hr, rsa, mayer_amp_bpm, baseline_volume, rng)
+    return _beat_times(clock, inst_hr, rng, ectopic_rate_per_min), expansion, mayer
+
+
+def _cardiac_drive(time, volume, clock, vt, hr, rsa, mayer_amp_bpm, baseline_volume, rng):
     expansion = 2 * (np.interp(clock, time, volume) - baseline_volume) / vt - 1
     mayer = _mayer_wave(clock, rng) if (mayer_amp_bpm > 0.0 and rng is not None) else np.zeros_like(clock)
-    inst_hr = np.maximum(25.0, hr + rsa * np.clip(expansion, -1, 1) + mayer_amp_bpm * mayer)
+    return expansion, mayer, hr + rsa * np.clip(expansion, -1, 1) + mayer_amp_bpm * mayer
+
+
+def _beat_times(clock, inst_hr, rng, ectopic_rate_per_min):
+    inst_hr = np.maximum(25.0, inst_hr)
     cardiac_cycles = cumulative_trapezoid(inst_hr / 60, clock, initial=0)
     beats = np.interp(np.arange(0.5, cardiac_cycles[-1], 1), cardiac_cycles, clock)
     if not np.isfinite(ectopic_rate_per_min) or ectopic_rate_per_min < 0:
@@ -142,7 +151,7 @@ def _cardiac_beats(
                 beats[i] -= rng.uniform(.25, .40) * rr
                 i += 1
             i += 1
-    return beats, expansion, mayer
+    return beats
 
 
 def _ecg(
@@ -183,6 +192,7 @@ def _ppg(
     ppg_pwa_scale: float = 1.0,
     arterial_stiffness: float = 1.0,
     motion: np.ndarray | None = None,
+    vascular_tone: np.ndarray | None = None,
 ) -> np.ndarray:
     """Finger PPG pulse train with RSA, tunable RIAV/PWA, PTT jitter, RIIV and Mayer waves."""
     vol_mid = float(np.median(volume))
@@ -203,6 +213,12 @@ def _ppg(
     # Peripheral vasomotor tone modulates pulse height as well as transit time.
     vascular_gain = 0.05 * mayer_amp_bpm * mayer_beats
     pulse_amp = np.clip(1.0 - riav - vascular_gain, 0.30, 1.45)
+    if vascular_tone is not None:
+        # Reduced peripheral perfusion damps the finger pulse; increased
+        # vascular tension shortens transit relative to the subject's baseline.
+        resistance_ratio = 1 + np.interp(beats, clock, vascular_tone)
+        pulse_amp /= resistance_ratio
+        ptt_beats /= np.sqrt(resistance_ratio)
     ppg = (
         -0.08 * np.clip(expansion, -1.5, 1.5)
         - 0.05 * mayer_amp_bpm * mayer_ppg
@@ -646,6 +662,7 @@ def _synthesize_sensors(
             depth_drift=depth_drift, sigh_windows_s=sigh_windows,
             paco2_mmhg=gas["paco2_mmhg"] if "eeg" in extra_sensors else None,
             blink_onsets_s=shared_blinks,
+            map_mmhg=None,
         )
         out.update(render_sensors(state, Hardware(sensors=extra_sensors, noise_level=noise_level), rng))
     return out

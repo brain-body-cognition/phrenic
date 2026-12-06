@@ -25,16 +25,53 @@ _PULSE = PchipInterpolator(
 _PULSE_MEAN = _PULSE.integrate(0, 1)
 
 
-def bp_from_state(state: PhysiologicalState, hardware: Hardware,
-                  rng: np.random.Generator) -> dict[str, np.ndarray]:
-    """Render arterial pressure and interpolated beat envelopes, all in mmHg."""
-    t = _sensor_clock(state, getattr(hardware, "bp_fs_hz", 100.0))
+def _pressure_envelopes(hardware, stiffness, mayer_wave, expansion):
     sbp = getattr(hardware, "bp_sbp_mmhg", 119.0)
     dbp = getattr(hardware, "bp_dbp_mmhg", 61.0)
     mayer = getattr(hardware, "bp_mayer_mmhg", 0.67)
     dip = getattr(hardware, "bp_resp_dip_mmhg", 3.3)
     if not (0 < dbp < sbp < np.inf and 0 <= mayer < np.inf and 0 <= dip < np.inf):
         raise ValueError("Expected systolic > diastolic > 0 and nonnegative pressure amplitudes")
+    # bp_mayer_mmhg specifies SBP SD in the calibration band (0.07–0.13 Hz).
+    slow = (mayer / 0.67) * mayer_wave
+    diastolic_gain = (0.37 / 0.67 - _PULSE_MEAN) / (1 - _PULSE_MEAN)
+    systolic_dip = -0.57 * dip * expansion
+    pulse_pressure = (sbp - dbp) * (1 + 0.12 * max(0, stiffness - 1))
+    high = dbp + pulse_pressure + slow + systolic_dip
+    low = dbp + diastolic_gain * slow + 0.2 * systolic_dip
+    return high, low, dbp + _PULSE_MEAN * pulse_pressure
+
+
+def vascular_response(p, hw, fs, paco2, mayer, expansion, intrinsic_hr):
+    """Couple resistance, mean pressure and chronotropy on the gas-exchange clock."""
+    high, low, resting_map = _pressure_envelopes(hw, p.arterial_stiffness, mayer, expansion)
+    pulse_pressure = high - low
+    baseline_map = low + _PULSE_MEAN * pulse_pressure
+    # Four-second smooth-muscle recruitment, bounded at 50% excess resistance.
+    target = 0.5 * np.tanh(2 * p.symp_vasoconstriction_gain * np.maximum(paco2 - p.etco2_mmhg, 0))
+    decay = np.exp(-1 / (4 * fs))
+    tone = lfilter([1 - decay], [1, -decay], target)
+    mean_pressure = baseline_map + resting_map * tone
+    hr_change = np.zeros_like(mean_pressure)
+    if p.baroreflex_gain_bpm_per_mmhg:
+        delay = max(1, round(1.75 * fs))
+        flow_fraction = 0.0
+        # Windkessel runoff smooths the pressure effect of changing cardiac
+        # output. Stroke volume is held fixed for the reflex contribution.
+        relaxation = -np.expm1(-1 / (3 * fs))
+        for i in range(delay, len(tone)):
+            error = mean_pressure[i - delay] - resting_map
+            lower = max(-20.0, 25.0 - intrinsic_hr[i])
+            hr_change[i] = max(lower, min(20.0, -p.baroreflex_gain_bpm_per_mmhg * error))
+            mean_pressure[i] += resting_map * (1 + tone[i]) * flow_fraction
+            flow_fraction += relaxation * (hr_change[i] / p.heart_rate_bpm - flow_fraction)
+    return tone, mean_pressure, pulse_pressure, hr_change
+
+
+def bp_from_state(state: PhysiologicalState, hardware: Hardware,
+                  rng: np.random.Generator) -> dict[str, np.ndarray]:
+    """Render arterial pressure and interpolated beat envelopes, all in mmHg."""
+    t = _sensor_clock(state, getattr(hardware, "bp_fs_hz", 100.0))
 
     beats = state.beats_s
     rr = 60 / state.physiology.heart_rate_bpm
@@ -48,24 +85,26 @@ def bp_from_state(state: PhysiologicalState, hardware: Hardware,
     cycles = np.interp(t, anchors, np.arange(anchors.size))
     shape = _PULSE(cycles % 1) if beats.size else np.zeros_like(t)
 
-    # bp_mayer_mmhg specifies SBP SD in the calibration band (0.07–0.13 Hz).
-    # Roughly two-thirds of broadband driver RMS survives bandpass and beat sampling.
-    slow = (mayer / 0.67) * np.interp(anchors, state.ecg_time_s, state.mayer)
-    diastolic_gain = (0.37 / 0.67 - _PULSE_MEAN) / (1 - _PULSE_MEAN)
-    expansion = np.interp(anchors, state.ecg_time_s, state.expansion)
-    # Beat sampling misses part of the inspiratory extremum at resting HR.
-    systolic_dip = -0.57 * dip * expansion
-    pulse_pressure = (sbp - dbp) * (1 + 0.12 * max(0, state.physiology.arterial_stiffness - 1))
-    high = dbp + pulse_pressure + slow + systolic_dip
-    low = dbp + diastolic_gain * slow + 0.2 * systolic_dip
-    systolic = np.interp(t, anchors, high)
-    diastolic = np.interp(t, anchors, low)
+    if state.map_mmhg is None:
+        high, low, _ = _pressure_envelopes(
+            hardware, state.physiology.arterial_stiffness,
+            np.interp(anchors, state.ecg_time_s, state.mayer),
+            np.interp(anchors, state.ecg_time_s, state.expansion),
+        )
+        systolic = np.interp(t, anchors, high)
+        diastolic = np.interp(t, anchors, low)
+        mean_pressure = diastolic + (systolic - diastolic) * _PULSE_MEAN
+    else:
+        mean_pressure = np.interp(t, state.time_s, state.map_mmhg)
+        pulse_pressure = np.interp(t, anchors, np.interp(anchors, state.time_s, state.pulse_pressure_mmhg))
+        diastolic = mean_pressure - _PULSE_MEAN * pulse_pressure
+        systolic = diastolic + pulse_pressure
     pressure = diastolic + (systolic - diastolic) * shape
     pressure += rng.normal(0, 10 * getattr(hardware, "noise_level", 0.01), t.size)
     return {
         "bp_time_s": t, "bp_mmhg": pressure, "bp_sbp_mmhg": systolic,
         "bp_dbp_mmhg": diastolic,
-        "bp_map_mmhg": diastolic + (systolic - diastolic) * _PULSE_MEAN,
+        "bp_map_mmhg": mean_pressure,
     }
 
 

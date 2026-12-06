@@ -73,6 +73,11 @@ class Physiology:
     obstructive_period_s: float = 0.0
     obstructive_duration_s: float = 12.0
 
+    # Opt-in autonomic responses: HR fall per mmHg MAP rise, and fractional
+    # peripheral resistance rise per mmHg PaCO2 above the resting set point.
+    baroreflex_gain_bpm_per_mmhg: float = 0.0
+    symp_vasoconstriction_gain: float = 0.0
+
     @classmethod
     def from_preset(cls, preset: str = "quiet_rest", **overrides: float | None) -> Physiology:
         """Construct Physiology from a named preset plus optional keyword overrides."""
@@ -283,3 +288,7 @@ class PhysiologicalState:
     depth_drift: np.ndarray | None = None
     # Optional shared blink onset times (s) coordinating pupil and EOG/EEG renders.
     blink_onsets_s: np.ndarray | None = None
+    # Active vascular trajectories on time_s. Tone is fractional excess resistance.
+    vascular_tone: np.ndarray | None = None
+    map_mmhg: np.ndarray | None = None
+    pulse_pressure_mmhg: np.ndarray | None = None
