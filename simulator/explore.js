@@ -44,6 +44,10 @@
   function story() { return STORIES[st.story]; }
   function scenario() { return story().states[st.state]; }
   function montage() { return C.MONTAGES[st.story]; }
+  function hiddenKeys() {
+    if (st.story === "sleep" && st.state === "osa") return ["flow", "effort"];
+    return montage().hidden;
+  }
   function start() {
     var clipping = st.story === "mri" && st.state === "sighs";
     stream = new Live(C.liveParams(scenario()[1], { belt_clip_quantile: clipping ? 0.97 : null }));
@@ -92,7 +96,7 @@
       bedside: [airway, chest, heart],
       wearables: [heart, vagus, diaphragm]
     }[st.story];
-    if ((st.hidden && montage().hidden.indexOf("effort") >= 0) || (st.story === "sleep" && st.state === "osa")) pins.push(nerve);
+    if ((st.hidden && hiddenKeys().indexOf("effort") >= 0) || (st.story === "sleep" && st.state === "osa")) pins.push(nerve);
     App.stage.setCallouts(pins);
   }
   function syncUI() {
@@ -109,7 +113,7 @@
     $("exReveal").setAttribute("aria-pressed", String(st.hidden));
     $("exReveal").innerHTML = '<span aria-hidden="true">' + (st.hidden ? '−' : '＋') + '</span> ' + (st.hidden ? "Hide underlying physiology" : "Reveal hidden physiology");
     buildPlots($("exRecorded"), montage().keys, false);
-    buildPlots($("exHiddenPlots"), montage().hidden, true);
+    buildPlots($("exHiddenPlots"), hiddenKeys(), true);
     setCallouts();
   }
   function draw() {

@@ -157,9 +157,9 @@
   // Real-world recording sets, used unchanged by Explore and Lab.
   var MONTAGES = {
     pulmonary: { label: "Pulmonary / Asthma", short: "Pulmonary", keys: ["flow", "capno"], hidden: ["volume", "effort"] },
-    sleep: { label: "Sleep lab (PSG)", short: "Sleep PSG", keys: ["pressure", "therm", "bands"], hidden: ["effort"] },
-    mri: { label: "MRI scanner", short: "MRI scanner", keys: ["belt", "mri", "bold"], hidden: ["volume"] },
-    bedside: { label: "Bedside / Anaesthesia", short: "Bedside", keys: ["capno", "imped", "ecg"], hidden: ["flow"] },
+    sleep: { label: "Sleep lab (PSG)", short: "Sleep PSG", keys: ["pressure", "therm", "bands"], hidden: ["flow", "volume"] },
+    mri: { label: "MRI scanner", short: "MRI scanner", keys: ["belt", "mri", "bold"], hidden: ["flow", "volume"] },
+    bedside: { label: "Bedside / Anaesthesia", short: "Bedside", keys: ["capno", "imped", "ecg"], hidden: ["flow", "volume"] },
     wearables: { label: "Wearables / Ageing", short: "Wearables", keys: ["ecg", "ppg"], hidden: ["flow", "volume"] }
   };
 
