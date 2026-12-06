@@ -16,13 +16,14 @@
   <a href="https://brain-body-cognition.github.io/phrenic/docs/">Documentation</a> ·
   <a href="https://brain-body-cognition.github.io/phrenic/docs/model/">Model &amp; Calibration</a> ·
   <a href="https://brain-body-cognition.github.io/phrenic/docs/sbi-and-extensibility/">Custom Sensors &amp; Inference</a> ·
+  <a href="https://huggingface.co/datasets/brain-body-cognition/harp-public">HARP Archive</a> ·
   <a href="https://github.com/brain-body-cognition/neuroresp">neuroresp (Sister Package)</a>
 </p>
 
 ---
 
 > [!NOTE]
-> **Sister package (measuring and denoising real recordings):** `phrenic` models breathing forward, from the lungs and chest wall to the signals recorded by sensors. To extract breathing from real fMRI, MEG, ECG, belts, or spirometry and clean brain scans, see [**`neuroresp`**](https://github.com/brain-body-cognition/neuroresp) and its [**interactive respiratory motion explainer**](https://brain-body-cognition.github.io/neuroresp/explainers/respiratory-motion/).
+> [HARP](https://github.com/brain-body-cognition/harp) brings human respiratory recordings into a common format. [neuroresp](https://github.com/brain-body-cognition/neuroresp) recovers breathing from recordings and removes respiratory artefacts from fMRI. phrenic models how breathing generates sensor signals.
 
 `phrenic` is a Python package and browser simulator for modelling human breathing from the lungs and chest wall out to the signals captured by lab, wearable, and brain-imaging sensors.
 
@@ -133,7 +134,9 @@ Existing breathing simulators belong to separate worlds. Whole-body clinical eng
 
 ## Working with `neuroresp`
 
-`phrenic` is the sister package to [`neuroresp`](https://github.com/brain-body-cognition/neuroresp). Whereas `phrenic` runs forward from respiratory physiology to coupled sensor signals, `neuroresp` works backwards from recorded fMRI, MEG, ECG, belts, and airflow to recover breathing and clean brain scans. From a `phrenic simulate` run, use `flow.csv` with `neuroresp airflow`, the BIDS belt recordings with `neuroresp belt`, and `ecg.npz` with `neuroresp meg`.
+From a `phrenic simulate` run, use `flow.csv` with [`neuroresp airflow`](https://github.com/brain-body-cognition/neuroresp), the BIDS belt recordings with `neuroresp belt`, and `ecg.npz` with `neuroresp meg`. Explore the fMRI example in the [respiratory motion explainer](https://brain-body-cognition.github.io/neuroresp/explainers/respiratory-motion/).
+
+[HARP archive on Hugging Face](https://huggingface.co/datasets/brain-body-cognition/harp-public) · [Dataset adapters on GitHub](https://github.com/brain-body-cognition/harp)
 
 ## Documentation
 

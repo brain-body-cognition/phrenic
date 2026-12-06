@@ -8,5 +8,6 @@ Everything runs in pure NumPy and SciPy with no external binaries. You can use i
 - **[Custom Sensors & Inference](sbi-and-extensibility.md):** How to separate biology from recording hardware, plug in a new sensor, sample age-free or demographic priors, and infer hidden parameters from waveforms.
 - **[Tutorial: Lung mechanics and sensors](tutorials/lung-mechanics-and-sensors.md):** A worked Python notebook comparing analytic and mechanical breaths, parameter effects, bronchoconstriction loops, and real-airflow replay.
 - **[Interactive browser simulator](https://brain-body-cognition.github.io/phrenic/):** Live 3D anatomy, cutaway views, and coupled waveforms with nothing to install.
+- **[HARP archive](https://huggingface.co/datasets/brain-body-cognition/harp-public)** provides harmonised respiratory recordings. The [HARP repository](https://github.com/brain-body-cognition/harp) includes dataset adapters.
 - **[Sister package: `neuroresp`](https://github.com/brain-body-cognition/neuroresp):** Extract breathing from real fMRI, MEG, ECG, belts, and spirometry and remove respiratory artefacts from brain scans.
 
