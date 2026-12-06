@@ -196,7 +196,7 @@
       st.ci = p.ci === "1";
       if (p.disp === "monitors" || p.disp === "standard") st.disp = p.disp;
       App.stage.defaultView();
-      if (p.anat === "subject" || p.anat === "diagram" || p.anat === "jar") App.stage.setMode(p.anat);
+      App.stage.setMode(p.anat === "3d" || p.anat === "diagram" || p.anat === "jar" ? p.anat : "subject");
       select(id, state); lastTs = null;
     },
     deactivate: function () {},

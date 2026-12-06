@@ -69,7 +69,6 @@
       '<svg class="anat-subject" role="img" aria-label="Virtual subject with active sensors and translucent internal physiology"></svg>' +
       '<svg class="anat-leaders" aria-hidden="true"></svg>' +
       '<div class="anat-callouts"></div>' +
-      '<div class="anat-hint">Drag to rotate \u00b7 scroll to zoom \u00b7 double-click to reset</div>' +
       '<div class="anat-loading">Loading anatomy\u2026</div>';
     this.el = el;
     this.canvas = el.querySelector(".anat-gl");
@@ -77,7 +76,6 @@
     this.subjectSvg = el.querySelector(".anat-subject");
     this.leaderEl = el.querySelector(".anat-leaders");
     this.calloutEl = el.querySelector(".anat-callouts");
-    this.hint = el.querySelector(".anat-hint");
     this.loading = el.querySelector(".anat-loading");
     this.controls = document.createElement("div");
     this.controls.className = "stage-tools";
@@ -141,7 +139,6 @@
     this.canvas.style.display = gl ? "block" : "none";
     this.svg.style.display = (!gl && !sub) ? "block" : "none";
     this.subjectSvg.style.display = sub ? "block" : "none";
-    this.hint.style.display = gl ? "" : "none";
     var self = this;
     this.controls.querySelectorAll("[data-layer]").forEach(function (cb) { cb.checked = self.layers[cb.dataset.layer];
       cb.disabled = self.mode === "jar" || self.mode === "subject" || (self.mode === "diagram" && (cb.dataset.layer === "rightLung" || cb.dataset.layer === "fullLeftLung")); });
