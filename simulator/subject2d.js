@@ -8,7 +8,8 @@
  */
 (function (root) {
   "use strict";
-  var B = root.PhrenicBody2D, el = B.el, sm = B.smooth;
+  var B = root.PhrenicBody2D, T = root.PhrenicTheme, el = B.el, sm = B.smooth;
+  function tc(tone) { return T && tone ? T.on(tone, true) : "#cbd5e1"; }
   function clamp(x, lo, hi) { return Math.max(lo, Math.min(hi, x)); }
   function sc(ax, ay, sx, sy) { return "translate(" + ax + "," + ay + ") scale(" + sx.toFixed(4) + "," + sy.toFixed(4) + ") translate(" + (-ax) + "," + (-ay) + ")"; }
 
@@ -34,10 +35,10 @@
   function addCallouts(parent, specs) {
     var g = el("g", { class: "sub-labels" }, parent), map = {};
     specs.forEach(function (sp) {
-      var item = el("g", {}, g);
-      el("line", { x1: String(sp.x1), y1: String(sp.y1), x2: String(sp.x2), y2: String(sp.y2), stroke: "#cbd5e1", "stroke-width": "1", "stroke-opacity": "0.7" }, item);
-      el("circle", { cx: String(sp.x1), cy: String(sp.y1), r: "2.3", fill: "#fff" }, item);
-      var tx = el("text", { x: String(sp.x2 + (sp.anchor === "start" ? 4 : -4)), y: String(sp.y2 + 3.5), "text-anchor": sp.anchor, fill: "#e6edf5", "font-size": "11", "font-family": "IBM Plex Sans, system-ui, sans-serif", "font-weight": "500" }, item);
+      var item = el("g", {}, g), col = tc(sp.tone);
+      el("line", { x1: String(sp.x1), y1: String(sp.y1), x2: String(sp.x2), y2: String(sp.y2), stroke: col, "stroke-width": "1.2", "stroke-opacity": sp.tone ? "0.85" : "0.65" }, item);
+      el("circle", { cx: String(sp.x1), cy: String(sp.y1), r: "2.8", fill: sp.tone ? col : "#fff", stroke: "#0b1e33", "stroke-width": "0.8" }, item);
+      var tx = el("text", { x: String(sp.x2 + (sp.anchor === "start" ? 4 : -4)), y: String(sp.y2 + 3.5), "text-anchor": sp.anchor, fill: sp.tone ? col : "#dce6f0", "font-size": "11", "font-family": "IBM Plex Sans, system-ui, sans-serif", "font-weight": "600" }, item);
       tx.textContent = sp.text;
       if (sp.key) map[sp.key] = item;
     });
@@ -92,65 +93,65 @@
     el("rect", { x: "198", y: "100", width: "22", height: "16", rx: "3", fill: "#ffffff", stroke: "#007a70", "stroke-width": "1.4" }, sFlow);
     el("path", { d: "M220,108 C232,108 238,116 238,128 L238,162", fill: "none", stroke: "#e2e8f0", "stroke-width": "5", "stroke-linecap": "round" }, sFlow);
     var sNasal = el("g", {}, g);
-    el("path", { d: "M143,90 C148,101 166,103 175,100.5 L185,100.5 C194,103 212,101 217,90 M217,90 C226,106 212,138 186,150 M143,90 C134,106 148,138 174,150", fill: "none", stroke: "#e0f2fe", "stroke-width": "2", "stroke-linecap": "round" }, sNasal);
-    el("rect", { x: "174", y: "97", width: "12", height: "5", rx: "2", fill: "#38bdf8", stroke: "#fff", "stroke-width": "0.8" }, sNasal);
+    el("path", { d: "M143,90 C148,101 166,103 175,100.5 L185,100.5 C194,103 212,101 217,90 M217,90 C226,106 212,138 186,150 M143,90 C134,106 148,138 174,150", fill: "none", stroke: "#a8efe7", "stroke-width": "2", "stroke-linecap": "round" }, sNasal);
+    el("rect", { x: "174", y: "97", width: "12", height: "5", rx: "2", fill: tc("air"), stroke: "#fff", "stroke-width": "0.8" }, sNasal);
     var sTherm = el("g", {}, g);
-    el("rect", { x: "175", y: "101", width: "10", height: "6", rx: "2", fill: "#14b8a6", stroke: "#fff", "stroke-width": "0.9" }, sTherm);
+    el("rect", { x: "175", y: "101", width: "10", height: "6", rx: "2", fill: "#56b8ae", stroke: "#fff", "stroke-width": "0.9" }, sTherm);
     el("path", { d: "M180,107 L180,116 C182,138 196,156 204,168", fill: "none", stroke: "#5eead4", "stroke-width": "1.3" }, sTherm);
     var sCapno = el("g", {}, g);
-    el("path", { d: "M183,99 C200,102 214,104 220,118 L228,176", fill: "none", stroke: "#f5d142", "stroke-width": "1.8", "stroke-dasharray": "5,2" }, sCapno);
-    el("circle", { cx: "183", cy: "99", r: "3", fill: "#f5d142", stroke: "#0b1e33", "stroke-width": "0.8" }, sCapno);
+    el("path", { d: "M183,99 C200,102 214,104 220,118 L228,176", fill: "none", stroke: tc("co2"), "stroke-width": "2", "stroke-dasharray": "5,2" }, sCapno);
+    el("circle", { cx: "183", cy: "99", r: "3.2", fill: tc("co2"), stroke: "#0b1e33", "stroke-width": "0.8" }, sCapno);
     var sBands = el("g", {}, g), ripChest = el("g", {}, sBands), ripAbd = el("g", {}, sBands);
-    el("rect", { x: "110", y: "216", width: "140", height: "14", rx: "3", fill: "#1d4ed8", "fill-opacity": "0.82", stroke: "#93c5fd", "stroke-width": "1.2" }, ripChest);
-    el("rect", { x: "170", y: "214", width: "20", height: "18", rx: "3", fill: "#1e293b", stroke: "#93c5fd", "stroke-width": "1.1" }, ripChest);
-    el("rect", { x: "120", y: "300", width: "120", height: "14", rx: "3", fill: "#0284c7", "fill-opacity": "0.82", stroke: "#bae6fd", "stroke-width": "1.2" }, ripAbd);
-    el("rect", { x: "170", y: "298", width: "20", height: "18", rx: "3", fill: "#1e293b", stroke: "#bae6fd", "stroke-width": "1.1" }, ripAbd);
+    el("rect", { x: "110", y: "216", width: "140", height: "14", rx: "3", fill: "#2b5d8a", "fill-opacity": "0.88", stroke: tc("belt"), "stroke-width": "1.3" }, ripChest);
+    el("rect", { x: "170", y: "214", width: "20", height: "18", rx: "3", fill: "#1e293b", stroke: tc("belt"), "stroke-width": "1.1" }, ripChest);
+    el("rect", { x: "120", y: "300", width: "120", height: "14", rx: "3", fill: "#2b5d8a", "fill-opacity": "0.78", stroke: tc("belt"), "stroke-width": "1.3" }, ripAbd);
+    el("rect", { x: "170", y: "298", width: "20", height: "18", rx: "3", fill: "#1e293b", stroke: tc("belt"), "stroke-width": "1.1" }, ripAbd);
     var sBelt = el("g", {}, g);
-    st.beltRect = el("rect", { x: "113", y: "266", width: "134", height: "16", rx: "5", fill: "#cbd5e1", "fill-opacity": "0.88", stroke: "#38bdf8", "stroke-width": "1.5" }, sBelt);
+    st.beltRect = el("rect", { x: "113", y: "266", width: "134", height: "16", rx: "5", fill: "#cbd5e1", "fill-opacity": "0.88", stroke: tc("belt"), "stroke-width": "1.6" }, sBelt);
     corrugate(sBelt, 122, 240, 267, 281, 9);
-    el("rect", { x: "170", y: "263", width: "20", height: "22", rx: "3", fill: "#334155", stroke: "#38bdf8", "stroke-width": "1.2" }, sBelt);
-    el("path", { d: "M247,274 C285,274 298,290 298,320 L298,440", fill: "none", stroke: "#94a3b8", "stroke-width": "3.4", "stroke-linecap": "round" }, sBelt);
+    el("rect", { x: "170", y: "263", width: "20", height: "22", rx: "3", fill: "#1e3a5f", stroke: tc("belt"), "stroke-width": "1.3" }, sBelt);
+    el("path", { d: "M247,274 C285,274 298,290 298,320 L298,440", fill: "none", stroke: tc("belt"), "stroke-width": "3.2", "stroke-opacity": "0.8", "stroke-linecap": "round" }, sBelt);
     var sEcg = el("g", {}, g);
-    [[130, 178, "#ef4444"], [230, 178, "#facc15"], [222, 318, "#22c55e"]].forEach(function (pt) {
-      el("path", { d: "M" + pt[0] + "," + pt[1] + " Q180,330 180,380", fill: "none", stroke: "#cbd5e1", "stroke-width": "1.1", opacity: "0.6" }, sEcg);
-      el("circle", { cx: String(pt[0]), cy: String(pt[1]), r: "7", fill: "#f8fafc", stroke: "#94a3b8", "stroke-width": "1" }, sEcg);
-      el("circle", { cx: String(pt[0]), cy: String(pt[1]), r: "3", fill: pt[2] }, sEcg);
+    [[130, 178], [230, 178], [222, 318]].forEach(function (pt) {
+      el("path", { d: "M" + pt[0] + "," + pt[1] + " Q180,330 180,380", fill: "none", stroke: tc("heart"), "stroke-width": "1.2", opacity: "0.7" }, sEcg);
+      el("circle", { cx: String(pt[0]), cy: String(pt[1]), r: "7", fill: "#f8fafc", stroke: tc("heart"), "stroke-width": "1.4" }, sEcg);
+      el("circle", { cx: String(pt[0]), cy: String(pt[1]), r: "3.2", fill: tc("heart") }, sEcg);
     });
     var sImp = el("g", {}, g);
     [[114, 248], [246, 248]].forEach(function (pt) {
-      el("rect", { x: String(pt[0] - 6), y: String(pt[1] - 12), width: "12", height: "24", rx: "4", fill: "#e2e8f0", stroke: "#64748b", "stroke-width": "1.1" }, sImp);
-      el("circle", { cx: String(pt[0]), cy: String(pt[1]), r: "2.5", fill: "#0284c7" }, sImp);
+      el("rect", { x: String(pt[0] - 6), y: String(pt[1] - 12), width: "12", height: "24", rx: "4", fill: "#e2e8f0", stroke: tc("belt"), "stroke-width": "1.5" }, sImp);
+      el("circle", { cx: String(pt[0]), cy: String(pt[1]), r: "3", fill: "#2b5d8a" }, sImp);
     });
     var sPpg = el("g", {}, g);
-    el("rect", { x: "246", y: "405", width: "19", height: "27", rx: "6", fill: "#f8fafc", stroke: "#1e3a5f", "stroke-width": "1.5" }, sPpg);
-    el("path", { d: "M255.5,432 L255.5,446", stroke: "#94a3b8", "stroke-width": "2.4" }, sPpg);
-    st.ppgLed = el("circle", { cx: "255.5", cy: "418", r: "4", fill: "#ff3b30" }, sPpg);
+    el("rect", { x: "246", y: "405", width: "19", height: "27", rx: "6", fill: "#f8fafc", stroke: tc("heart"), "stroke-width": "1.6" }, sPpg);
+    el("path", { d: "M255.5,432 L255.5,446", stroke: tc("heart"), "stroke-width": "2.2", "stroke-opacity": "0.75" }, sPpg);
+    st.ppgLed = el("circle", { cx: "255.5", cy: "418", r: "4.2", fill: tc("heart") }, sPpg);
     var sMegCoils = el("g", {}, g);
     [[180, 54], [160, 60], [200, 60]].forEach(function (pt) { el("circle", { cx: String(pt[0]), cy: String(pt[1]), r: "3.4", fill: "#38bdf8", stroke: "#fff", "stroke-width": "1" }, sMegCoils); });
 
     var specs = [
       { key: "meg", x1: 126, y1: 96, x2: 70, y2: 60, text: "MEG dewar", anchor: "end" },
-      { key: "mri", x1: 264, y1: 61, x2: 284, y2: 40, text: "MRI bore / B\u2080", anchor: "start" },
-      { key: "nasal", x1: 216, y1: 92, x2: 268, y2: 74, text: "Nasal cannula", anchor: "start" },
-      { key: "flow", x1: 220, y1: 106, x2: 268, y2: 96, text: "Spirometer", anchor: "start" },
-      { key: "therm", x1: 185, y1: 104, x2: 268, y2: 118, text: "Thermistor", anchor: "start" },
-      { key: "capno", x1: 222, y1: 132, x2: 268, y2: 140, text: variant === "bedside" ? "Nasal CO\u2082 line" : "CO\u2082 line", anchor: "start" },
-      { key: "ecg", x1: 230, y1: 178, x2: 268, y2: 170, text: "3-lead ECG", anchor: "start" },
-      { key: "ppg", x1: 265, y1: 418, x2: 284, y2: 402, text: variant === "lab" ? "PPG" : "Finger PPG", anchor: "start" },
-      { key: "effort", x1: 167, y1: 168, x2: 70, y2: 150, text: "Phrenic drive", anchor: "end" },
-      { key: "bands", x1: 110, y1: 223, x2: 70, y2: 210, text: "RIP bands", anchor: "end" },
-      { key: "imped", x1: 112, y1: 250, x2: 70, y2: 242, text: "Impedance", anchor: "end" },
-      { key: "belt", x1: 113, y1: 274, x2: 70, y2: 274, text: "MRI belt", anchor: "end" }
+      { key: "mri", x1: 264, y1: 61, x2: 284, y2: 40, text: "MRI bore / B\u2080", anchor: "start", tone: "air" },
+      { key: "nasal", x1: 216, y1: 92, x2: 268, y2: 74, text: "Nasal cannula", anchor: "start", tone: "air" },
+      { key: "flow", x1: 220, y1: 106, x2: 268, y2: 96, text: "Spirometer", anchor: "start", tone: "air" },
+      { key: "therm", x1: 185, y1: 104, x2: 268, y2: 118, text: "Thermistor", anchor: "start", tone: "air" },
+      { key: "capno", x1: 222, y1: 132, x2: 268, y2: 140, text: variant === "bedside" ? "Nasal CO\u2082 line" : "CO\u2082 line", anchor: "start", tone: "co2" },
+      { key: "ecg", x1: 230, y1: 178, x2: 268, y2: 170, text: "3-lead ECG", anchor: "start", tone: "heart" },
+      { key: "ppg", x1: 265, y1: 418, x2: 284, y2: 402, text: variant === "lab" ? "PPG" : "Finger PPG", anchor: "start", tone: "heart" },
+      { key: "effort", x1: 167, y1: 168, x2: 70, y2: 150, text: "Phrenic drive", anchor: "end", tone: "drive" },
+      { key: "bands", x1: 110, y1: 223, x2: 70, y2: 210, text: "RIP bands", anchor: "end", tone: "belt" },
+      { key: "imped", x1: 112, y1: 250, x2: 70, y2: 242, text: "Impedance", anchor: "end", tone: "belt" },
+      { key: "belt", x1: 113, y1: 274, x2: 70, y2: 274, text: "MRI belt", anchor: "end", tone: "belt" }
     ];
     if (variant === "wearables") {
       var watch = el("g", {}, g);
-      el("rect", { x: "112", y: "236", width: "136", height: "11", rx: "3", fill: "#1e293b", "fill-opacity": "0.9", stroke: "#94a3b8", "stroke-width": "1.1" }, watch);
-      el("rect", { x: "166", y: "232", width: "28", height: "19", rx: "5", fill: "#334155", stroke: "#e85d56", "stroke-width": "1.3" }, watch);
-      el("rect", { x: "246", y: "357", width: "28", height: "10", rx: "3", fill: "#1e293b", stroke: "#94a3b8", "stroke-width": "1.1" }, watch);
-      el("rect", { x: "250", y: "351", width: "20", height: "22", rx: "5", fill: "#0f172a", stroke: "#01cfba", "stroke-width": "1.3" }, watch);
-      st.watchLed = el("circle", { cx: "260", cy: "362", r: "3", fill: "#22c55e" }, watch);
-      specs.push({ x1: 112, y1: 241, x2: 70, y2: 226, text: "ECG chest strap", anchor: "end" });
-      specs.push({ x1: 274, y1: 362, x2: 290, y2: 346, text: "Smartwatch", anchor: "start" });
+      el("rect", { x: "112", y: "236", width: "136", height: "11", rx: "3", fill: "#1e293b", "fill-opacity": "0.9", stroke: tc("heart"), "stroke-width": "1.2" }, watch);
+      el("rect", { x: "166", y: "232", width: "28", height: "19", rx: "5", fill: "#334155", stroke: tc("heart"), "stroke-width": "1.5" }, watch);
+      el("rect", { x: "246", y: "357", width: "28", height: "10", rx: "3", fill: "#1e293b", stroke: tc("heart"), "stroke-width": "1.1" }, watch);
+      el("rect", { x: "250", y: "351", width: "20", height: "22", rx: "5", fill: "#0f172a", stroke: tc("heart"), "stroke-width": "1.4" }, watch);
+      st.watchLed = el("circle", { cx: "260", cy: "362", r: "3", fill: tc("heart") }, watch);
+      specs.push({ x1: 112, y1: 241, x2: 70, y2: 226, text: "ECG chest strap", anchor: "end", tone: "heart" });
+      specs.push({ x1: 274, y1: 362, x2: 290, y2: 346, text: "Smartwatch", anchor: "start", tone: "heart" });
     }
     var c = addCallouts(g, specs);
     st.labelsG = c.g; st.labelEls = c.map;
@@ -205,17 +206,17 @@
     [0.96, 1.0, 1.04].forEach(function (x) { el("line", { x1: String(x), y1: "0.63", x2: String(x), y2: "0.81", stroke: "#94a3b8", "stroke-width": "1" }, dev); });
     B.glassLimb(fig, B.limb([[-0.04, 1.48], [0.03, 2.6], [0.8, 1.98], [0.93, 1.8]], [0.165, 0.11, 0.085, 0.1]));
     var a = P(1.26, 0.72);
-    el("path", { d: "M195,66 C240,56 300,80 300,140 L300,383", fill: "none", stroke: "#f5d142", "stroke-width": "2", "stroke-dasharray": "5,2" }, svg);
+    el("path", { d: "M195,66 C240,56 300,80 300,140 L300,383", fill: "none", stroke: tc("co2"), "stroke-width": "2", "stroke-dasharray": "5,2" }, svg);
     st.flowArrow = el("line", { x1: String(a[0]), y1: String(a[1]), x2: String(a[0] + 46), y2: String(a[1]), stroke: "#5eead4", "stroke-width": "2.6", "marker-end": "url(#subFlowArr)" }, svg);
     st.flowX = [a[0], a[0] + 46];
     var n = P(0.53, 0.56), pt = P(1.0, 0.6), ph = P(0.03, 1.62), lu = P(-0.22, 2.0), di = P(-0.2, 2.5);
     var c = addCallouts(svg, [
-      { x1: n[0], y1: n[1], x2: 208, y2: 24, text: "Nose clip", anchor: "start" },
-      { x1: pt[0], y1: pt[1], x2: 238, y2: 42, text: "Pneumotach", anchor: "start" },
-      { x1: 300, y1: 196, x2: 292, y2: 226, text: "Sidestream CO\u2082", anchor: "end" },
-      { x1: ph[0], y1: ph[1], x2: 74, y2: 118, text: "Phrenic nerve", anchor: "end" },
-      { x1: lu[0], y1: lu[1], x2: 74, y2: 156, text: "Lung", anchor: "end" },
-      { x1: di[0], y1: di[1], x2: 74, y2: 196, text: "Diaphragm", anchor: "end" }
+      { x1: n[0], y1: n[1], x2: 208, y2: 24, text: "Nose clip", anchor: "start", tone: "air" },
+      { x1: pt[0], y1: pt[1], x2: 238, y2: 42, text: "Pneumotach", anchor: "start", tone: "air" },
+      { x1: 300, y1: 196, x2: 292, y2: 226, text: "Sidestream CO\u2082", anchor: "end", tone: "co2" },
+      { x1: ph[0], y1: ph[1], x2: 74, y2: 118, text: "Phrenic nerve", anchor: "end", tone: "drive" },
+      { x1: lu[0], y1: lu[1], x2: 74, y2: 156, text: "Lung", anchor: "end", tone: "air" },
+      { x1: di[0], y1: di[1], x2: 74, y2: 196, text: "Diaphragm", anchor: "end", tone: "drive" }
     ]);
     st.labelsG = c.g;
     return finish(st);
@@ -231,24 +232,24 @@
     el("path", { d: "M286,227 C288,192 302,160 334,156 L470,154 L470,227 Z", fill: "#27496b", "fill-opacity": "0.82", stroke: "#4f7aa3", "stroke-width": "1.2" }, svg);
     el("path", { d: "M318,172 C360,166 420,166 470,166", fill: "none", stroke: "#7fa6cc", "stroke-width": "1", "stroke-opacity": "0.45" }, svg);
     var sen = el("g", {}, fig);
-    el("path", { d: sm([[0.47, 0.63], [0.3, 0.66], [0.1, 0.6], [-0.05, 0.52], [-0.13, 0.57], [-0.2, 0.72], [-0.38, 0.8]], false), fill: "none", stroke: "#e0f2fe", "stroke-width": "2", "stroke-linecap": "round" }, sen);
-    el("rect", { x: "0.44", y: "0.6", width: "0.07", height: "0.04", rx: "0.01", fill: "#38bdf8", stroke: "#fff", "stroke-width": "0.8" }, sen);
+    el("path", { d: sm([[0.47, 0.63], [0.3, 0.66], [0.1, 0.6], [-0.05, 0.52], [-0.13, 0.57], [-0.2, 0.72], [-0.38, 0.8]], false), fill: "none", stroke: "#a8efe7", "stroke-width": "2", "stroke-linecap": "round" }, sen);
+    el("rect", { x: "0.44", y: "0.6", width: "0.07", height: "0.04", rx: "0.01", fill: tc("air"), stroke: "#fff", "stroke-width": "0.8" }, sen);
     el("path", { d: sm([[0.48, 0.69], [0.4, 0.8], [0.3, 0.95], [0.1, 1.15]], false), fill: "none", stroke: "#5eead4", "stroke-width": "1.2" }, sen);
-    el("rect", { x: "0.455", y: "0.655", width: "0.06", height: "0.04", rx: "0.01", fill: "#14b8a6", stroke: "#fff", "stroke-width": "0.8" }, sen);
-    var ripChest = band(fig, 1.84, -0.42, 0.56, "#1d4ed8", "#93c5fd"), ripAbd = band(fig, 2.86, -0.36, 0.52, "#0284c7", "#bae6fd");
+    el("rect", { x: "0.455", y: "0.655", width: "0.06", height: "0.04", rx: "0.01", fill: "#56b8ae", stroke: "#fff", "stroke-width": "0.8" }, sen);
+    var ripChest = band(fig, 1.84, -0.42, 0.56, "#2b5d8a", tc("belt")), ripAbd = band(fig, 2.86, -0.36, 0.52, "#2b5d8a", tc("belt"));
     st.rips = [
       { el: ripChest, fn: function (rc) { return sc(-0.42, 0, 1 + 0.06 * rc / 0.89, 1); } },
       { el: ripAbd, fn: function (rc, ab) { return sc(-0.36, 0, 1 + 0.09 * ab / 0.8, 1); } }
     ];
     var nc = P(0.47, 0.62), th = P(0.5, 0.68), rt = P(0.52, 1.92), ra = P(0.5, 2.94), ow = P(0.035, 0.82), ph = P(0.0, 1.4), di = P(0.08, 2.3);
     var c = addCallouts(svg, [
-      { x1: nc[0], y1: nc[1], x2: 20, y2: 84, text: "Nasal cannula", anchor: "start" },
-      { x1: th[0], y1: th[1], x2: 96, y2: 112, text: "Thermistor", anchor: "start" },
-      { x1: rt[0], y1: rt[1], x2: 188, y2: 76, text: "Thorax RIP", anchor: "start" },
-      { x1: ra[0], y1: ra[1], x2: 270, y2: 104, text: "Abdomen RIP", anchor: "start" },
-      { x1: ow[0], y1: ow[1], x2: 30, y2: 300, text: "Upper airway", anchor: "start" },
-      { x1: ph[0], y1: ph[1], x2: 130, y2: 318, text: "Phrenic nerve", anchor: "start" },
-      { x1: di[0], y1: di[1], x2: 232, y2: 300, text: "Diaphragm", anchor: "start" }
+      { x1: nc[0], y1: nc[1], x2: 20, y2: 84, text: "Nasal cannula", anchor: "start", tone: "air" },
+      { x1: th[0], y1: th[1], x2: 96, y2: 112, text: "Thermistor", anchor: "start", tone: "air" },
+      { x1: rt[0], y1: rt[1], x2: 188, y2: 76, text: "Thorax RIP", anchor: "start", tone: "belt" },
+      { x1: ra[0], y1: ra[1], x2: 270, y2: 104, text: "Abdomen RIP", anchor: "start", tone: "belt" },
+      { x1: ow[0], y1: ow[1], x2: 30, y2: 300, text: "Upper airway", anchor: "start", tone: "air" },
+      { x1: ph[0], y1: ph[1], x2: 130, y2: 318, text: "Phrenic nerve", anchor: "start", tone: "drive" },
+      { x1: di[0], y1: di[1], x2: 232, y2: 300, text: "Diaphragm", anchor: "start", tone: "drive" }
     ]);
     st.labelsG = c.g;
     return finish(st);
@@ -268,7 +269,7 @@
     var fig = profileBody(st, svg, false, { brainOpacity: "0.42" });
     B.glassLimb(fig, B.limb(B.ARM_SIDE.sk, B.ARM_SIDE.w));
     var belt = el("g", {}, fig);
-    st.beltRect = el("rect", { x: "-0.4", y: "2.55", width: "0.9", height: "0.2", rx: "0.03", fill: "#cbd5e1", "fill-opacity": "0.9", stroke: "#38bdf8", "stroke-width": "1.6" }, belt);
+    st.beltRect = el("rect", { x: "-0.4", y: "2.55", width: "0.9", height: "0.2", rx: "0.03", fill: "#cbd5e1", "fill-opacity": "0.9", stroke: tc("belt"), "stroke-width": "1.6" }, belt);
     for (var x = -0.34; x <= 0.45; x += 0.08) el("line", { x1: String(x), y1: "2.565", x2: String(x), y2: "2.735", stroke: "#64748b", "stroke-width": "1.1" }, belt);
     st.rips = [{ el: belt, fn: function (rc, ab) { return sc(-0.4, 0, 1 + 0.07 * (rc + ab) / 1.8, 1); } }];
     var coil = el("g", {}, svg);
@@ -281,10 +282,10 @@
     var bt = P(0.47, 2.65);
     var c = addCallouts(svg, [
       { x1: 236, y1: 64, x2: 272, y2: 26, text: "Magnet (cut away)", anchor: "start" },
-      { x1: 240, y1: 134, x2: 272, y2: 60, text: "B\u2080 along the bore", anchor: "start" },
-      { x1: 124, y1: 136, x2: 272, y2: 94, text: "Chest-to-head \u0394B\u2080", anchor: "start" },
-      { x1: bt[0], y1: bt[1], x2: 272, y2: 132, text: "Pneumatic belt", anchor: "start" },
-      { x1: 30, y1: 156, x2: 8, y2: 22, text: "Head coil \u00b7 BOLD", anchor: "start" }
+      { x1: 240, y1: 134, x2: 272, y2: 60, text: "B\u2080 along the bore", anchor: "start", tone: "air" },
+      { x1: 124, y1: 136, x2: 272, y2: 94, text: "Chest-to-head \u0394B\u2080", anchor: "start", tone: "air" },
+      { x1: bt[0], y1: bt[1], x2: 272, y2: 132, text: "Pneumatic belt", anchor: "start", tone: "belt" },
+      { x1: 30, y1: 156, x2: 8, y2: 22, text: "Head coil \u00b7 BOLD", anchor: "start", tone: "co2" }
     ]);
     st.labelsG = c.g;
     return finish(st);
@@ -337,7 +338,7 @@
     });
     if (st.oro) { st.oro.setAttribute("stroke", f.closed ? "#f06438" : "#7dd3fc"); st.oro.setAttribute("stroke-width", f.closed ? "2" : "4"); }
     if (st.rips) st.rips.forEach(function (r) { r.el.setAttribute("transform", r.fn(rc, ab)); });
-    if (st.beltRect) { st.beltRect.setAttribute("stroke", f.clipped ? "#f06438" : "#38bdf8"); st.beltRect.setAttribute("stroke-width", f.clipped ? "2.8" : "1.6"); }
+    if (st.beltRect) { st.beltRect.setAttribute("stroke", f.clipped ? tc("alt") : tc("belt")); st.beltRect.setAttribute("stroke-width", f.clipped ? "2.8" : "1.6"); }
     if (st.ppgLed) st.ppgLed.setAttribute("opacity", (0.4 + 0.6 * fl).toFixed(2));
     if (st.watchLed) st.watchLed.setAttribute("opacity", (0.35 + 0.65 * fl).toFixed(2));
     if (st.b0Group) st.b0Group.setAttribute("transform", "translate(0," + (-7 * clamp(f.vol || 0, 0, 1.2)).toFixed(2) + ")");
