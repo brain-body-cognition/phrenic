@@ -1,4 +1,5 @@
 import ast
+import json
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -7,7 +8,17 @@ import numpy as np
 import pytest
 from scipy.signal import butter, hilbert, sosfiltfilt, welch
 
-from phrenic import Hardware, Physiology, Protocol, simulate
+from phrenic import (
+    EVIDENCE_TIERS,
+    SENSOR_REGISTRY,
+    SENSOR_SPECS,
+    Hardware,
+    Physiology,
+    Protocol,
+    simulate,
+    simulate_respiration,
+)
+from phrenic.cli import main
 from phrenic.neuro_autonomic import eda_from_state, eeg_from_state, resp_emg_from_state
 
 
@@ -137,11 +148,13 @@ def test_blinks_synchronised_across_eog_and_scalp(state):
 def test_nasal_pac_and_oral_null(state):
     oral = replace(state, physiology=replace(state.physiology, oral_leak_frac=1))
     base = render(eeg_from_state, state)
-    nasal = render(eeg_from_state, state, eeg_nasal_pac_depth=0.6)
-    bypass = render(eeg_from_state, oral, eeg_nasal_pac_depth=0.6)
+    nasal = render(eeg_from_state, state, eeg_nasal_pac_depth=0.6, ieeg_nasal_pac_depth=0.35)
+    bypass = render(eeg_from_state, oral, eeg_nasal_pac_depth=0.6, ieeg_nasal_pac_depth=0.35)
     null = render(eeg_from_state, state, ieeg_nasal_pac_depth=0)
-    np.testing.assert_array_equal(base["eeg_uv"], null["eeg_uv"])
+    # Both scalp and limbic iEEG default to a strict zero-coupling null.
+    assert Hardware().ieeg_nasal_pac_depth == 0.0
     for key in ("eeg_uv", "ieeg_uv"):
+        np.testing.assert_array_equal(base[key], null[key])
         np.testing.assert_array_equal(bypass[key], null[key])
 
     # Compare observed band envelopes in high-inflow and expiratory samples.
@@ -153,6 +166,56 @@ def test_nasal_pac_and_oral_null(state):
         unmod = np.abs(hilbert(sosfiltfilt(sos, null[key])))
         assert mod[flow > 0.3].mean() > 1.15 * unmod[flow > 0.3].mean()
         assert mod[flow < -0.2].mean() < 0.9 * unmod[flow < -0.2].mean()
+
+
+def test_shared_blinks_align_pupil_and_eog():
+    joint = simulate(
+        Physiology(rate_sd_bpm=0, vt_cv=0),
+        Protocol(duration_s=90, fs=50),
+        Hardware(sensors=("pupil", "eeg"), pupil_blink_rate_per_min=15.0),
+        seed=11,
+    )
+    mask = joint["pupil_blink_mask"]
+    t_p, t_e, eog = joint["pupil_time_s"], joint["eeg_time_s"], joint["eog_uv"]
+    edges = np.flatnonzero(np.diff(mask, prepend=False, append=False))
+    starts, stops = edges[::2], edges[1::2]
+    assert len(starts) >= 8
+    # Every pupil closed-lid blink window coincides with a strong EOG blink deflection.
+    for s_idx, e_idx in zip(starts, stops):
+        mid_s = 0.5 * (t_p[s_idx] + t_p[e_idx - 1])
+        win = (t_e >= mid_s - 0.15) & (t_e <= mid_s + 0.15)
+        assert float(np.max(eog[win])) > 30.0
+
+    # Convenience API shares blinks too while leaving core sensors unaffected.
+    quick = simulate_respiration(duration_s=60, preset="quiet_rest", pupil=True, eeg=True, seed=3)
+    q_edges = np.flatnonzero(np.diff(quick["pupil_blink_mask"], prepend=False, append=False))
+    assert len(q_edges[::2]) >= 4
+    for s_idx, e_idx in zip(q_edges[::2], q_edges[1::2]):
+        mid_s = 0.5 * (quick["pupil_time_s"][s_idx] + quick["pupil_time_s"][e_idx - 1])
+        win = (quick["eeg_time_s"] >= mid_s - 0.15) & (quick["eeg_time_s"] <= mid_s + 0.15)
+        assert float(np.max(quick["eog_uv"][win])) > 30.0
+
+
+def test_sensor_specs_and_cli_metadata(tmp_path):
+    assert set(SENSOR_SPECS) == set(SENSOR_REGISTRY)
+    for name, spec in SENSOR_SPECS.items():
+        assert spec.name == name
+        assert spec.evidence_tier in EVIDENCE_TIERS
+        assert spec.calibration_setting and spec.known_limits
+
+    sim = simulate(Physiology(), Protocol(duration_s=20, fs=50), Hardware(sensors=("airway", "bp", "mri_b0")), seed=1)
+    assert set(sim["sensor_metadata"]) == {"airway", "bp", "mri_b0"}
+    assert sim["sensor_metadata"]["airway"]["evidence_tier"] == "waveform_checked"
+    assert sim["sensor_metadata"]["bp"]["evidence_tier"] == "summary_calibrated"
+    assert sim["sensor_metadata"]["mri_b0"]["evidence_tier"] == "illustrative"
+
+    assert main(["simulate", "--preset", "quiet_rest", "--duration-s", "20", "--bp", "--eeg",
+                 "--out", str(tmp_path), "--no-plot"]) == 0
+    meta = json.loads((tmp_path / "metadata.json").read_text())
+    assert "sensors" in meta
+    assert {"airway", "rip", "capnogram", "bp", "eeg"} <= set(meta["sensors"])
+    assert "spo2" not in meta["sensors"]
+    assert meta["sensors"]["bp"]["evidence_tier"] == "summary_calibrated"
 
 
 def test_alpha_slows_during_hypercapnic_hold(state):

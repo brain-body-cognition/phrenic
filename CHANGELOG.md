@@ -2,6 +2,18 @@
 
 All notable changes to `phrenic` are documented in this file.
 
+## [0.5.1] - 2026-12-06
+
+### Added
+
+- **Per-sensor evidence tiers and provenance metadata (`src/phrenic/registry.py`):** Added `SensorSpec`, `SENSOR_SPECS`, `EVIDENCE_TIERS` (`waveform_checked`, `summary_calibrated`, `literature_mechanistic`, `illustrative`), and `sensor_metadata()` covering all 19 registered sensors. Every `simulate()` call now returns `sensor_metadata`, and `phrenic simulate` writes rendered sensor provenance into `metadata.json["sensors"]`.
+- **Shared blink timing across pupil and EOG/EEG:** Rendering `"pupil"` and `"eeg"` together through `simulate()` or `simulate_respiration(..., pupil=True, eeg=True)` now shares one Poisson blink onset stream (`PhysiologicalState.blink_onsets_s`), centring the EOG/scalp blink pulse inside each closed-lid pupil gap while leaving core sensor RNG streams unchanged.
+
+### Changed
+
+- **Strict zero-coupling default for limbic iEEG:** Changed `Hardware.ieeg_nasal_pac_depth` default from `0.35` to `0.0` so both scalp EEG and limbic iEEG default to a strict null unless nasal modulation is explicitly requested.
+- **Consolidated documentation and active-development status:** Added an upfront active-development notice in `README.md` and `docs/index.md`, separated `docs/model.md` (physiological core) from `docs/sensors.md` (canonical 19-sensor master index with entry-point rules, evidence tiers, and honest calibration limits), and grouped sensor pages under `Sensors` in `mkdocs.yml`. Core 11 sensor waveforms and `Physiology` defaults are unchanged.
+
 ## [0.5.0] - 2026-12-06
 
 ### Added

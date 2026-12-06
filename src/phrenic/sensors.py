@@ -422,6 +422,14 @@ def bold_rrf_from_volume(
     return bold
 
 
+def _blink_onsets(duration_s: float, rate_per_min: float, rng: np.random.Generator) -> np.ndarray:
+    """Sample homogeneous Poisson blink onset times (s) across a recording."""
+    if rate_per_min <= 0 or duration_s <= 0:
+        return np.empty(0, dtype=float)
+    count = int(rng.poisson(duration_s * rate_per_min / 60.0))
+    return np.sort(rng.uniform(0.0, duration_s, count))
+
+
 def _synthesize_sensors(
     *,
     time: np.ndarray,
@@ -565,6 +573,7 @@ def _synthesize_sensors(
         out.update(_optics(Hardware(noise_level=noise_level), rng, duration_s,
                            latent_time, volume, vt_l, beats, ecg_time, mayer,
                            time, gas["paco2_mmhg"], ppg_pwa_scale))
+    shared_blinks = None
     if pupil:
         from .pupil import _render_pupil
         from .types import Hardware
@@ -573,8 +582,12 @@ def _synthesize_sensors(
         # spontaneous hippus after rendering the original cardiac channels.
         if not include_extended and mayer_amp_bpm == 0:
             mayer = _mayer_wave(ecg_time, rng)
-        out.update(_render_pupil(Hardware(), rng, duration_s, fs, latent_time, volume,
-                                 flow, vt_l, v_floor, ecg_time, mayer, depth_drift, sigh_windows))
+        pupil_hw = Hardware()
+        if "eeg" in extra_sensors and pupil_hw.pupil_blink_rate_per_min > 0:
+            shared_blinks = _blink_onsets(duration_s, pupil_hw.pupil_blink_rate_per_min, rng)
+        out.update(_render_pupil(pupil_hw, rng, duration_s, fs, latent_time, volume,
+                                 flow, vt_l, v_floor, ecg_time, mayer, depth_drift, sigh_windows,
+                                 blink_onsets_s=shared_blinks))
     if extra_sensors:
         from types import SimpleNamespace
 
@@ -597,6 +610,7 @@ def _synthesize_sensors(
             mayer=mayer, motion_latent=motion_latent, truth=truth,
             depth_drift=depth_drift, sigh_windows_s=sigh_windows,
             paco2_mmhg=gas["paco2_mmhg"] if "eeg" in extra_sensors else None,
+            blink_onsets_s=shared_blinks,
         )
         out.update(render_sensors(state, Hardware(sensors=extra_sensors, noise_level=noise_level), rng))
     return out

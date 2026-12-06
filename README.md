@@ -14,10 +14,10 @@
 <p align="center">
   <a href="https://brain-body-cognition.github.io/phrenic/">Interactive Simulator</a> ·
   <a href="https://brain-body-cognition.github.io/phrenic/docs/">Documentation</a> ·
-  <a href="https://brain-body-cognition.github.io/phrenic/docs/model/">Model &amp; Calibration</a> ·
+  <a href="https://brain-body-cognition.github.io/phrenic/docs/model/">Physiological Model</a> ·
+  <a href="https://brain-body-cognition.github.io/phrenic/docs/sensors/">Sensors &amp; Evidence Tiers</a> ·
   <a href="https://brain-body-cognition.github.io/phrenic/docs/fnirs/">Optical fNIRS</a> ·
-  <a href="https://brain-body-cognition.github.io/phrenic/docs/pupil/">Pupil Sensor</a> ·
-  <a href="https://brain-body-cognition.github.io/phrenic/docs/sensors/">BP, SpO₂, IMU, EDA, EMG &amp; EEG</a> ·
+  <a href="https://brain-body-cognition.github.io/phrenic/docs/pupil/">Pupil Diameter</a> ·
   <a href="https://brain-body-cognition.github.io/phrenic/docs/sbi-and-extensibility/">Custom Sensors &amp; Inference</a> ·
   <a href="https://github.com/brain-body-cognition/phrenic/blob/main/CHANGELOG.md">Changelog</a> ·
   <a href="https://huggingface.co/datasets/brain-body-cognition/harp-public">HARP Archive</a> ·
@@ -27,15 +27,17 @@
 ---
 
 > [!NOTE]
-> [HARP](https://github.com/brain-body-cognition/harp) brings human respiratory recordings into a common format. [neuroresp](https://github.com/brain-body-cognition/neuroresp) recovers breathing from recordings and removes respiratory artefacts from fMRI and fNIRS. phrenic models how breathing generates sensor signals.
+> [HARP](https://github.com/brain-body-cognition/harp) brings human respiratory recordings into a common format. [neuroresp](https://github.com/brain-body-cognition/neuroresp) recovers breathing from recordings and removes respiratory artefacts from fMRI and fNIRS. `phrenic` models how breathing generates sensor signals.
 
 `phrenic` is a Python package and browser simulator for modelling human breathing from the lungs and chest wall out to the signals captured by lab, wearable, and brain-imaging sensors.
 
-- **Simulate many sensors from one breathing body:** Generate paired airway flow, breathing belts, exhaled CO₂, ECG, finger pulse, MEG head motion, MRI, two-layer optical fNIRS, pupil diameter, and opt-in arterial pressure, pulse oximetry, head IMU, EDA, respiratory EMG, and phenomenological EEG/iEEG traces on the same clock, complete with real hardware problems such as clipped belts, loose straps, ectopic heartbeats, slow MRI sampling, short/long optical phase shifts, QRS bleed, and eye-tracker blinks.
-- **Predict missing sensors and infer hidden physiology:** Feed in one recorded sensor (a belt, airflow trace, capnogram, or ECG) to estimate what the unrecorded sensors would look like with uncertainty bands, or run fast batches of simulations to estimate underlying breathing parameters from imperfect waveforms.
+**Development status:** `phrenic` is under active development and empirical support varies by output. Quiet-rest airflow, dual RIP, and capnography upstrokes have direct human waveform checks, several adapters are calibrated to summary targets from HARP cohorts, and others remain mechanistic or illustrative. Every registered sensor records its evidence tier, calibration setting, and main limits in `SENSOR_SPECS`, `sim["sensor_metadata"]`, and CLI `metadata.json`; see [Sensors & Evidence Tiers](https://brain-body-cognition.github.io/phrenic/docs/sensors/) before relying on a specific channel for quantitative work.
+
+- **Simulate many sensors from one breathing body:** Generate paired airway, chest-wall, cardiac, neuroimaging, eye-tracking, autonomic, and electrophysiology signals on shared clocks, including real hardware faults such as clipped belts, loose straps, ectopic heartbeats, slow MRI sampling, short/long optical phase shifts, QRS bleed, and synchronised eye blinks.
+- **Predict missing sensors and infer hidden physiology:** Feed in one recorded sensor (a belt, airflow trace, capnogram, or ECG) to estimate what unrecorded sensors would look like with uncertainty bands, or run fast simulation batches to estimate underlying breathing parameters from imperfect waveforms.
 - **Explore and teach respiratory physics interactively:** Adjust breathing rate, airway resistance, lung stiffness, and posture live in the free browser simulator with 3D anatomy, cutaway views, and coupled waveforms.
 
-Everything runs in pure NumPy and SciPy with no external binaries. A two-minute recording across all sensors takes roughly 200 ms, so generating hundreds of simulated people for validation or inference is practical on a laptop.
+Everything runs in pure NumPy and SciPy with no external binaries. A two-minute recording across default sensors takes roughly 200 ms, so generating hundreds of simulated people for validation or inference is practical on a laptop.
 
 ![Interactive browser simulator across resting, narrowed-airway, stiff-lung, and sleep states](https://raw.githubusercontent.com/brain-body-cognition/phrenic/main/docs/figures/readme_simulator_live.gif)
 
@@ -46,9 +48,9 @@ Everything runs in pure NumPy and SciPy with no external binaries. A two-minute 
 | Goal | Entry point | What it does |
 | :--- | :--- | :--- |
 | **Explore or teach live in a browser** | [Interactive simulator](https://brain-body-cognition.github.io/phrenic/) | Vary breathing rate, airway resistance, lung stiffness, and posture with live 3D anatomy and waveforms |
-| **Generate coupled synthetic recordings** | `phrenic simulate` / `simulate()` | Produce paired airway, belt, cardiac, MEG, MRI, optical fNIRS, pupil, and opt-in BP, SpO₂, IMU, EDA, EMG, and EEG traces with known ground truth and optional hardware faults |
-| **Estimate unrecorded sensors from one trace** | `phrenic replay` / `replay_sensor_array()` | Anchor the breathing clock to a real belt, airflow, capnogram, or ECG trace and draw 5th to 95th percentile bands for missing sensors |
-| **Add perturbations, clinical profiles, or custom sensors** | `Protocol`, `clinical_deviant()`, `register_sensor()` | Insert sighs, breath holds, inhaled CO₂ blocks, task cues, clinical parameter sets, or your own sensor model |
+| **Generate coupled synthetic recordings** | `simulate()` / `phrenic simulate` | Produce paired sensor traces with known breath truth, optional hardware faults, and per-sensor evidence metadata |
+| **Estimate unrecorded sensors from one trace** | `replay_sensor_array()` / `phrenic replay` | Anchor the breathing clock to a real belt, airflow, capnogram, or ECG trace and draw 5th to 95th percentile bands for missing sensors |
+| **Add perturbations, clinical profiles, or custom sensors** | `Protocol`, `clinical_deviant()`, `register_sensor()` | Insert sighs, breath holds, inhaled CO₂ blocks, task cues, clinical parameter sets, or your own sensor adapter |
 | **Infer latent breathing traits from waveforms** | `simulate_batch()` + `SimulationPosterior` | Build simulation banks, check calibration on held-out runs, and infer breathing parameters even when channels are missing |
 
 ## Install
@@ -79,117 +81,34 @@ phrenic simulate --out demo --preset quiet_rest --duration-s 90 \
 
 *Five views of the same simulated breaths: airway flow, DC chest and abdomen belts compared with an AC scanner belt (clipping on the sigh, decaying during the hold, and freezing during a loose strap), nasal pressure, fast versus slow MRI sampling, and chest ECG.*
 
-In Python, you can select only the sensors you need by separating the person's biology (`Physiology`), the experimental schedule (`Protocol`), and the recording setup (`Hardware`):
+In Python, `simulate()` separates the person's biology (`Physiology`), the experimental schedule (`Protocol`), and the recording setup (`Hardware`), and returns per-sensor provenance alongside the waveforms:
 
 ```python
 from phrenic import Hardware, Physiology, Protocol, simulate
 
 person = Physiology.from_preset("quiet_rest", rate_bpm=14.0, chemo_gain=0.04)
 protocol = Protocol(duration_s=90.0, fs=50.0, sigh_times_s=(25.0,))
-hardware = Hardware(sensors=("ac_belt", "capnogram", "mri_b0", "bold"), belt_clip_quantile=0.92)
+hardware = Hardware(
+    sensors=("airway", "ac_belt", "capnogram", "fnirs", "pupil"),
+    belt_clip_quantile=0.92,
+)
 
 sim = simulate(person, protocol, hardware, seed=1)
+print(sim["sensor_metadata"]["ac_belt"]["evidence_tier"])  # "literature_mechanistic"
 ```
 
-### Two-layer optical fNIRS sensor
+### Sensors and evidence tiers
 
-`phrenic` includes a pure-Python continuous-wave fNIRS adapter that renders short-separation (superficial scalp) and long-separation (mixed scalp and cortex) signals from the same shared breathing, heartbeat, Mayer-wave, and PaCO2 trajectory, with zero neuroimaging dependencies.
+`SENSOR_REGISTRY` ships 19 built-in sensor adapters across four evidence tiers. Entry-point defaults differ deliberately: `simulate()` renders 13 adapters when `Hardware(sensors=None)`, whereas `simulate_respiration()` and `phrenic simulate` default to `model="analytic"` (5 adapters) unless `preset` or `model="mechanics"` is given (11 adapters), and require explicit flags (`--fnirs`, `--pupil`, `--bp`, `--spo2`, `--imu`, `--eda`, `--resp-emg`, `--eeg`) for optional sensors.
 
-```python
-import numpy as np
-from phrenic import Hardware, Physiology, Protocol, fnirs_from_state, simulate, simulate_respiration
+| Evidence tier | Sensors | Current empirical basis |
+| :--- | :--- | :--- |
+| `waveform_checked` | `airway`, `rip`, `capnogram` | Mean quiet-rest flow contour and dual-RIP phase checked against 30 CPAP adults; capnogram 10 to 90% expiratory upstroke checked against 42 CapnoBase records (breath-to-breath variability still open) |
+| `summary_calibrated` | `fnirs`, `pupil`, `impedance`, `bp`, `spo2`, `imu`, `eeg` (scalp) | Selected HARP summary targets (optical amplitudes/phase, pupil breath harmonic, ICU impedance ripple, perioperative VitalDB BP, wake/sleep SpO₂, head-only IMU, BOAS/PSG-IPA wake scalp EEG/EOG) |
+| `literature_mechanistic` | `ac_belt`, `thermistor`, `ecg`, `ppg`, `meg`, `eda`, `resp_emg` | Biophysical or textbook sensor equations (high-pass/clipping, thermal lag, QRS/PPG pulse templates, head-coil tilt, Bateman SCRs, surface EMG carrier) without direct HARP waveform calibration |
+| `illustrative` | `mri_b0`, `bold`, `ieeg` (within `eeg`) | Idealised demonstration traces for controlled testing (signed B0 shift, global RRF/CO₂ BOLD, phenomenological limbic theta/gamma with strict `0.0` PAC default) |
 
-# Typed pipeline with configurable optode geometry, wavelengths, and HbR phase lag
-sim = simulate(
-    Physiology.from_preset("quiet_rest", rsa_amp_bpm=5.0),
-    Protocol(duration_s=120.0),
-    Hardware(
-        sensors=("fnirs",),
-        fnirs_fs_hz=12.5,
-        fnirs_wavelengths_nm=(760.0, 850.0),
-        fnirs_short_mm=8.0,
-        fnirs_long_mm=35.0,
-        fnirs_dpf=6.0,
-        fnirs_short_long_hbr_lag_deg=55.0,
-        fnirs_mayer_scale=1.0,
-    ),
-    seed=1,
-)
-
-# Quick convenience flag on simulate_respiration(), or direct re-rendering from state
-quick = simulate_respiration(duration_s=120.0, preset="quiet_rest", fnirs=True, seed=1)
-alt_optodes = fnirs_from_state(
-    sim["state"],
-    Hardware(sensors=("fnirs",), fnirs_wavelengths_nm=(785.0, 830.0), fnirs_short_mm=10.0, fnirs_long_mm=30.0),
-    np.random.default_rng(2),
-)
-```
-
-From the command line, `phrenic simulate --out demo --preset quiet_rest --duration-s 120 --fnirs` writes `fnirs.csv` and records units in `metadata.json`. Returned keys are `fnirs_time_s` (`s`), `fnirs_{short,long}_{hbo,hbr}_um` (`µM`), `fnirs_{short,long}_od_<wl>` (`natural-log OD`), and `fnirs_{short,long}_raw_<wl>` (`relative intensity`). See [Optical fNIRS Sensor](https://brain-body-cognition.github.io/phrenic/docs/fnirs/) for the empirical calibration ranges, montage-dependent phase limits, and unresolved CO2 lag details.
-
-### Pupil diameter sensor
-
-`phrenic` also includes a pure-Python pupil diameter adapter that renders clean and observed pupil diameter (in mm) on an eye tracker's clock from shared respiratory expansion and flow, ~0.10 Hz vasomotor hippus, slow tidal-depth drift, and Poisson blinks with post-blink rebound.
-
-```python
-import numpy as np
-from phrenic import Hardware, Physiology, Protocol, pupil_from_state, simulate, simulate_respiration
-
-# Typed pipeline with configurable baseline, coupling weights, optional sigh pulse, and blinks
-sim = simulate(
-    Physiology.from_preset("quiet_rest", rate_bpm=14.0),
-    Protocol(duration_s=120.0, sigh_times_s=(65.0,)),
-    Hardware(
-        sensors=("pupil",),
-        pupil_fs_hz=50.0,
-        pupil_baseline_mm=4.06,
-        pupil_resp_frac=0.0045,
-        pupil_hippus_frac=0.015,
-        pupil_drift_frac=0.04,
-        pupil_sigh_frac=0.0,
-        pupil_blink_rate_per_min=15.0,
-    ),
-    seed=1,
-)
-
-# Quick convenience flag on simulate_respiration(), or direct re-rendering from state
-quick = simulate_respiration(duration_s=120.0, preset="quiet_rest", pupil=True, seed=1)
-with_sigh = pupil_from_state(
-    sim["state"],
-    Hardware(sensors=("pupil",), pupil_sigh_frac=0.024, pupil_blink_rate_per_min=0.0),
-    np.random.default_rng(2),
-)
-```
-
-From the command line, `phrenic simulate --out demo --preset quiet_rest --duration-s 120 --pupil` writes `pupil.csv` and records units in `metadata.json`. Returned keys are `pupil_time_s` (`s`), `pupil_diameter_mm` (`mm`, with `NaN` during blinks), `pupil_true_mm` (`mm`), and `pupil_blink_mask` (`boolean`). Default settings reflect the 0.45% expiration-peaking breath wave replicated across Synchrony (0.49%) and BBBD (0.42%) and the 4.06 mm 29-person baseline, with `pupil_sigh_frac=0.0` because Synchrony's sigh pulse did not replicate in BBBD. Conditioning pupil diameter on breathing and heart rate did not improve held-out TEPR SNR; see [Pupil Sensor](https://brain-body-cognition.github.io/phrenic/docs/pupil/) for full calibration details and limits.
-
-### Cardiopulmonary, motion, autonomic, and electrophysiology sensors
-
-`phrenic` ships 6 additional opt-in sensors in `SENSOR_REGISTRY` (19 registered built-in sensors in total; `Hardware.sensors=None` still renders the 13 default sensors): HARP-calibrated arterial blood pressure (`"bp"`), pulse oximetry (`"spo2"`), and head-mounted IMU (`"imu"`), alongside literature-parameterised electrodermal activity (`"eda"`) and respiratory surface EMG (`"resp_emg"`), plus phenomenological single-channel scalp EEG, EOG, and limbic iEEG (`"eeg"`).
-
-```python
-import numpy as np
-from phrenic import Hardware, Physiology, Protocol, bp_from_state, simulate, simulate_respiration
-
-# Typed pipeline selecting the opt-in cardiopulmonary, autonomic, and EEG sensors
-sim = simulate(
-    Physiology.from_preset("quiet_rest", rate_bpm=14.0),
-    Protocol(duration_s=120.0, sigh_times_s=(30.0,), hold_intervals_s=((70.0, 15.0),)),
-    Hardware(
-        sensors=("bp", "spo2", "imu", "eda", "resp_emg", "eeg"),
-        motion_intervals_s=((50.0, 4.0),),
-        eeg_nasal_pac_depth=0.0,   # strict null default on scalp EEG
-        ieeg_nasal_pac_depth=0.35, # nasal-gated limbic theta/gamma modulation
-    ),
-    seed=1,
-)
-
-# Convenience flags on simulate_respiration(), or direct re-rendering from state
-apnoea = simulate_respiration(duration_s=120.0, preset="obstructive_apnoea", spo2=True, resp_emg=True, seed=1)
-normotensive_bp = bp_from_state(sim["state"], Hardware(bp_sbp_mmhg=120.0, bp_dbp_mmhg=75.0), np.random.default_rng(2))
-```
-
-From the command line, pass `--bp`, `--spo2`, `--imu`, `--eda`, `--resp-emg`, or `--eeg` to `phrenic simulate` to write `<sensor>.csv` and record channel units in `metadata.json`. Default arterial pressure targets reflect perioperative VitalDB arterial lines rather than an awake resting standard, IMU gains are calibrated for head placement only (chest IMU remains uncalibrated), `eda` and `resp_emg` are literature-parameterised, and `eeg` / `ieeg` is explicitly phenomenological rather than a multi-channel dipole or neural-mass model. See [Cardiopulmonary, Autonomic & EEG Sensors](https://brain-body-cognition.github.io/phrenic/docs/sensors/) for all parameters, CSV outputs, and HARP calibration targets.
+See [Sensors & Evidence Tiers](https://brain-body-cognition.github.io/phrenic/docs/sensors/) for the full 19-row sensor table, CLI flags, `Hardware` parameters, and calibration limits, and [Optical fNIRS](https://brain-body-cognition.github.io/phrenic/docs/fnirs/) or [Pupil Diameter](https://brain-body-cognition.github.io/phrenic/docs/pupil/) for detailed optical and eye-tracking guides.
 
 ---
 
@@ -238,35 +157,7 @@ Existing breathing simulators belong to separate worlds. Whole-body clinical eng
 
 ## Working with `neuroresp`
 
-From a `phrenic simulate` run, use `flow.csv` with [`neuroresp airflow`](https://github.com/brain-body-cognition/neuroresp), the BIDS belt recordings with `neuroresp belt`, and `ecg.npz` with `neuroresp meg`. Explore the fMRI example in the [respiratory motion explainer](https://brain-body-cognition.github.io/neuroresp/explainers/respiratory-motion/).
-
-Simulated fNIRS intensities and apparent haemoglobin arrays plug directly into `neuroresp.respiration_from_fnirs()` and `neuroresp.denoise_fnirs()`:
-
-```python
-import numpy as np
-from neuroresp import denoise_fnirs, respiration_from_fnirs
-
-intensity = np.column_stack([
-    sim["fnirs_short_raw_760"],
-    sim["fnirs_long_raw_760"],
-    sim["fnirs_short_raw_850"],
-    sim["fnirs_long_raw_850"],
-])
-resp, breaths, summary = respiration_from_fnirs(
-    intensity,
-    fs_hz=sim["hardware"].fnirs_fs_hz,
-    wavelengths_nm=[760, 760, 850, 850],
-    distances_mm=[8, 35, 8, 35],
-)
-cleaned = denoise_fnirs(
-    sim["fnirs_long_hbo_um"][:, None],
-    sim["fnirs_long_hbr_um"][:, None],
-    resp,
-    fs_hz=sim["hardware"].fnirs_fs_hz,
-    short_hbo=sim["fnirs_short_hbo_um"][:, None],
-    short_hbr=sim["fnirs_short_hbr_um"][:, None],
-)
-```
+From a `phrenic simulate` run, use `flow.csv` with [`neuroresp airflow`](https://github.com/brain-body-cognition/neuroresp), the BIDS belt recordings with `neuroresp belt`, `ecg.npz` with `neuroresp meg`, and `fnirs.csv` or raw optical arrays with `neuroresp.respiration_from_fnirs()` and `neuroresp.denoise_fnirs()` (see the worked optical example in [Optical fNIRS](https://brain-body-cognition.github.io/phrenic/docs/fnirs/) and the fMRI example in the [respiratory motion explainer](https://brain-body-cognition.github.io/neuroresp/explainers/respiratory-motion/)).
 
 [HARP archive on Hugging Face](https://huggingface.co/datasets/brain-body-cognition/harp-public) · [Dataset adapters on GitHub](https://github.com/brain-body-cognition/harp)
 
@@ -274,10 +165,10 @@ cleaned = denoise_fnirs(
 
 The documentation site is at [brain-body-cognition.github.io/phrenic/docs](https://brain-body-cognition.github.io/phrenic/docs/).
 
-- [Model & Calibration](https://brain-body-cognition.github.io/phrenic/docs/model/): how the lung, chest-wall, gas, and sensor models work, real quiet-rest comparisons, and calibration status.
-- [Optical fNIRS Sensor](https://brain-body-cognition.github.io/phrenic/docs/fnirs/): two-layer scalp and cortex optical model, configurable `Hardware` parameters, CLI `--fnirs` outputs, empirical calibration ranges, and `neuroresp` integration.
-- [Pupil Sensor](https://brain-body-cognition.github.io/phrenic/docs/pupil/): eye-tracker pupil diameter model, all 7 `Hardware` parameters, CLI `--pupil` outputs, empirical calibration, and honest task-pupillometry bounds.
-- [Cardiopulmonary, Autonomic & EEG Sensors](https://brain-body-cognition.github.io/phrenic/docs/sensors/): opt-in `bp`, `spo2`, `imu`, `eda`, `resp_emg`, and phenomenological `eeg` / `ieeg` adapters, CLI flags, `Hardware` parameters, HARP calibration targets, and honest caveats.
+- [Physiological Model](https://brain-body-cognition.github.io/phrenic/docs/model/): lung mechanics, chest wall, two-pool CO₂ gas exchange, quiet-rest spirometry comparison, and solver equations.
+- [Sensors & Evidence Tiers](https://brain-body-cognition.github.io/phrenic/docs/sensors/): canonical 19-sensor reference, entry-point defaults, four evidence tiers, `Hardware` parameters, CLI flags, and honest limits.
+- [Optical fNIRS](https://brain-body-cognition.github.io/phrenic/docs/fnirs/): two-layer scalp and cortex optical model, empirical calibration ranges, and `neuroresp` integration.
+- [Pupil Diameter](https://brain-body-cognition.github.io/phrenic/docs/pupil/): eye-tracker pupil model, empirical breath-harmonic calibration, shared blink timing, and task-pupillometry bounds.
 - [Custom Sensors & Inference](https://brain-body-cognition.github.io/phrenic/docs/sbi-and-extensibility/): separating biology from hardware, registering custom sensors, priors and clinical profiles, and simulation-based inference.
 - [Changelog](https://github.com/brain-body-cognition/phrenic/blob/main/CHANGELOG.md): release notes across versions.
 - [Interactive breathing simulator](https://brain-body-cognition.github.io/phrenic/): browser companion running the same lung and sensor core.

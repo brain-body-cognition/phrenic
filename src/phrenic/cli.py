@@ -14,9 +14,9 @@ from . import __version__
 from .api import simulate_respiration
 from .plot import save_simulation_figure
 from .presets import MECHANICS_PRESETS
+from .registry import sensor_metadata
 from .replay import _SOURCES as _REPLAY_SOURCES
 from .replay import replay_sensor_array
-
 
 _SENSOR_UNITS = {
     "bp": {"bp_time_s": "s", "bp_mmhg": "mmHg", "bp_sbp_mmhg": "mmHg",
@@ -238,7 +238,22 @@ def _run_simulate(params: dict) -> int:
             "bold_rv_rrf": sim["bold_rv_rrf"],
         }).to_csv(out / "bold_rrf.csv", index=False)
     np.savez_compressed(out / "ecg.npz", ecg=sim["ecg"], fs_ecg=sim["ecg_fs"])
-    meta = {**sim["params"], "phrenic_version": __version__, "units": channel_units}
+    rendered_sensors = ["airway", "rip", "ac_belt", "ecg", "mri_b0"]
+    if sim["params"]["model"] == "mechanics":
+        rendered_sensors.extend(["capnogram", "thermistor", "impedance", "ppg", "meg", "bold"])
+    if "fnirs_time_s" in sim:
+        rendered_sensors.append("fnirs")
+    if "pupil_time_s" in sim:
+        rendered_sensors.append("pupil")
+    for name in _SENSOR_UNITS:
+        if params[name]:
+            rendered_sensors.append(name)
+    meta = {
+        **sim["params"],
+        "phrenic_version": __version__,
+        "units": channel_units,
+        "sensors": sensor_metadata(rendered_sensors),
+    }
     (out / "metadata.json").write_text(json.dumps(meta, indent=2) + "\n")
     if plot:
         save_simulation_figure(sim, out / "overview.png")

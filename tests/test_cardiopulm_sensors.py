@@ -174,6 +174,7 @@ def test_optional_sensor_api_and_cli(tmp_path, capsys):
     import json
 
     import pandas as pd
+
     from phrenic import simulate_respiration
     from phrenic.cli import main
 

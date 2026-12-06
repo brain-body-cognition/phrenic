@@ -10,7 +10,7 @@ This gives you coupled optical intensity, natural-log optical density, and appar
 
 ### Python API
 
-Select `"fnirs"` in `Hardware.sensors` to render only the optical channels (or leave `Hardware.sensors=None` to render the 13 default built-in sensors together; 6 further opt-in sensors are documented in [Cardiopulmonary, Autonomic & EEG Sensors](sensors.md)):
+Select `"fnirs"` in `Hardware.sensors` to render only the optical channels (or leave `Hardware.sensors=None` in `simulate()` to render all 13 default adapters; see [Sensors & Evidence Tiers](sensors.md) for how defaults differ across `simulate()`, `simulate_respiration()`, and the CLI):
 
 ```python
 from phrenic import Hardware, Physiology, Protocol, simulate

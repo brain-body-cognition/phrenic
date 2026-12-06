@@ -1,153 +1,155 @@
-# Cardiopulmonary, Autonomic, and Electrophysiology Sensors
+# Sensors & Evidence Tiers
 
-`phrenic` 0.5.0 adds six pure-Python, opt-in sensor adapters across two modules (`cardiopulm.py` and `neuro_autonomic.py`) driven by the same shared `PhysiologicalState` as the rest of the simulator:
+`phrenic` registers 19 forward sensor adapters in `SENSOR_REGISTRY`, each reading only the physical variables in `PhysiologicalState` that its real instrument responds to. This page is the master reference across all 19 adapters: how entry-point defaults behave, what empirical evidence backs each sensor, which `Hardware` parameters control it, and what limits remain open.
 
-- **Cardiopulmonary and motion (HARP-calibrated):** arterial blood pressure (`"bp"`), pulse oximetry (`"spo2"`), and head-mounted IMU (`"imu"`).
-- **Autonomic and electrophysiology:** electrodermal activity (`"eda"`), respiratory muscle surface EMG (`"resp_emg"`), and phenomenological scalp EEG, EOG, and limbic iEEG (`"eeg"`).
-
-All six sensors are registered in `SENSOR_REGISTRY` under `OPT_IN_SENSORS`. Leaving `Hardware.sensors=None` continues to render the 13 default sensors without changing existing pipelines or runtime, while listing any opt-in sensor in `Hardware.sensors`, passing its flag to `simulate_respiration()`, or passing its CLI flag enables it cleanly.
+Deep-dive documentation with cohort tables and `neuroresp` integration examples lives on dedicated sub-pages for [Optical fNIRS](fnirs.md) and [Pupil Diameter](pupil.md).
 
 ---
 
-## Quickstart
+## Entry points and defaults
 
-### Python API
+Because `phrenic` offers a typed pipeline (`simulate()`), a legacy convenience function (`simulate_respiration()`), and a CLI (`phrenic simulate`), the set of rendered sensors depends on which entry point you call:
 
-Pass the sensors you want in `Hardware.sensors` to render them from one shared breathing and cardiac trajectory:
+| Entry point | Default engine | Default sensors rendered | How to add or restrict sensors |
+| :--- | :--- | :--- | :--- |
+| `simulate(phys, prot, hw)` | Mechanics | **13 built-ins** when `Hardware(sensors=None)`: `airway`, `rip`, `ac_belt`, `capnogram`, `thermistor`, `impedance`, `ecg`, `ppg`, `meg`, `mri_b0`, `bold`, `fnirs`, `pupil` | Pass `Hardware(sensors=(...))` with any subset of the 19 registered names (including opt-in `bp`, `spo2`, `imu`, `eda`, `resp_emg`, `eeg`) |
+| `simulate_respiration()` | `analytic` unless `preset` or `model="mechanics"` is set | **5 built-ins** in `analytic` (`airway`, `rip`, `ac_belt`, `ecg`, `mri_b0`); **11 built-ins** in `mechanics` (adds `capnogram`, `thermistor`, `impedance`, `ppg`, `meg`, `bold`) | Pass explicit boolean flags: `fnirs=True`, `pupil=True`, `bp=True`, `spo2=True`, `imu=True`, `eda=True`, `resp_emg=True`, `eeg=True` |
+| `phrenic simulate` (CLI) | `analytic` unless `--preset` or `--model mechanics` is set | Same 5 (`analytic`) or 11 (`mechanics`) core sensors, written to CSV/BIDS/NPZ plus `metadata.json` | Pass `--fnirs`, `--pupil`, `--bp`, `--spo2`, `--imu`, `--eda`, `--resp-emg`, or `--eeg` |
 
-```python
-from phrenic import Hardware, Physiology, Protocol, simulate
+Shared `Hardware.noise_level` (default `0.01`) scales measurement noise across adapters. Every sensor adapter also supports direct re-rendering on an existing `sim["state"]` without regenerating the underlying breaths (see [Custom Sensors & Inference](sbi-and-extensibility.md)).
 
-person = Physiology.from_preset("quiet_rest", rate_bpm=14.0, oral_leak_frac=0.0)
-protocol = Protocol(
-    duration_s=120.0,
-    fs=50.0,
-    sigh_times_s=(30.0,),
-    hold_intervals_s=((70.0, 15.0),),
-    cue_times_s=(100.0,),
-)
-hardware = Hardware(
-    sensors=("bp", "spo2", "imu", "eda", "resp_emg", "eeg"),
-    motion_intervals_s=((50.0, 4.0),),
-    eeg_nasal_pac_depth=0.0,   # strict null default on scalp EEG
-    ieeg_nasal_pac_depth=0.35, # nasal-gated theta/gamma modulation on limbic iEEG
-)
+---
 
-sim = simulate(person, protocol, hardware, seed=1)
-```
+## Evidence tiers and provenance metadata
 
-For quick scripts using `simulate_respiration()`, pass any combination of `bp=True`, `spo2=True`, `imu=True`, `eda=True`, `resp_emg=True`, and `eeg=True`:
+Empirical validation varies substantially across the 19 adapters. Rather than using a binary stable/experimental label, `SENSOR_SPECS` tags every built-in adapter with one of four evidence tiers plus its calibration setting and main limits:
+
+- **`waveform_checked`**: Mean breath contour or upstroke shape has been directly checked against real human recordings. Breath-to-breath variability and out-of-band noise spectra remain open targets.
+- **`summary_calibrated`**: Selected empirical summary statistics (such as band RMS, respiratory harmonic amplitude, cardiac ripple, or desaturation nadir lag) are anchored to HARP human cohorts, while whole-waveform realism remains open.
+- **`literature_mechanistic`**: Standard biophysical or textbook sensor equations (such as first-order thermal lag, AC high-pass clipping, pulse templates, or Bateman SCR kernels) without direct HARP waveform calibration.
+- **`illustrative`**: Idealised demonstration signals built for controlled testing of aliasing, polarity, or phase-coupling pipelines rather than recording-level realism.
+
+Every `simulate()` call returns `sim["sensor_metadata"]`, and `phrenic simulate` writes the exact same per-sensor provenance into `metadata.json["sensors"]`:
 
 ```python
-from phrenic import simulate_respiration
+from phrenic import Hardware, Physiology, Protocol, SENSOR_SPECS, simulate
 
-sim = simulate_respiration(
-    duration_s=120.0,
-    preset="obstructive_apnoea",
-    bp=True,
-    spo2=True,
-    resp_emg=True,
-    eeg=True,
+sim = simulate(
+    Physiology.from_preset("quiet_rest", rate_bpm=14.0),
+    Protocol(duration_s=90.0, fs=50.0, sigh_times_s=(25.0,)),
+    Hardware(sensors=("airway", "bp", "pupil", "eeg")),
     seed=1,
 )
+for name, info in sim["sensor_metadata"].items():
+    print(name, info["evidence_tier"], "|", info["calibration_setting"])
 ```
-
-To sweep hardware settings on the exact same underlying breaths without regenerating the physiology, call any adapter directly on `sim["state"]`:
-
-```python
-import numpy as np
-from phrenic import Hardware, bp_from_state, eeg_from_state, spo2_from_state
-
-rng = np.random.default_rng(2)
-alt_bp = bp_from_state(sim["state"], Hardware(bp_sbp_mmhg=130.0, bp_dbp_mmhg=75.0), rng)
-alt_spo2 = spo2_from_state(sim["state"], Hardware(spo2_baseline_pct=94.5, spo2_delay_s=15.0), rng)
-alt_eeg = eeg_from_state(sim["state"], Hardware(eeg_nasal_pac_depth=0.15, eeg_qrs_bleed_uv=0.0), rng)
-```
-
-### Command-line interface
-
-Pass one or more of `--bp`, `--spo2`, `--imu`, `--eda`, `--resp-emg`, and `--eeg` to `phrenic simulate`:
-
-```sh
-phrenic simulate --out demo --preset quiet_rest --duration-s 120 \
-  --sigh-times 30 --hold 70:15 --motion 50:4 \
-  --bp --spo2 --imu --eda --resp-emg --eeg
-```
-
-Each enabled flag writes its own CSV file (`bp.csv`, `spo2.csv`, `imu.csv`, `eda.csv`, `resp_emg.csv`, `eeg.csv`) on that sensor's native clock and records every channel unit inside `metadata.json["units"]`.
 
 ---
 
-## Cardiopulmonary and motion sensors (`cardiopulm.py`)
+## Master 19-sensor index
+
+### Airway and chest wall
+
+| Sensor | `simulate()` default | Outputs and units | Evidence tier | Calibration setting and primary limit |
+| :--- | :--- | :--- | :--- | :--- |
+| `airway` | Yes | `flow_l_s` (L/s), `nasal_pressure` (a.u.) | `waveform_checked` | Quiet-rest spirometry (30 CPAP adults); expiratory recoil peak is sharper than CPAP, and nasal cannula deadband plus breath-to-breath variability remain uncalibrated |
+| `rip` | Yes | `lung_volume_l`, `rip_volume`, `rip_chest_volume`, `rip_abdomen_volume` (L) | `waveform_checked` | Quiet-rest dual-band RIP (30 CPAP adults, mean Konno-Mead phase); omits real strap baseline drift and postural noise |
+| `ac_belt` | Yes | `ac_belt` (a.u.), `belt_clip_mask` (bool), `belt_upper_rail` | `literature_mechanistic` | First-order high-pass filter, upper-rail clipping, and loose-strap freezes; real scanner-belt noise floor and drift spectra uncalibrated |
+| `capnogram` | Yes | `capnogram_mmhg` (mmHg) | `waveform_checked` | Spontaneous and controlled capnography (42 CapnoBase records; 10 to 90% expiratory upstroke); washout and tubing delay not separated without paired flow |
+| `thermistor` | Yes | `thermistor` (a.u.) | `literature_mechanistic` | Textbook 0.7 s first-order sleep-lab thermal lag; not yet checked against paired PSG airflow |
+| `impedance` | Yes | `thoracic_impedance` (ohm) | `summary_calibrated` | Bedside ICU thoracic impedance (18 BIDMC records; cardiac-to-respiratory ripple); relative ripple only, absolute ohm gain and awake resting spectrum uncalibrated |
+
+### Cardiovascular
+
+| Sensor | `simulate()` default | Outputs and units | Evidence tier | Calibration setting and primary limit |
+| :--- | :--- | :--- | :--- | :--- |
+| `ecg` | Yes | `ecg_time_s` (s), `ecg` (a.u.), `ecg_fs` (Hz) | `literature_mechanistic` | QRS tilt, RSA, and Mayer-wave beat clock (rate recovery tested with `neuroresp`); age-stratified QRS depth and baseline wander uncalibrated |
+| `ppg` | Yes | `ppg` (a.u.) | `literature_mechanistic` | Systolic/dicrotic template with RSA, pulsus paradoxus, and dynamic PTT; pulse rise time, morphology, and resting PWA variance not yet waveform-calibrated |
+| `bp` | Opt-in (`--bp`) | `bp_time_s` (s), `bp_mmhg`, `bp_sbp_mmhg`, `bp_dbp_mmhg`, `bp_map_mmhg` (mmHg) | `summary_calibrated` | Perioperative VitalDB arterial lines (n = 29; SBP/DBP, Mayer RMS, inspiratory dip); perioperative cohort with unresolved ventilation mode, lacks slow wander and awake resting mmHg standard |
+| `spo2` | Opt-in (`--spo2`) | `spo2_time_s` (s), `spo2_pct` (%), `spo2_true_pct` (%), `pao2_mmhg` (mmHg) | `summary_calibrated` | Wake and sleep pulse oximetry across BOAS, PSG-IPA, UCDDB, CAP, BIDMC, and MULPA; baseline varies by setting (92.6 to 100%) and single lung store omits V/Q shunt |
+
+### Neuroimaging and head motion
+
+| Sensor | `simulate()` default | Outputs and units | Evidence tier | Calibration setting and primary limit |
+| :--- | :--- | :--- | :--- | :--- |
+| `meg` | Yes | `meg_chpi_ap_mm` (mm), `meg_chpi_pitch_deg` (deg) | `literature_mechanistic` | Volume-coupled AP shift, lagged pitch nodding, and micro-BCG; displacement-per-litre gains and fidget spectra not yet calibrated to Elekta cHPI or CTF HLC |
+| `mri_b0` | Yes | `mri_vol_time_s`, `mri_subtr_time_s` (s), `mri_vol_pe_mm`, `mri_subtr_pe_mm` (mm) | `illustrative` | Idealised signed B0 phase-encoding displacement on volume and sub-TR clocks; omits 3D registration noise, head-motion mixing, and scanner shim geometry |
+| `bold` | Yes | `mri_vol_time_s` (s), `bold_rv_rrf` (%), `paco2_mmhg` (mmHg), `bold_co2_pct` (%) | `illustrative` | Idealised Birn et al. (2008) RRF and two-pool PaCO₂ trace; single global curve omitting regional CVR heterogeneity, thermal noise, and neural BOLD |
+| `fnirs` | Yes (opt-in in CLI / `simulate_respiration`) | `fnirs_time_s` (s), `*_hbo_um`, `*_hbr_um` (µM), `*_od_<wl>`, `*_raw_<wl>` | `summary_calibrated` | Multi-cohort continuous-wave fNIRS (MULPA n = 57, von Lühmann n = 12 to 14, DOMRIBrain n = 25); short-to-long HbR phase is montage-dependent and 6.5 s CO₂ lag is parameterised ([details](fnirs.md)) |
+| `imu` | Opt-in (`--imu`) | `imu_time_s` (s), `imu_acc_ap_m_s2`, `imu_acc_si_m_s2` (m/s²), `imu_gyro_pitch_deg_s` (deg/s) | `summary_calibrated` | Resting head-mounted IMU (40 MULPA adults; respiratory, ECG-locked BCG, and fidget bursts); head placement only (chest IMU uncalibrated), omits broadband MEMS background power |
+
+### Eye, autonomic, and electrophysiology
+
+| Sensor | `simulate()` default | Outputs and units | Evidence tier | Calibration setting and primary limit |
+| :--- | :--- | :--- | :--- | :--- |
+| `pupil` | Yes (opt-in in CLI / `simulate_respiration`) | `pupil_time_s` (s), `pupil_diameter_mm`, `pupil_true_mm` (mm), `pupil_blink_mask` (bool) | `summary_calibrated` | Direct-belt eye tracking (Synchrony n = 27, BBBD n = 34) and Tobii `ds007537` (n = 29 baseline); omits light reflex, cognitive responses, and realistic 1/f wander ([details](pupil.md)) |
+| `eda` | Opt-in (`--eda`) | `eda_time_s` (s), `eda_us`, `eda_tonic_us`, `eda_phasic_us` (µS) | `literature_mechanistic` | Tonic level plus Bateman bi-exponential SCRs (1.5 s rise, 8.0 s decay); not empirically calibrated from HARP, omits site differences and spontaneous SCR bursts |
+| `resp_emg` | Opt-in (`--resp-emg`) | `emg_time_s` (s), `resp_emg_uv`, `resp_emg_env_uv` (µV) | `literature_mechanistic` | Effort envelope `6 * sqrt(max(P_mus, 0))` on a 20 to 100 Hz carrier plus QRS bleed; not calibrated from HARP, single scalar channel omits diaphragm vs intercostal timing |
+| `eeg` | Opt-in (`--eeg`) | `eeg_time_s` (s), `eeg_uv`, `eog_uv`, `ieeg_uv` (µV), `eeg_alpha_hz_inst` (Hz) | `summary_calibrated` (scalp/EOG); `illustrative` (`ieeg_uv`) | BOAS wake scalp spectrum and blinks (n = 40), PSG-IPA QRS bleed (n = 20); single-channel phenomenological generator, EOG lacks slow drift, both scalp and limbic PAC default to `0.0` |
+
+---
+
+## Core airway, chest-wall, cardiac, and imaging adapters (`sensors.py`)
+
+The original 11 adapters in `sensors.py` translate `PhysiologicalState` directly onto the physiology, ECG, and MRI clocks:
+
+- **Airway and gas (`airway`, `capnogram`, `thermistor`):** Nasal cannula pressure follows quadratic `sign(Q) * Q^2 + 0.1` scaled by `(1 - oral_leak_frac)`; capnography advects alveolar CO₂ through a branched anatomical dead space with 0.20 s mixing and `capno_delay_s` tubing lag; the thermistor applies a first-order thermal low-pass (`thermistor_tau_s = 0.70` s).
+- **Chest wall (`rip`, `ac_belt`, `impedance`):** Dual DC RIP outputs ribcage and abdominal bands whose sum conserves lung volume (with mild viscoelastic drift and ~3 mL cardiac ripple when `noise_level > 0`); the AC scanner belt high-passes the abdominal band (`ac_highpass_hz`) with optional upper-rail clipping (`belt_clip_quantile`) and loose-strap freezes (`loose_intervals_s`); thoracic impedance adds beat-locked cardiac ripple (0.025 ohm) to ribcage excursion.
+- **Cardiac (`ecg`, `ppg`):** One shared beat clock (`state.beats_s`) carries RSA, ~0.10 Hz Mayer waves, and optional ectopic beats, driving QRS-modulated ECG (at `ecg_fs`) and finger PPG with `P_mus`-linked pulsus paradoxus, arterial-stiffness scaling, and dynamic pulse transit time.
+- **Neuroimaging (`meg`, `mri_b0`, `bold`):** MEG head coils couple lung volume to AP shift and lagged pitch nodding plus micro-BCG; `mri_b0` samples idealised signed B0 phase-encoding shifts on volume (`1 / mri_tr_s`) and sub-TR shot clocks (`mri_shots_per_tr`); `bold` outputs both rolling 6 s RV convolved with the Birn et al. (2008) RRF and two-pool PaCO₂ BOLD.
+
+For full optical fNIRS and pupil diameter mechanisms, parameters, and cohort calibration tables, see [Optical fNIRS](fnirs.md) and [Pupil Diameter](pupil.md).
+
+---
+
+## Cardiopulmonary and head-motion adapters (`cardiopulm.py`)
 
 ### Arterial blood pressure (`"bp"`, `bp_from_state`)
 
-Renders a continuous arterial pressure waveform (`bp_mmhg`) with a systolic upstroke and dicrotic notch on the descending limb, timed directly to `state.beats_s`, alongside interpolated beat envelopes (`bp_sbp_mmhg`, `bp_dbp_mmhg`, `bp_map_mmhg`). Beat-to-beat pressure carries three shared physiological modulations:
+Renders a continuous arterial pressure waveform (`bp_mmhg`) plus systolic (`bp_sbp_mmhg`), diastolic (`bp_dbp_mmhg`), and mean arterial pressure (`bp_map_mmhg`) envelopes in mmHg at 100 Hz by default. Beat phase runs between consecutive anchors in `state.beats_s` through a monotone PCHIP arterial pulse template with a dicrotic notch. Shared ~0.10 Hz Mayer waves modulate SBP (`bp_mayer_mmhg = 0.67` mmHg RMS) and MAP (~0.37 mmHg RMS), lung expansion produces inspiratory systolic dips (`bp_resp_dip_mmhg = 3.3` mmHg extreme-to-extreme), and `Physiology.arterial_stiffness > 1` widens pulse pressure by `1 + 0.12 * (arterial_stiffness - 1)`.
 
-- **Mayer-band vasomotor waves:** Scaled from `state.mayer` by `bp_mayer_mmhg` (default `0.67` mmHg RMS on systolic pressure, with diastolic gain chosen so mean arterial pressure tracks the calibrated `0.37` mmHg target).
-- **Inspiratory systolic dip (pulsus paradoxus):** Scaled from thoracic expansion at each beat by `-0.57 * bp_resp_dip_mmhg` (default `bp_resp_dip_mmhg = 3.3` mmHg extreme-to-extreme swing across expiration and inspiration, with diastolic dip at 20% of the systolic shift).
-- **Arterial stiffness:** Pulse pressure widens by `1 + 0.12 * max(0, arterial_stiffness - 1)`, sharing `Physiology.arterial_stiffness` with finger PPG.
-
-**Honest calibration caveat (VitalDB perioperative cohort):** Default arterial targets (`119/61` mmHg, mean `84` mmHg, pulse pressure `56` mmHg, Mayer RMS `0.67` systolic / `0.37` MAP mmHg, inspiratory dip `3.3` mmHg extreme-to-extreme) come from 29 perioperative arterial-line cases in VitalDB (28 with simultaneous capnography). Although cases with a recorded neuromuscular-blocker bolus were excluded, ventilation mode remains unresolved in the archive, so these targets reflect stable arterial lines under operative care rather than a healthy awake resting mmHg standard. Simultaneous thumb-pressure recordings in von Lühmann Dataset I (12 usable pulse trains) lack a physical mmHg calibration and therefore do not supply an awake mmHg conversion. Adjust `bp_sbp_mmhg` and `bp_dbp_mmhg` when simulating normotensive awake rest or hypertensive profiles.
+**Calibration basis and limits:** Anchored to 29 perioperative VitalDB arterial-line cases (28 with paired capnography; medians 119/61 mmHg, MAP 84 mmHg). Because VitalDB is an operative-care cohort with unresolved ventilation mode, healthy awake resting mmHg baselines and slow non-Mayer pressure wander remain uncalibrated.
 
 ### Pulse oximetry (`"spo2"`, `spo2_from_state`)
 
-Models a well-mixed alveolar oxygen store replenished by realised fresh alveolar airflow (airway flow beyond `Physiology.dead_space_l`) against resting metabolic O₂ uptake (anchored to quiet resting ventilation of 4.9 L/min) and buffered by a 60 s blood-store exchange time constant. Because the oxygen balance depends strictly on realised airway flow, breath holds, central apnoeas, and obstructive efforts behind a closed airway all halt fresh oxygen delivery and cause arterial PO₂ (`pao2_mmhg`) to fall.
+Integrates a well-mixed alveolar O₂ store replenished by realised fresh alveolar airflow beyond `dead_space_l`, converts arterial PO₂ (`pao2_mmhg`) to oxygen saturation through the Severinghaus (1979) dissociation curve, applies 0.8 s arterial mixing and 1.0 s probe averaging, shifts by `spo2_delay_s = 12.0` s onto `spo2_time_s` (`spo2_true_pct`), and applies measurement noise and `spo2_quantize_pct = 1.0` pp display rounding (`spo2_pct`).
 
-Arterial PO₂ passes through pulmonary mixing (0.8 s first-order lag), the Severinghaus standard oxygen-haemoglobin dissociation curve, and probe averaging (1.0 s lag) before being shifted by the peripheral transit delay `spo2_delay_s` (default `12.0` s, matching the empirical 11 to 12 s post-event nadir lag in UCDDB and PSG-IPA). `spo2_true_pct` stores the clean delayed saturation, while `spo2_pct` adds Gaussian sensor noise (`20 * noise_level` percentage points SD), rounds to the monitor display step `spo2_quantize_pct` (default `1.0` pp), and clips to `[50, 100]%`.
-
-**Population baseline differences:** Empirical HARP baselines differ by setting: awake BOAS wake epochs sit at 97% (default `spo2_baseline_pct = 97.0`), MULPA awake rest often clips against 100%, BIDMC ICU sits around 97.5%, and overnight sleep-apnoea cohorts sit lower (CAP 95.0%, PSG-IPA 94.5%, UCDDB 92.6%). Set `spo2_baseline_pct` and `spo2_quantize_pct` to match your target recording environment.
+**Calibration basis and limits:** Anchored across BOAS wake (97% baseline, n = 21), PSG-IPA (1 pp step, 0.20 pp stable fluctuation, n = 20), and UCDDB/PSG-IPA post-event desaturation nadirs (11 to 12 s post-event lag). Baselines vary substantially by cohort (awake rest 97 to 100%, overnight sleep cohorts 92.6 to 95.0%), and a single well-mixed lung store omits V/Q shunt and can over-deepen mild apnoea drops relative to trace medians.
 
 ### Head-mounted IMU (`"imu"`, `imu_from_state`)
 
-Renders dynamic (gravity-baseline removed) head acceleration along anteroposterior (`imu_acc_ap_m_s2`) and superior-inferior (`imu_acc_si_m_s2`) axes together with pitch angular velocity (`imu_gyro_pitch_deg_s`) at 50 Hz by default. Three components combine cleanly:
+Renders dynamic (gravity-baseline removed) AP and SI head acceleration (`imu_acc_ap_m_s2`, `imu_acc_si_m_s2`) and pitch angular velocity (`imu_gyro_pitch_deg_s`) at 50 Hz by default, combining tidal volume tilt (`imu_resp_acc_m_s2 = 0.016` m/s², `imu_resp_gyro_deg_s = 0.16` deg/s), ECG-locked biphasic BCG recoil (`imu_bcg_acc_m_s2 = 0.0074` m/s² RMS), and shared `motion_intervals_s` fidget bursts (`imu_fidget_peak_m_s2 = 0.27` m/s², 3.7 deg/s).
 
-- **Respiratory nodding:** Lung volume shifts the gravity projection primarily on the AP axis (unit vector `(0.96, 0.28)` in AP/SI, scaled by `imu_resp_acc_m_s2 = 0.016` m/s²), while airflow drives pitch rate (`imu_resp_gyro_deg_s = 0.16` deg/s).
-- **Cardiac ballistocardiography (BCG):** Each beat in `state.beats_s` injects a biphasic ejection-and-recoil pulse oriented primarily along SI (unit vector `(0.28, 0.96)`), scaled to the MULPA ECG-locked target `imu_bcg_acc_m_s2 = 0.0074` m/s² RMS. Using the beat-locked RMS rather than the full 0.7 to 2.5 Hz band RMS (`0.023` m/s²) prevents an unrealistically prominent synthetic heartbeat.
-- **Movement bursts:** Shared `state.motion_latent` (or `Hardware.motion_intervals_s`) injects fidget bursts scaled to MULPA's typical peak amplitude (`imu_fidget_peak_m_s2 = 0.27` m/s² and `3.7` deg/s pitch rate).
-
-**Honest calibration caveat (head IMU only; chest IMU uncalibrated):** All IMU defaults are calibrated against 40 resting head-mounted recordings in MULPA (36 with detected movement bursts). The HARP archive contained no chest accelerometer or gyroscope recordings, so a chest-mounted IMU amplitude remains uncalibrated and requires placement-specific measurements rather than reusing head-IMU gains.
+**Calibration basis and limits:** Calibrated to 40 resting head-mounted recordings in MULPA (36 with movement bursts). Chest-mounted IMU gains remain uncalibrated, and broadband non-locked MEMS/postural background power is currently much lower than in real recordings.
 
 ---
 
-## Autonomic and electrophysiology sensors (`neuro_autonomic.py`)
+## Autonomic and electrophysiology adapters (`neuro_autonomic.py`)
 
 ### Electrodermal activity (`"eda"`, `eda_from_state`)
 
-Renders skin conductance in microsiemens (`eda_us`) as the sum of a slow tonic level (`eda_tonic_us`), event-locked phasic skin conductance responses (`eda_phasic_us`), and small measurement noise (0.01 µS SD).
-
-- **Tonic level:** Combines `eda_tonic_us` (default `4.0` µS) with `eda_drift_us` (`0.5` µS) driven by the same breathwise `state.depth_drift` arousal process used by the pupil adapter (low-pass filtered at 0.035 Hz, or a 0.025 Hz sinusoid in analytic runs), floored at `0` µS.
-- **Phasic SCRs:** Realised sigh onsets (`eda_sigh_scr_us = 0.45` µS), breath-hold onsets (`eda_hold_scr_us = 0.35` µS), and task cues (`eda_cue_scr_us = 0.25` µS) each trigger a unit-peak Bateman bi-exponential response (`exp(-t / 8.0) - exp(-t / 1.5)`, peaking near 3.1 s after onset).
-
-**Calibration status:** Literature-parameterised (standard tonic range and Bateman SCR time constants; not empirically calibrated from HARP cohorts).
+Renders observed (`eda_us`), tonic (`eda_tonic_us`), and phasic (`eda_phasic_us`) skin conductance in µS at 10 Hz by default. Tonic level follows `eda_tonic_us = 4.0` µS plus `eda_drift_us = 0.5` µS driven by the same smoothed `depth_drift` arousal process used by the pupil adapter. Realised sighs (`0.45` µS), breath holds (`0.35` µS), and task cues (`0.25` µS) trigger unit-peak Bateman bi-exponential SCRs (1.5 s rise, 8.0 s decay, peaking near 3.1 s). Literature-parameterised; omits site differences, thermal drift, and spontaneous non-specific SCRs.
 
 ### Respiratory muscle surface EMG (`"resp_emg"`, `resp_emg_from_state`)
 
-Renders surface diaphragm or intercostal electromyography (`resp_emg_uv`) alongside its underlying muscular effort envelope (`resp_emg_env_uv`) at 250 Hz by default.
-
-- **Direct mechanical effort coupling:** The clean envelope scales with inspiratory muscle pressure as `emg_gain_uv_per_cmh2o * sqrt(max(P_mus, 0))` and modulates a unit-RMS 20 to 100 Hz motor-unit noise carrier drawn directly on the EMG clock, plus 0.5 µV baseline noise.
-- **Obstructive vs central apnoea separation:** Because `resp_emg` reads `state.pmus` rather than realised airway flow, obstructive apnoeas (where respiratory muscles keep pulling against a closed airway) preserve clear EMG bursts while airflow and SpO₂ drop, whereas central apnoeas (such as `cheyne_stokes` pauses or breath holds) drop EMG effort to zero. In `model="analytic"` runs where `P_mus` is not solved mechanically, `simulate_respiration(..., resp_emg=True)` estimates inspiratory effort from elastic recoil and resistive pressure on the same breath.
-- **Cardiac QRS contamination:** Adds beat-locked ECG bleed (`emg_ecg_bleed_uv = 40.0` µV default; set to `0.0` for cardiac-free ground truth) so denoising and ECG-gating pipelines can be tested against known effort envelopes.
-
-**Calibration status:** Literature-parameterised (surface diaphragm/parasternal amplitude scaling, 20 to 100 Hz band-limited carrier, and QRS bleed ratio; not empirically calibrated from HARP cohorts).
+Renders surface respiratory EMG (`resp_emg_uv`) and its effort envelope (`resp_emg_env_uv = emg_gain_uv_per_cmh2o * sqrt(max(P_mus, 0))`) on a 20 to 100 Hz motor-unit carrier at 250 Hz, with beat-locked QRS ECG bleed (`emg_ecg_bleed_uv = 40.0` µV). Because effort reads `state.pmus` rather than realised flow, obstructive apnoeas keep clear EMG bursts while central apnoeas and breath holds drop effort to zero. Literature-parameterised; single scalar channel omits diaphragm vs intercostal timing.
 
 ### Phenomenological scalp EEG, EOG, and limbic iEEG (`"eeg"`, `eeg_from_state`)
 
-Renders a single-channel phenomenological scalp EEG trace (`eeg_uv`), a companion vertical EOG trace (`eog_uv`), a phenomenological limbic intracranial EEG trace (`ieeg_uv`), and the instantaneous alpha frequency (`eeg_alpha_hz_inst`) at 250 Hz by default.
+Renders a single-channel phenomenological scalp EEG (`eeg_uv`), vertical EOG (`eog_uv`), illustrative limbic iEEG (`ieeg_uv`), and instantaneous alpha frequency (`eeg_alpha_hz_inst`) at 250 Hz by default.
 
-- **Empirical HARP wake spectrum and artefacts (scalp EEG/EOG):** Clean 0.5 to 35 Hz scalp activity combines an aperiodic 1/f background (`eeg_1f_exponent = 1.1`), an alpha component (`eeg_alpha_uv = 3.3` µV RMS near `eeg_alpha_hz = 10.1` Hz), and a beta component (`eeg_beta_uv = 3.4` µV RMS over 13 to 30 Hz) scaled to `eeg_broadband_uv = 10.0` µV total RMS, anchored to BOAS human-scored wake recordings (40 adults). Beat-locked QRS contamination (`eeg_qrs_bleed_uv = 18.0` µV, anchored to mastoid-referenced PSG-IPA wake epochs, 20 adults) and shared Poisson eye-blink transients (`51` µV peak on EOG, `eeg_blink_uv = 32.0` µV on scalp, anchored to BOAS wake; rate set by `Hardware.pupil_blink_rate_per_min`, drawn as an independent event stream from `pupil.py`) are added on the observation clock.
-- **Slow PaCO₂ alpha slowing:** Instantaneous alpha frequency shifts linearly with arterial CO₂ around baseline `etco2_mmhg` at `eeg_co2_alpha_shift_hz_per_mmhg = -0.08` Hz/mmHg, so hypercapnia during breath holds or inhaled CO₂ slows alpha slightly and hypocapnia speeds it up.
-- **Tunable nasal-airflow-gated phase-amplitude coupling (PAC):** Nasal airflow `(1 - oral_leak_frac) * clip(flow / mean_insp_flow, -1, 1)` modulates oscillatory amplitude multiplicatively. Oral breathing (`oral_leak_frac = 1.0`) or airway occlusion drops the nasal drive cleanly to zero.
-  - On **scalp EEG**, `eeg_nasal_pac_depth` defaults to `0.0`, giving a strict null testbed where respiratory artefacts can still enter through cardiac QRS bleed, blinks, or slow CO₂ alpha slowing without assuming direct scalp neural locking. Set a positive value (for example `0.10` to `0.20`) when explicitly running power or recovery simulations for respiratory-locked scalp modulation.
-  - On **limbic iEEG**, `ieeg_uv` combines illustrative theta (4 to 8 Hz) and gamma (35 to 75 Hz) bands modulated by `ieeg_nasal_pac_depth = 0.35` by default to represent nasal-respiration-coupled olfactory and limbic activity.
+- **HARP-anchored scalp wake spectrum and artefacts:** Clean 0.5 to 35 Hz activity combines a 1/f background (`eeg_1f_exponent = 1.1`), alpha (`3.3` µV RMS near `10.1` Hz), and beta (`3.4` µV RMS over 13 to 30 Hz) scaled to `10.0` µV total RMS (BOAS wake, n = 40), plus QRS bleed (`18.0` µV, PSG-IPA wake, n = 20) and Gaussian eye blinks (`51` µV on EOG, `32.0` µV on scalp).
+- **Shared pupil and EOG blink timing:** When `"pupil"` and `"eeg"` are rendered together through `simulate()` or `simulate_respiration(..., pupil=True, eeg=True)`, both adapters share one Poisson blink onset stream (`PhysiologicalState.blink_onsets_s`), centring each EOG blink peak inside the corresponding closed-lid pupil gap.
+- **Strict null defaults for nasal PAC:** Both `eeg_nasal_pac_depth` and `ieeg_nasal_pac_depth` default to `0.0`. Pass a positive value (for example `ieeg_nasal_pac_depth=0.35` or `eeg_nasal_pac_depth=0.15`) when explicitly testing nasal-airflow-gated phase-amplitude coupling; oral breathing (`oral_leak_frac = 1.0`) or occlusion zeroes the nasal drive cleanly.
+- **Slow PaCO₂ alpha slowing:** `eeg_alpha_hz_inst` shifts with arterial CO₂ at `eeg_co2_alpha_shift_hz_per_mmhg = -0.08` Hz/mmHg (illustrative).
 
-**Honest scope warning (phenomenological model only):** `eeg_from_state` is an explicitly phenomenological single-channel spectral and artefact generator. It is **not** a multi-channel forward dipole model, volume-conduction head model, or biophysical neural-mass network, and its limbic `ieeg_uv` amplitudes and `eeg_co2_alpha_shift_hz_per_mmhg` slope are illustrative rather than HARP-calibrated. Use it to test spectral, PAC, CO₂-drift, and cardiac/ocular artefact pipelines against known respiratory ground truth rather than to infer cortical source localisation or scalp topography.
+**Scope warning:** `eeg_from_state` is an explicitly phenomenological single-channel spectral and artefact generator. It is not a multi-channel dipole model, head model, or neural-mass network; EOG omits slow ocular drift between blinks, and `ieeg_uv` amplitudes plus the CO₂ alpha slope are illustrative.
 
 ---
 
-## Configurable `Hardware` parameters
+## Configurable `Hardware` parameters (opt-in adapters)
 
-All parameters for the six opt-in sensors live on `Hardware`. Shared `Hardware.noise_level` (default `0.01`) scales measurement noise on `bp` (`10 * noise_level` mmHg SD), `spo2` (`20 * noise_level` pp SD), and `imu` (`0.1 * noise_level` m/s² on acceleration and `noise_level` deg/s on gyro).
+Shared `Hardware.noise_level` (default `0.01`) scales measurement noise on `bp` (`10 * noise_level` mmHg SD), `spo2` (`20 * noise_level` pp SD), and `imu` (`0.1 * noise_level` m/s² on acceleration, `noise_level` deg/s on gyro). For `fnirs` and `pupil` parameters, see [Optical fNIRS](fnirs.md) and [Pupil Diameter](pupil.md).
 
 ### Cardiopulmonary and motion (`bp`, `spo2`, `imu`)
 
@@ -156,7 +158,7 @@ All parameters for the six opt-in sensors live on `Hardware`. Shared `Hardware.n
 | `bp` | `bp_fs_hz` | `100.0` | Finite, `> 0` | Arterial pressure sampling rate in Hz |
 | `bp` | `bp_sbp_mmhg` | `119.0` | `bp_dbp_mmhg < sbp < inf` | Baseline systolic blood pressure in mmHg |
 | `bp` | `bp_dbp_mmhg` | `61.0` | `0 < dbp < bp_sbp_mmhg` | Baseline diastolic blood pressure in mmHg |
-| `bp` | `bp_mayer_mmhg` | `0.67` | Finite, `>= 0` | Systolic ~0.1 Hz Mayer-wave RMS amplitude in mmHg |
+| `bp` | `bp_mayer_mmhg` | `0.67` | Finite, `>= 0` | Systolic ~0.10 Hz Mayer-wave RMS amplitude in mmHg |
 | `bp` | `bp_resp_dip_mmhg` | `3.3` | Finite, `>= 0` | Extreme-to-extreme respiratory systolic pressure swing in mmHg |
 | `spo2` | `spo2_fs_hz` | `1.0` | Finite, `> 0` | Oximeter sampling rate in Hz |
 | `spo2` | `spo2_baseline_pct` | `97.0` | `[50, 100)` | Resting baseline arterial oxygen saturation in % |
@@ -188,14 +190,18 @@ All parameters for the six opt-in sensors live on `Hardware`. Shared `Hardware.n
 | `eeg` | `eeg_alpha_hz` | `10.1` | Finite, `>= 0` | Baseline scalp alpha centre frequency in Hz |
 | `eeg` | `eeg_1f_exponent` | `1.1` | Finite, `>= 0` | Positive 1/f aperiodic power-law exponent |
 | `eeg` | `eeg_nasal_pac_depth` | `0.0` | Finite, `>= 0` | Nasal-airflow amplitude modulation depth on scalp alpha/beta (strict null default) |
-| `eeg` | `ieeg_nasal_pac_depth` | `0.35` | Finite, `>= 0` | Nasal-airflow amplitude modulation depth on limbic theta/gamma |
+| `eeg` | `ieeg_nasal_pac_depth` | `0.0` | Finite, `>= 0` | Nasal-airflow amplitude modulation depth on limbic theta/gamma (strict null default) |
 | `eeg` | `eeg_qrs_bleed_uv` | `18.0` | Finite, `>= 0` | Beat-locked cardiac QRS peak amplitude on scalp EEG in µV |
 | `eeg` | `eeg_blink_uv` | `32.0` | Finite, `>= 0` | Concurrent blink artefact peak on scalp EEG in µV (EOG peak fixed at 51 µV; rate uses `pupil_blink_rate_per_min`) |
 | `eeg` | `eeg_co2_alpha_shift_hz_per_mmhg` | `-0.08` | Finite | Linear shift in alpha frequency per mmHg change in arterial PaCO₂ |
 
 ---
 
-## Output keys, CLI flags, CSV files, and units
+## CLI flags and output files (opt-in adapters)
+
+```sh
+phrenic simulate --out demo --preset quiet_rest --duration-s 120 --bp --spo2 --imu --eda --resp-emg --eeg
+```
 
 | Sensor | CLI flag | Output CSV | Returned keys and units |
 | :--- | :--- | :--- | :--- |
@@ -208,20 +214,9 @@ All parameters for the six opt-in sensors live on `Hardware`. Shared `Hardware.n
 
 ---
 
-## Calibration basis and honest limits
-
-| Sensor | Basis | Empirical targets [10th to 90th percentiles] | Primary limits |
-| :--- | :--- | :--- | :--- |
-| **`bp`** | HARP-calibrated (VitalDB, n = 29; capnography subset n = 28) | SBP 119 [103 to 137], DBP 61 [51 to 72], MAP 84 [70 to 92] mmHg; Mayer RMS 0.67 [0.31 to 1.25] SBP and 0.37 [0.20 to 0.86] MAP mmHg; inspiratory dip 3.3 [1.0 to 5.9] mmHg extreme-to-extreme | Perioperative operative-care cohort with unresolved ventilation mode; healthy awake mmHg baseline remains uncalibrated (von Lühmann thumb transducer lacks mmHg units) |
-| **`spo2`** | HARP-calibrated (BOAS wake n = 21; PSG-IPA n = 20; UCDDB n = 25; CAP n = 28; BIDMC n = 40; MULPA n = 38) | Awake baseline 97% [96 to 99.6%]; 1 pp display step; stable 1 s fluctuation 0.20 [0.17 to 0.28] pp; apnoea nadir lag 12 [-10 to 16] s after event end (26 [7 to 35] s after onset); trace drop 2.5 [1.2 to 3.7] pp | Baseline varies substantially across awake rest (97 to 100%) and overnight sleep cohorts (92.6 to 95.0%); well-mixed single lung store omits ventilation-perfusion shunt and altitude effects |
-| **`imu`** | HARP-calibrated (MULPA head rest n = 40; bursts n = 36) | Respiratory 0.016 [0.011 to 0.039] m/s² and 0.16 [0.11 to 0.35] deg/s; ECG-locked BCG 0.0074 [0.0050 to 0.0136] m/s² (vs 0.023 total cardiac band); burst peak 0.27 [0.18 to 0.60] m/s² and 3.7 [2.6 to 9.6] deg/s | Head-mounted IMU only; HARP had no chest accelerometer or gyroscope recordings, so chest-IMU placement remains uncalibrated |
-| **`eda`** | Literature-parameterised | Tonic 4.0 µS; Bateman SCR kernel (1.5 s rise, 8.0 s decay); event SCRs 0.25 to 0.45 µS | Not empirically calibrated from HARP; omits palmar vs distal placement differences, temperature drift, and non-specific spontaneous SCR bursts |
-| **`resp_emg`** | Literature-parameterised | Envelope `6.0 * sqrt(max(P_mus, 0))` µV on a 20 to 100 Hz carrier; 40 µV QRS bleed | Not empirically calibrated from HARP; single scalar effort channel omits diaphragm vs intercostal timing differences and electrode-motion artefacts |
-| **`eeg` / `ieeg`** | Mixed: HARP-anchored scalp spectrum and artefacts (BOAS wake n = 40; PSG-IPA wake n = 20; Rybář n = 12 cross-check) + phenomenological neural/CO₂/PAC terms | Clean 0.5 to 35 Hz RMS 10 [6.4 to 16.8] µV, 1/f exponent 1.1 [0.68 to 1.39], alpha 10.1 [9.1 to 10.8] Hz / 3.3 [1.7 to 5.9] µV, beta 3.4 [2.2 to 5.4] µV; PSG-IPA QRS 18 [3.6 to 30] µV; EOG blink 51 [41 to 75] µV and scalp blink 32 [22 to 51] µV | Explicitly phenomenological single-channel model (not a multi-channel dipole, head-model, or neural-mass simulator); scalp PAC defaults to strict null `0.0`; limbic `ieeg_uv` amplitudes and `-0.08` Hz/mmHg CO₂ alpha slope are illustrative |
-
----
-
 ## References
 
+- Birn, R. M., Smith, M. A., Jones, T. B., & Bandettini, P. A. (2008). The respiration response function: The temporal dynamics of fMRI signal fluctuations related to changes in respiration. *NeuroImage*, 40(2), 644-654. https://doi.org/10.1016/j.neuroimage.2007.11.059
+- Guy, E. F. S., Knopp, J., Lerios, T., & Chase, J. G. (2023). Pressure, flow, and dynamic thoraco-abdominal circumferences data for adults breathing under CPAP therapy (version 1.0.0). *PhysioNet*. https://doi.org/10.13026/25q9-y416
 - Severinghaus, J. W. (1979). Simple, accurate equations for human blood O2 dissociation computations. *Journal of Applied Physiology*, 46(3), 599-602.
-- Calibration cohorts from the [HARP archive](https://huggingface.co/datasets/brain-body-cognition/harp-public): [UCDDB](https://physionet.org/content/ucddb/1.0.0/), [BIDMC](https://physionet.org/content/bidmc/1.0.0/), [BOAS (`ds005555`)](https://github.com/OpenNeuroDatasets/ds005555), and [von Lühmann Dataset I](https://pmc.ncbi.nlm.nih.gov/articles/PMC7550457/), alongside VitalDB, PSG-IPA, CAP, MULPA, and Rybář recordings processed through [HARP](https://github.com/brain-body-cognition/harp).
+- Calibration cohorts from the [HARP archive](https://huggingface.co/datasets/brain-body-cognition/harp-public): [UCDDB](https://physionet.org/content/ucddb/1.0.0/), [BIDMC](https://physionet.org/content/bidmc/1.0.0/), [BOAS (`ds005555`)](https://github.com/OpenNeuroDatasets/ds005555), [CapnoBase](https://doi.org/10.5683/SP2/NLB8IT), and [von Lühmann Dataset I](https://pmc.ncbi.nlm.nih.gov/articles/PMC7550457/), alongside VitalDB, PSG-IPA, CAP, MULPA, Synchrony, BBBD, and Tobii `ds007537` recordings processed through [HARP](https://github.com/brain-body-cognition/harp).

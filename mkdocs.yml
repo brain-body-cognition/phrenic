@@ -21,10 +21,11 @@ markdown_extensions:
           format: !!python/name:pymdownx.superfences.fence_code_format
 nav:
   - Overview: index.md
-  - Model & Calibration: model.md
-  - Optical fNIRS Sensor: fnirs.md
-  - Pupil Sensor: pupil.md
-  - Cardiopulmonary, Autonomic & EEG: sensors.md
+  - Physiological Model: model.md
+  - Sensors:
+      - Overview & Evidence Tiers: sensors.md
+      - Optical fNIRS: fnirs.md
+      - Pupil Diameter: pupil.md
   - Custom Sensors & Inference: sbi-and-extensibility.md
   - Tutorials:
       - Lung mechanics and sensors: tutorials/lung-mechanics-and-sensors.md

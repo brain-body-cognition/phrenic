@@ -10,7 +10,7 @@ This gives you coupled respiratory, autonomic, and eye-tracking traces with exac
 
 ### Python API
 
-Select `"pupil"` in `Hardware.sensors` to render only the eye-tracker channels (or leave `Hardware.sensors=None` to render the 13 default built-in sensors together; 6 further opt-in sensors are documented in [Cardiopulmonary, Autonomic & EEG Sensors](sensors.md)):
+Select `"pupil"` in `Hardware.sensors` to render only the eye-tracker channels (or leave `Hardware.sensors=None` in `simulate()` to render all 13 default adapters; see [Sensors & Evidence Tiers](sensors.md) for how defaults differ across `simulate()`, `simulate_respiration()`, and the CLI):
 
 ```python
 from phrenic import Hardware, Physiology, Protocol, simulate
@@ -107,7 +107,7 @@ The adapter drives fractional diameter changes on the physiology clock from thre
 1. **Respiratory phase wave:** Normalised lung expansion `2 * (volume - v_floor) / vt_l - 1` combined with a flow lead `0.55 * 2 * flow / vt_l` and scaled by `pupil_resp_frac / 1.10`. The flow lead advances the drive so that after iris filtering the first harmonic has amplitude `pupil_resp_frac` at quiet rest and peaks in early expiration (around 210° to 240° after inspiratory onset). Deeper sighs and flat glottic holds pass naturally through `volume` and `flow`.
 2. **Shared autonomic fluctuations:** Vasomotor ~0.10 Hz hippus enters via `pupil_hippus_frac * state.mayer`. Slow tonic arousal drift enters via `pupil_drift_frac` times breath-held `state.depth_drift` smoothed with a 0.035 Hz first-order low-pass filter (or a random-phase 0.025 Hz sinusoid when `depth_drift` is absent in analytic runs).
 3. **Optional sigh pulse:** When `pupil_sigh_frac > 0`, each realised sigh in `state.sigh_windows_s` adds an extra Hoeks-Levelt gamma impulse starting 0.15 s after breath onset and peaking at 1.25 s.
-4. **Blinks and post-blink rebound:** Homogeneous Poisson blink onsets mask `pupil_diameter_mm` to `NaN` for a closed-lid duration drawn from Normal(0.15 s, 0.03 s) clipped to [0.08, 0.24] s, keeping missingness separate from the small post-blink dilation (+0.9% at 0.75 s) and constriction (-1.0% at 1.25 s) that return near baseline by 2.75 s.
+4. **Blinks and post-blink rebound:** Homogeneous Poisson blink onsets mask `pupil_diameter_mm` to `NaN` for a closed-lid duration drawn from Normal(0.15 s, 0.03 s) clipped to [0.08, 0.24] s, keeping missingness separate from the small post-blink dilation (+0.9% at 0.75 s) and constriction (-1.0% at 1.25 s) that return near baseline by 2.75 s. When `"pupil"` and `"eeg"` are rendered together through `simulate()` or `simulate_respiration(..., pupil=True, eeg=True)`, both adapters share one blink onset stream so EOG deflections align with closed-lid pupil gaps.
 
 ### Empirical calibration
 

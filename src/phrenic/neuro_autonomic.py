@@ -3,7 +3,7 @@
 import numpy as np
 from scipy.signal import lfilter
 
-from .sensors import _clock
+from .sensors import _blink_onsets, _clock
 from .types import Hardware, PhysiologicalState
 
 
@@ -130,7 +130,7 @@ def eeg_from_state(
     alpha_hz = _setting(hardware, "eeg_alpha_hz", 10.1)
     exponent = _setting(hardware, "eeg_1f_exponent", 1.1)
     scalp_depth = _setting(hardware, "eeg_nasal_pac_depth", 0.0)
-    limbic_depth = _setting(hardware, "ieeg_nasal_pac_depth", 0.35)
+    limbic_depth = _setting(hardware, "ieeg_nasal_pac_depth", 0.0)
     qrs_gain = _setting(hardware, "eeg_qrs_bleed_uv", 18.0)
     blink_gain = _setting(hardware, "eeg_blink_uv", 32.0)
     blink_rate = _setting(hardware, "pupil_blink_rate_per_min", 15.0)
@@ -178,11 +178,17 @@ def eeg_from_state(
     if qrs_gain:
         scalp += qrs_gain * _qrs(t, state.beats_s)
     eog = rng.normal(0, 1, len(t))
-    # EEG and EOG share the ocular events. Their rate follows the pupil
-    # hardware setting; the pupil adapter has its own random event stream.
-    count = rng.poisson(state.protocol.duration_s * blink_rate / 60)
+    # EEG, EOG, and pupil share ocular blink onsets whenever rendered together
+    # (centring the EOG peak near the midpoint of the ~0.15 s closed-lid gap).
+    shared_onsets = getattr(state, "blink_onsets_s", None)
+    if blink_rate == 0:
+        centres = np.empty(0, dtype=float)
+    elif shared_onsets is not None:
+        centres = np.asarray(shared_onsets, dtype=float) + 0.075
+    else:
+        centres = _blink_onsets(state.protocol.duration_s, blink_rate, rng) + 0.075
     blink = np.zeros_like(t)
-    for centre in rng.uniform(0, state.protocol.duration_s, count):
+    for centre in centres:
         lo, hi = t.searchsorted([centre - 0.25, centre + 0.25])
         blink[lo:hi] += np.exp(-0.5 * ((t[lo:hi] - centre) / 0.055) ** 2)
     eog += 51 * blink

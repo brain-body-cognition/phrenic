@@ -1,12 +1,15 @@
 """Mechanistic lung, chest-wall, and multi-sensor modelling of human breathing."""
 
-__version__ = "0.5.0"
+__version__ = "0.5.1"
 
 from .api import simulate_respiration, simulate_sensors_from_flow
+from .cardiopulm import bp_from_state, imu_from_state, spo2_from_state
 from .drive import simulate_mechanics_core
+from .fnirs import fnirs_from_state
 from .gas import simulate_two_pool_co2
 from .inverse import SimulationPosterior
 from .mechanics import solve_lung_mechanics
+from .neuro_autonomic import eda_from_state, eeg_from_state, resp_emg_from_state
 from .pipeline import simulate, simulate_batch
 from .plot import save_simulation_figure
 from .presets import (
@@ -21,12 +24,18 @@ from .priors import (
     clinical_deviant,
     demographic_prior_params,
 )
-from .registry import SENSOR_REGISTRY, register_sensor, render_sensors
-from .replay import replay_sensor_array
-from .cardiopulm import bp_from_state, imu_from_state, spo2_from_state
-from .neuro_autonomic import eda_from_state, eeg_from_state, resp_emg_from_state
-from .fnirs import fnirs_from_state
 from .pupil import pupil_from_state
+from .registry import (
+    EVIDENCE_TIERS,
+    OPT_IN_SENSORS,
+    SENSOR_REGISTRY,
+    SENSOR_SPECS,
+    SensorSpec,
+    register_sensor,
+    render_sensors,
+    sensor_metadata,
+)
+from .replay import replay_sensor_array
 from .sensors import (
     apply_dc_rip_realism,
     bold_rrf_from_volume,
@@ -40,29 +49,31 @@ from .types import Hardware, PhysiologicalState, Physiology, Protocol
 
 __all__ = [
     "CLINICAL_DEVIANTS",
+    "EVIDENCE_TIERS",
     "MECHANICS_PRESETS",
+    "OPT_IN_SENSORS",
     "PRESET_SHARED_DEFAULTS",
     "SENSOR_REGISTRY",
+    "SENSOR_SPECS",
     "BlindPrior",
     "Hardware",
     "NormativePrior",
     "PhysiologicalState",
     "Physiology",
     "Protocol",
+    "SensorSpec",
     "SimulationPosterior",
     "__version__",
     "apply_dc_rip_realism",
     "bold_rrf_from_volume",
+    "bp_from_state",
     "capnogram_from_flow",
     "clinical_deviant",
     "demographic_prior_params",
-    "bp_from_state",
-    "spo2_from_state",
-    "imu_from_state",
     "eda_from_state",
-    "resp_emg_from_state",
     "eeg_from_state",
     "fnirs_from_state",
+    "imu_from_state",
     "meg_head_coils_from_volume",
     "motion_artifact_wave",
     "pupil_from_state",
@@ -70,7 +81,9 @@ __all__ = [
     "render_sensors",
     "replay_sensor_array",
     "resolve_mechanics_params",
+    "resp_emg_from_state",
     "save_simulation_figure",
+    "sensor_metadata",
     "simulate",
     "simulate_batch",
     "simulate_mechanics_core",
@@ -78,6 +91,7 @@ __all__ = [
     "simulate_sensors_from_flow",
     "simulate_two_pool_co2",
     "solve_lung_mechanics",
+    "spo2_from_state",
     "thermistor_from_flow",
     "thoracic_impedance_from_chest",
 ]

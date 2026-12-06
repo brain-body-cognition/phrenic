@@ -3,7 +3,7 @@
 import numpy as np
 from scipy.signal import convolve, lfilter
 
-from .sensors import _clock
+from .sensors import _blink_onsets, _clock
 from .types import Hardware, PhysiologicalState
 
 
@@ -22,6 +22,7 @@ def pupil_from_state(
         hardware, rng, state.protocol.duration_s, state.fs, state.latent_time_s,
         state.volume, state.flow, state.physiology.vt_l, state.v_floor,
         state.ecg_time_s, state.mayer, state.depth_drift, state.sigh_windows_s,
+        blink_onsets_s=getattr(state, "blink_onsets_s", None),
     )
 
 
@@ -32,7 +33,8 @@ def _iris_response(age):
 
 
 def _render_pupil(hw, rng, duration, fs, latent_time, volume, flow, vt, floor,
-                  ecg_time, mayer, depth_drift, sigh_windows):
+                  ecg_time, mayer, depth_drift, sigh_windows, *,
+                  blink_onsets_s=None):
     if not (0 < hw.pupil_fs_hz < np.inf and 0 < hw.pupil_baseline_mm < np.inf):
         raise ValueError("Pupil sampling frequency and baseline diameter must be finite and positive")
     for name in ("pupil_resp_frac", "pupil_hippus_frac", "pupil_drift_frac",
@@ -78,10 +80,15 @@ def _render_pupil(hw, rng, duration, fs, latent_time, volume, flow, vt, floor,
     clean = hw.pupil_baseline_mm * (1 + fraction)
     measured = clean.copy()
     mask = np.zeros(t.size, dtype=bool)
-    # Homogeneous Poisson onsets. Missing frames and the small post-blink
-    # dilation/constriction have separate support in the observed trace.
-    count = rng.poisson(duration * hw.pupil_blink_rate_per_min / 60)
-    for onset in rng.uniform(0, duration, count):
+    # Homogeneous Poisson onsets (or shared onsets from state when paired with EOG/EEG).
+    # Missing frames and the small post-blink rebound have separate support.
+    if hw.pupil_blink_rate_per_min == 0:
+        onsets = np.empty(0, dtype=float)
+    elif blink_onsets_s is not None:
+        onsets = np.asarray(blink_onsets_s, dtype=float)
+    else:
+        onsets = _blink_onsets(duration, hw.pupil_blink_rate_per_min, rng)
+    for onset in onsets:
         width = np.clip(rng.normal(0.15, 0.03), 0.08, 0.24)
         lo, opens, hi = t.searchsorted([onset, onset + width, onset + 2.75])
         mask[lo:opens] = True

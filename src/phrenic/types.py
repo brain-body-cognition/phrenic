@@ -195,7 +195,7 @@ class Hardware:
     eeg_alpha_hz: float = 10.1
     eeg_1f_exponent: float = 1.1
     eeg_nasal_pac_depth: float = 0.0
-    ieeg_nasal_pac_depth: float = 0.35
+    ieeg_nasal_pac_depth: float = 0.0
     eeg_qrs_bleed_uv: float = 18.0
     eeg_blink_uv: float = 32.0
     eeg_co2_alpha_shift_hz_per_mmhg: float = -0.08
@@ -236,3 +236,5 @@ class PhysiologicalState:
     protocol: Protocol
     # Breath-start time and slow tidal-depth drive (unit-SD OU process).
     depth_drift: np.ndarray | None = None
+    # Optional shared blink onset times (s) coordinating pupil and EOG/EEG renders.
+    blink_onsets_s: np.ndarray | None = None

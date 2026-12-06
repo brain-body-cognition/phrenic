@@ -11,8 +11,8 @@ from scipy.signal import butter, sosfiltfilt
 
 from .drive import simulate_mechanics_core
 from .mechanics import _split_chest_wall
-from .registry import OPT_IN_SENSORS
 from .presets import PRESET_SHARED_DEFAULTS, resolve_mechanics_params
+from .registry import OPT_IN_SENSORS
 from .sensors import _clock, _synthesize_sensors
 
 _TRUTH_COLUMNS = (

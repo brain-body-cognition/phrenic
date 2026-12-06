@@ -11,7 +11,13 @@ import pandas as pd
 from .api import _windows
 from .drive import simulate_mechanics_core
 from .gas import simulate_two_pool_co2
-from .registry import SENSOR_REGISTRY, SensorAdapter, render_sensors
+from .registry import (
+    OPT_IN_SENSORS,
+    SENSOR_REGISTRY,
+    SensorAdapter,
+    render_sensors,
+    sensor_metadata,
+)
 from .sensors import _cardiac_beats, _clock, motion_artifact_wave
 from .types import Hardware, PhysiologicalState, Physiology, Protocol
 
@@ -128,6 +134,11 @@ def simulate(
         physiology=p, protocol=pr,
     )
     sensors = render_sensors(state, hw, rng)
+    selected = (
+        tuple(name for name in SENSOR_REGISTRY if name not in OPT_IN_SENSORS)
+        if hw.sensors is None
+        else tuple(hw.sensors)
+    )
     return {
         "time_s": time_s,
         "fs": pr.fs,
@@ -139,6 +150,7 @@ def simulate(
         "physiology": p,
         "protocol": pr,
         "hardware": hw,
+        "sensor_metadata": sensor_metadata(selected),
         **sensors,
     }
 
