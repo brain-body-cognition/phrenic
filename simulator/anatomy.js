@@ -14,6 +14,7 @@
 (function (root) {
   "use strict";
   var D2 = root.PhrenicAnatomy2D;
+  var SUB = root.PhrenicSubject2D;
   function clamp(x, lo, hi) { return Math.max(lo, Math.min(hi, x)); }
 
   var MODEL_URL = "assets/thorax_v2.glb", DRACO_PATH = "assets/draco/";
@@ -47,6 +48,7 @@
     this.layers = Object.assign({}, DEFAULT_LAYERS);
     this.cam = Object.assign({}, CAMERA);
     this.hl = null; this.hoverHl = null; this.callouts = []; this.onCallout = null; this.showLabels = true;
+    this.sensors = []; this.scene = "lab"; this.revealHidden = false;
     this.parts = []; this.anchors = {}; this.nodes = {}; this.lastFrame = null; this.lastT = null;
     this.ready = false; this.loaded = false; this.failed = false;
     this.nerve = { phrenic: { uDrive: { value: 0 }, uPhase: { value: 0 }, uGlow: { value: null } },
@@ -64,6 +66,7 @@
     el.innerHTML =
       '<canvas class="anat-gl" aria-label="3D chest anatomy: lungs, airways, pulmonary vessels, heart, diaphragm and the phrenic and vagus nerves. Drag to rotate, scroll to zoom, double-click to reset."></canvas>' +
       '<svg class="anat-svg" role="img" aria-label="Breathing diagram"></svg>' +
+      '<svg class="anat-subject" role="img" aria-label="Virtual subject with active sensors and translucent internal physiology"></svg>' +
       '<svg class="anat-leaders" aria-hidden="true"></svg>' +
       '<div class="anat-callouts"></div>' +
       '<div class="anat-hint">Drag to rotate \u00b7 scroll to zoom \u00b7 double-click to reset</div>' +
@@ -71,6 +74,7 @@
     this.el = el;
     this.canvas = el.querySelector(".anat-gl");
     this.svg = el.querySelector(".anat-svg");
+    this.subjectSvg = el.querySelector(".anat-subject");
     this.leaderEl = el.querySelector(".anat-leaders");
     this.calloutEl = el.querySelector(".anat-callouts");
     this.hint = el.querySelector(".anat-hint");
@@ -83,7 +87,7 @@
       '<label><input type="checkbox" data-layer="fullLeftLung"> Left lung</label>' +
       '<label><input type="checkbox" data-layer="heart" checked> Heart</label>' +
       '<label><input type="checkbox" data-layer="ribs"> Ribs</label>' +
-      '<span class="seg dark sm" role="group" aria-label="Anatomy view"><button type="button" data-anat="3d">3D</button><button type="button" data-anat="diagram">Diagram</button><button type="button" data-anat="jar">Jar</button></span>' +
+      '<span class="seg dark sm" role="group" aria-label="Anatomy view"><button type="button" data-anat="3d">3D</button><button type="button" data-anat="subject">Subject</button><button type="button" data-anat="diagram">Diagram</button><button type="button" data-anat="jar">Jar</button></span>' +
       '<button type="button" class="linkbtn anat-reset">Reset</button>';
     this.labelsBtn = this.controls.querySelector(".anat-labels");
     var self = this;
@@ -116,6 +120,13 @@
     this.showLabels = !!on;
     this.labelsBtn.setAttribute("aria-pressed", String(this.showLabels));
     this._placeCallouts();
+    if (this.mode === "subject") this.redraw();
+  };
+  P.setSensors = function (keys, opts) {
+    this.sensors = Array.isArray(keys) ? keys.slice() : [];
+    if (opts && opts.scene !== undefined) this.scene = opts.scene || "lab";
+    if (opts && opts.revealHidden !== undefined) this.revealHidden = !!opts.revealHidden;
+    if (this.mode === "subject") this.redraw();
   };
   // Workspaces without layer controls show the default cutaway: heart and right lung, no ribcage, left lung open.
   P.defaultView = function () { this.layers = Object.assign({}, DEFAULT_LAYERS); this.setMode("3d"); this.resetCamera(); };
@@ -126,15 +137,17 @@
 
   P._syncMode = function () {
     var gl = this.mode === "3d" && this.loaded;
+    var sub = this.mode === "subject";
     this.canvas.style.display = gl ? "block" : "none";
-    this.svg.style.display = gl ? "none" : "block";
+    this.svg.style.display = (!gl && !sub) ? "block" : "none";
+    this.subjectSvg.style.display = sub ? "block" : "none";
     this.hint.style.display = gl ? "" : "none";
     var self = this;
     this.controls.querySelectorAll("[data-layer]").forEach(function (cb) { cb.checked = self.layers[cb.dataset.layer];
-      cb.disabled = self.mode === "jar" || (self.mode === "diagram" && (cb.dataset.layer === "rightLung" || cb.dataset.layer === "fullLeftLung")); });
+      cb.disabled = self.mode === "jar" || self.mode === "subject" || (self.mode === "diagram" && (cb.dataset.layer === "rightLung" || cb.dataset.layer === "fullLeftLung")); });
     this.controls.querySelectorAll("[data-anat]").forEach(function (b) { b.setAttribute("aria-pressed", String(b.dataset.anat === self.mode)); });
     this.controls.querySelector(".anat-reset").disabled = this.mode !== "3d";
-    this.labelsBtn.disabled = this.mode !== "3d";
+    this.labelsBtn.disabled = this.mode !== "3d" && this.mode !== "subject";
     this.loading.style.display = this.mode === "3d" && this.ready && !this.loaded && !this.failed ? "" : "none";
   };
 
@@ -433,6 +446,7 @@
     if (!f) return;
     this.lastFrame = f;
     if (this.mode === "3d" && this.loaded) this._render3D(f);
+    else if (this.mode === "subject" && (SUB || root.PhrenicSubject2D)) (SUB || root.PhrenicSubject2D).draw(this.subjectSvg, f, { scene: this.scene, sensors: this.sensors, showLabels: this.showLabels, revealHidden: this.revealHidden });
     else if (D2) D2[this.mode === "jar" ? "jar" : "diagram"](this.svg, f, this.layers);
     this._placeCallouts();
   };

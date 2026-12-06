@@ -39,7 +39,7 @@
     occluded: ["Airway closed", "Effort continues against a collapsed airway."],
     closed: ["Breath held", "Airflow falls to zero."]
   };
-  var st = { story: "pulmonary", state: "quiet", hidden: false };
+  var st = { story: "pulmonary", state: "quiet", hidden: false, disp: "standard" };
   var stream, clock, lastTs, ranges = {}, phaseKey = "", lastLower = 0, lastDraw = 0, nextEvent = Infinity;
   function story() { return STORIES[st.story]; }
   function scenario() { return story().states[st.state]; }
@@ -112,12 +112,19 @@
     $("exHidden").hidden = !st.hidden;
     $("exReveal").setAttribute("aria-pressed", String(st.hidden));
     $("exReveal").innerHTML = '<span aria-hidden="true">' + (st.hidden ? '−' : '＋') + '</span> ' + (st.hidden ? "Hide underlying physiology" : "Reveal hidden physiology");
+    document.querySelectorAll("#exDisp [data-disp]").forEach(function (b) { b.setAttribute("aria-pressed", String(b.dataset.disp === st.disp)); });
+    $("exRecorded").hidden = st.disp === "monitors";
+    $("exMonitor").hidden = st.disp !== "monitors";
     buildPlots($("exRecorded"), montage().keys, false);
     buildPlots($("exHiddenPlots"), hiddenKeys(), true);
+    if (App.stage.setSensors) App.stage.setSensors(montage().keys, { scene: st.story, revealHidden: st.hidden });
     setCallouts();
   }
   function draw() {
     var LP = window.PhrenicLabPlots, span = story().span, win = stream.window(span, 0.02);
+    if (st.disp === "monitors" && window.PhrenicMonitors) {
+      window.PhrenicMonitors.drawExploreMonitor($("exMonitor"), st.story, win, span, ranges);
+    }
     document.querySelectorAll("#wsExplore figure[data-signal]").forEach(function (fig) {
       if (fig.closest("[hidden]")) return;
       var k = fig.dataset.signal, ser = LP.stripSeries(k, win).main;
@@ -160,17 +167,28 @@
   $("exStories").addEventListener("click", function (e) { var b = e.target.closest("[data-story]"); if (b) select(b.dataset.story); });
   $("exStates").addEventListener("click", function (e) { var b = e.target.closest("[data-state]"); if (b) select(st.story, b.dataset.state); });
   $("exReveal").addEventListener("click", function () { st.hidden = !st.hidden; syncUI(); draw(); App.updateHash(); });
+  document.querySelectorAll("#exDisp [data-disp]").forEach(function (b) {
+    b.addEventListener("click", function () { st.disp = b.dataset.disp; syncUI(); draw(); App.updateHash(); });
+  });
   $("exSigh").addEventListener("click", function () { stream.trigger("sigh"); });
   $("exHold").addEventListener("click", function () { stream.trigger("hold"); });
   App.register("explore", {
     title: "Explore",
     activate: function (p) {
       var id = STORIES[p.story] ? p.story : st.story, state = STORIES[id].states[p.state] ? p.state : Object.keys(STORIES[id].states)[0];
-      st.hidden = p.hidden === "1"; App.stage.defaultView(); select(id, state); lastTs = null;
+      st.hidden = p.hidden === "1";
+      if (p.disp === "monitors" || p.disp === "standard") st.disp = p.disp;
+      App.stage.defaultView();
+      if (p.anat === "subject" || p.anat === "diagram" || p.anat === "jar") App.stage.setMode(p.anat);
+      select(id, state); lastTs = null;
     },
     deactivate: function () {},
     frame: frame,
     resize: function () { ranges = {}; },
-    hash: function () { return { story: st.story, state: st.state, hidden: st.hidden ? 1 : 0 }; }
+    hash: function () {
+      var h = { story: st.story, state: st.state, hidden: st.hidden ? 1 : 0 };
+      if (st.disp === "monitors") h.disp = "monitors";
+      return h;
+    }
   });
 })();

@@ -9,7 +9,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" type="image/png" href="assets/icon-192.png">
 <link rel="apple-touch-icon" href="assets/icon-192.png">
-<link rel="stylesheet" href="styles.css?v=202612061400">
+<link rel="stylesheet" href="styles.css?v=202612061600">
 </head>
 <body data-mode="explore">
 <header class="topbar">
@@ -38,7 +38,11 @@
     <div id="exEvents" class="ex-events" hidden><button class="btn" id="exSigh">Trigger sigh</button><button class="btn" id="exHold">6 s hold</button></div>
     <p class="phase" id="exPhase" aria-live="polite"></p>
     <button id="exReveal" type="button" class="reveal" aria-pressed="false" aria-controls="exHidden"><span aria-hidden="true">＋</span> Reveal hidden physiology</button>
-    <section class="ex-recorded" aria-label="Recorded signals"><h2>Recorded signals</h2><div id="exRecorded"></div></section>
+    <section class="ex-recorded" aria-label="Recorded signals">
+      <div class="rec-head"><h2>Recorded signals</h2><div class="seg sm" id="exDisp" role="group" aria-label="Display style"><button type="button" data-disp="standard" aria-pressed="true">Standard</button><button type="button" data-disp="monitors" aria-pressed="false">Monitors</button></div></div>
+      <div id="exRecorded"></div>
+      <div id="exMonitor" hidden></div>
+    </section>
     <section id="exHidden" class="ex-hidden" aria-label="Hidden physiology" hidden><h2>Hidden physiology <small>Model ground truth</small></h2><div id="exHiddenPlots"></div>
     <dl class="metrics">
       <div><dt><span id="exRateNum">–</span><small>/min</small></dt><dd>Breathing rate</dd></div>
@@ -106,7 +110,7 @@
   </aside>
   <section class="lab-traces" aria-label="Simulated recordings">
     <div class="lab-head">
-      <h2>Simulated recordings</h2>
+      <div class="lab-title-row"><h2>Simulated recordings</h2><div class="seg sm" id="labDisp" role="group" aria-label="Display style"><button type="button" data-disp="standard" aria-pressed="true">Standard</button><button type="button" data-disp="monitors" aria-pressed="false">Monitors</button></div></div>
       <div class="lab-ctrls">
         <div class="seg sm" id="labView" role="group" aria-label="View"><button type="button" data-view="live" title="Runs continuously; changes apply from the next breath.">Live</button><button type="button" data-view="snapshot" title="A fixed recording that the Python call reproduces.">Snapshot</button></div>
         <button type="button" class="btn sm" id="pause">Pause</button>
@@ -117,7 +121,7 @@
     </div>
     <div class="montage"><h3>Montage quick-presets</h3><div class="montage-options" id="labMontages" role="group" aria-label="Recording montage"></div></div>
     <p id="status" role="status"></p>
-    <div class="strips-wrap"><span id="labCapnoInfo" class="strip-info" hidden><span data-info="capno"></span></span><canvas id="strips" role="img" aria-label="Simulated recordings stacked on a shared time axis"></canvas></div>
+    <div class="strips-wrap"><span id="labCapnoInfo" class="strip-info" hidden><span data-info="capno"></span></span><canvas id="strips" role="img" aria-label="Simulated recordings stacked on a shared time axis"></canvas><div class="lab-monitors" id="labMonitors" hidden></div></div>
     <div class="lab-stats">
       <div class="stats-head"><h3>Breath statistics</h3><span class="note" id="statsNote"></span></div>
       <div class="stats-grid" id="stats"></div>
@@ -152,21 +156,23 @@
 <script src="vendor/three.min.js"></script>
 <script src="vendor/GLTFLoader.js"></script>
 <script src="vendor/DRACOLoader.js"></script>
-<script src="theme.js?v=202612061400"></script>
-<script src="plot.js?v=202612061400"></script>
-<script src="sim.js?v=202612061400"></script>
-<script src="stream.js?v=202612061400"></script>
-<script src="catalog.js?v=202612061400"></script>
-<script src="anatomy2d.js?v=202612061400"></script>
-<script src="anatomy.js?v=202612061400"></script>
-<script src="reconstruct_data.js?v=202612061400"></script>
-<script src="reconstruct.js?v=202612061400"></script>
-<script src="shell.js?v=202612061400"></script>
-<script src="explore.js?v=202612061400"></script>
-<script src="compare.js?v=202612061400"></script>
-<script src="lab-plots.js?v=202612061400"></script>
-<script src="lab.js?v=202612061400"></script>
-<script src="architecture.js?v=202612061400"></script>
-<script src="boot.js?v=202612061400"></script>
+<script src="theme.js?v=202612061600"></script>
+<script src="plot.js?v=202612061600"></script>
+<script src="sim.js?v=202612061600"></script>
+<script src="stream.js?v=202612061600"></script>
+<script src="catalog.js?v=202612061600"></script>
+<script src="anatomy2d.js?v=202612061600"></script>
+<script src="subject2d.js?v=202612061600"></script>
+<script src="anatomy.js?v=202612061600"></script>
+<script src="reconstruct_data.js?v=202612061600"></script>
+<script src="reconstruct.js?v=202612061600"></script>
+<script src="shell.js?v=202612061600"></script>
+<script src="lab-plots.js?v=202612061600"></script>
+<script src="monitors.js?v=202612061600"></script>
+<script src="explore.js?v=202612061600"></script>
+<script src="compare.js?v=202612061600"></script>
+<script src="lab.js?v=202612061600"></script>
+<script src="architecture.js?v=202612061600"></script>
+<script src="boot.js?v=202612061600"></script>
 </body>
 </html>

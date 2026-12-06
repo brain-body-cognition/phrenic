@@ -10,7 +10,7 @@
   function find(list, id) { for (var i = 0; i < list.length; i++) if (list[i][0] === id) return list[i]; return null; }
 
   var state = Object.assign({
-    view: "live", paused: false, mode: "simple", names: "plain", model: "mechanics", preset: "quiet_rest", activePreset: "quiet_rest", problem: "",
+    view: "live", disp: "standard", paused: false, mode: "simple", names: "plain", model: "mechanics", preset: "quiet_rest", activePreset: "quiet_rest", problem: "",
     asthma: false, narrowing: 0, narrowingPos: 0, effort_mode: "vt", peak_pmus_cmh2o: 6,
     duration_s: 30, fs: 100, seed: 1,
     rate_bpm: 14, rate_sd_bpm: 1, duty_cycle: 0.4, inh_pause_s: 0.15, exp_pause_s: 0.4, vt_l: 0.5, vt_cv: 0.08,
@@ -50,6 +50,7 @@
     state.hoverPin = null;
     App.stage.setCallouts(pins, onPin);
     App.stage.highlight(pinTone());
+    if (App.stage.setSensors) App.stage.setSensors(keys, { scene: "lab", revealHidden: true });
     document.querySelectorAll("#labMontages button").forEach(function (b) {
       if (b.dataset.montage === "all") {
         var avail = state.order.filter(available);
@@ -423,6 +424,24 @@
   function steadyRange(k, r) { return window.PhrenicPlot.steady(liveRanges, k, r); }
 
   function drawStrips(sim, t0, span) {
+    var isMon = state.disp === "monitors" && !!window.PhrenicMonitors;
+    $("strips").hidden = isMon;
+    $("labMonitors").hidden = !isMon;
+    if (isMon) {
+      $("labCapnoInfo").hidden = true;
+      window.PhrenicMonitors.drawLabBench($("labMonitors"), sim, t0, span, {
+        keys: shownKeys(), steady: sim.live ? steadyRange : null,
+        onHover: function (k) { App.stage.highlight(k ? LP.STRIPS[k].tone : pinTone()); },
+        onAction: function (act, k) {
+          var idx = state.order.indexOf(k); if (idx < 0) return;
+          if (act === "hide") { state.shown[k] = false; renderStripList(); schedule(); return; }
+          var dir = act === "up" ? -1 : 1, j = idx + dir;
+          while (j >= 0 && j < state.order.length && !(state.shown[state.order[j]] && available(state.order[j]))) j += dir;
+          if (j >= 0 && j < state.order.length) { var tmp = state.order[idx]; state.order[idx] = state.order[j]; state.order[j] = tmp; renderStripList(); schedule(); }
+        }
+      });
+      return;
+    }
     geom = LP.drawStrips($("strips"), sim, t0, span, { keys: shownKeys(), overlay: state.overlay, steady: sim.live ? steadyRange : null, highlight: highlightKeys() });
     var capnoInfo = $("labCapnoInfo"), row = geom ? geom.keys.indexOf("capno") : -1;
     capnoInfo.hidden = row < 0;
@@ -593,6 +612,14 @@
   });
   document.querySelectorAll("[data-names]").forEach(function (b) { b.addEventListener("click", function () { state.names = b.dataset.names; renderControls(); }); });
   document.querySelectorAll("#labView [data-view]").forEach(function (b) { b.addEventListener("click", function () { setView(b.dataset.view); }); });
+  function syncDisp() {
+    document.querySelectorAll("#labDisp [data-disp]").forEach(function (b) { b.setAttribute("aria-pressed", String(b.dataset.disp === state.disp)); });
+    if (active) { if (live()) liveDirty = true; else drawSnapshotStrips(); }
+    App.updateHash();
+  }
+  document.querySelectorAll("#labDisp [data-disp]").forEach(function (b) {
+    b.addEventListener("click", function () { state.disp = b.dataset.disp; syncDisp(); });
+  });
   $("pause").addEventListener("click", togglePause);
   $("speedSel").addEventListener("change", function (e) { state.speed = Number(e.target.value); });
   $("zoomIn").addEventListener("click", function () { zoom(-1); });
@@ -667,8 +694,10 @@
     activate: function (params) {
       active = true;
       if (params.view === "snapshot" || params.view === "live") { if (params.view !== state.view) { state.view = params.view; renderEvents(); renderControls(); renderStripList(); syncZoom(); } }
+      if (params.disp === "monitors" || params.disp === "standard") { state.disp = params.disp; syncDisp(); }
       if (params.preset && C.isPreset(params.preset) && params.preset !== state.activePreset) choosePreset(params.preset);
       App.stage.defaultView();
+      if (params.anat === "subject" || params.anat === "diagram" || params.anat === "jar") App.stage.setMode(params.anat);
       syncPins(true);
       lastTs = null; liveRanges = {}; lastLower = 0;
       if (live() && !stream) startLive();
@@ -681,6 +710,7 @@
     hash: function () {
       var h = {};
       if (state.view === "snapshot") h.view = "snapshot";
+      if (state.disp === "monitors") h.disp = "monitors";
       if (state.activePreset && state.activePreset !== "quiet_rest") h.preset = state.activePreset;
       return h;
     }
