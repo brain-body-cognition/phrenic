@@ -12,6 +12,52 @@
     });
   };
 
+  // One non-modal, anchored information popover for plots and metrics.
+  var INFO = {
+    fv: ["Flow–volume loop", "Each breath traces airflow against lung volume. Inspiration is above zero. Obstruction produces slow expiratory flow and can leave volume above rest."],
+    km: ["Chest–abdomen loop", "A Konno–Mead plot compares the abdomen and chest bands. A narrow diagonal suggests synchrony; an opposite slope indicates paradoxical movement."],
+    capno: ["CO₂ capnogram", "Exhaled CO₂ normally rises from dead-space gas to an alveolar plateau. Uneven emptying can tilt the plateau upwards."],
+    tptef: ["tPTEF/Te", "Time from the start of expiration to peak expiratory flow, divided by total expiratory time."],
+    tptif: ["tPTIF/Ti", "Time from the start of inspiration to peak inspiratory flow, divided by total inspiratory time."],
+    vee: ["Vee", "End-expiratory volume above the relaxed resting level. A positive value indicates air remaining above that level."],
+    pmus: ["P_mus", "Modelled pressure produced by the breathing muscles, in cmH₂O; a proxy for respiratory drive, not a direct measurement of nerve firing."],
+    ar1: ["AR(1) φ", "Lag-one correlation of successive breath durations. Positive values indicate persistence in breathing timing."],
+    rsa: ["RSA", "Respiratory sinus arrhythmia: the heart-rate swing over a breath, estimated from R–R intervals."],
+    slope: ["Phase III slope", "Rate of CO₂ rise during the alveolar plateau of expiration (mmHg/s). A steeper slope can reflect uneven regional emptying."]
+  };
+  var pop = document.createElement("div"), anchor = null, pinned = false;
+  pop.className = "info-popover"; pop.id = "metricInfo"; pop.setAttribute("role","tooltip"); pop.hidden = true;
+  document.body.appendChild(pop);
+  function closeInfo() {
+    if (anchor) anchor.setAttribute("aria-expanded","false");
+    anchor = null; pinned = false; pop.hidden = true;
+  }
+  function openInfo(b, lock) {
+    if (anchor && anchor !== b) closeInfo();
+    anchor = b; pinned = lock; pop.textContent = INFO[b.dataset.tip][1]; pop.hidden = false;
+    b.setAttribute("aria-expanded","true");
+    var r = b.getBoundingClientRect(), w = pop.offsetWidth, h = pop.offsetHeight;
+    pop.style.left = Math.max(10, Math.min(innerWidth-w-10,r.left)) + "px";
+    pop.style.top = Math.max(8, r.bottom+h+8 < innerHeight ? r.bottom+6 : r.top-h-6) + "px";
+  }
+  App.info = { enhance: function (el) {
+    el.querySelectorAll("[data-info]").forEach(function (placeholder) {
+      var key = placeholder.dataset.info, b = document.createElement("button");
+      b.type = "button"; b.className = "info-trigger"; b.textContent = "?"; b.dataset.tip = key;
+      b.setAttribute("aria-label", "About " + INFO[key][0]); b.setAttribute("aria-expanded","false"); b.setAttribute("aria-describedby","metricInfo");
+      b.addEventListener("pointerenter",function(e){if(e.pointerType !== "touch" && !pinned) openInfo(b,false);});
+      b.addEventListener("pointerleave",function(){if(anchor===b && !pinned && document.activeElement!==b) closeInfo();});
+      b.addEventListener("focus", function(){if(!pinned || anchor!==b) openInfo(b,false);});
+      b.addEventListener("blur",function(){if(anchor===b && !pinned) closeInfo();});
+      b.addEventListener("click",function(){if(anchor===b && pinned) closeInfo(); else openInfo(b,true);});
+      placeholder.replaceWith(b);
+    });
+  }};
+  document.addEventListener("pointerdown",function(e){if(anchor && !anchor.contains(e.target) && !pop.contains(e.target)) closeInfo();});
+  document.addEventListener("keydown",function(e){if(e.key==="Escape") closeInfo();});
+  window.addEventListener("scroll",closeInfo,{passive:true});
+  window.addEventListener("resize",closeInfo);
+
   function parse(h) {
     var out = {};
     new URLSearchParams((h || "").replace(/^#/, "")).forEach(function (v, k) { out[k] = v; });
@@ -26,6 +72,7 @@
   };
 
   function show(mode, params) {
+    closeInfo();
     if (!spaces[mode]) mode = "explore";
     if (current && current !== mode) spaces[current].deactivate();
     current = mode;
@@ -70,6 +117,7 @@
       clearTimeout(timer);
       timer = setTimeout(function () { if (current) spaces[current].resize(); }, 120);
     });
+    App.info.enhance(document);
     route();
     requestAnimationFrame(loop);
     if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js");

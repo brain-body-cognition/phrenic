@@ -1,169 +1,172 @@
-/* Explore workspace: a guided view for any audience. The 3D stage on the left, and on
-   the right a plain-English caption, airflow and phrenic effort traces, three headline
-   numbers, four scenarios and two sliders. */
+/* Explore: domain-matched recordings alongside the physiology they cannot directly measure. */
 (function () {
   "use strict";
-  var C = window.PhrenicCatalog, Live = window.BreathLive, PL = window.PhrenicPlot, T = window.PhrenicTheme, A = window.PhrenicAnatomy, App = window.Phrenic;
+  var C = window.PhrenicCatalog, Live = window.BreathLive, PL = window.PhrenicPlot,
+    T = window.PhrenicTheme, A = window.PhrenicAnatomy, App = window.Phrenic;
   function $(id) { return document.getElementById(id); }
-  function fix(x, d) { return isFinite(x) ? Number(x).toFixed(d) : "\u2013"; }
+  function fix(x, d) { return isFinite(x) ? Number(x).toFixed(d) : "–"; }
 
   var STORIES = {
-    quiet: { label: "Quiet breathing", title: "Quiet breathing", preset: "quiet_rest", narrowing: 0, span: 12,
-      lede: "Each breath starts with a burst from the phrenic nerve. The diaphragm contracts and flattens, the chest widens and air flows in. Breathing out is passive: the stretched lungs spring back." },
-    asthma: { label: "Airway narrowing", title: "Airway narrowing (asthma)", preset: "quiet_rest", narrowing: 0.7, span: 12,
-      lede: "Narrowed small airways slow passive emptying during exhalation. Peak flow arrives earlier and air stays trapped at end expiration." },
-    sighs: { label: "Sighs & holds", title: "Sighs and breath holds", preset: "quiet_rest", narrowing: 0, span: 30,
-      lede: "A sigh is a breath about twice the usual size, followed by a short pause. In a breath hold the airway closes, the diaphragm stops pulling and airflow falls to zero." },
-    apnoea: { label: "Sleep apnoea", title: "Obstructive sleep apnoea", preset: "obstructive_apnoea", narrowing: 0, span: 60,
-      lede: "In sleep the upper airway can collapse. The diaphragm keeps pulling, harder with each effort, yet no air moves until a brief arousal reopens the airway." }
+    pulmonary: { span: 16, states: {
+      quiet: ["Quiet rest", "quiet_rest", "Spirometry measures air moving through the mouth; capnography measures the CO₂ in exhaled gas."],
+      mild: ["Mild narrowing", "mild_bronchoconstriction", "Small airway narrowing slows exhalation and changes the capnogram plateau."],
+      moderate: ["Moderate narrowing", "moderate_bronchoconstriction", "Air trapping increases as narrowed airways empty more slowly. Muscle effort and lung volume reveal what flow alone misses."]
+    }},
+    sleep: { span: 60, note: "Stylised open-loop mechanical models of sleep breathing; sleep staging and blood-gas feedback are not simulated.", states: {
+      nrem: ["NREM sleep", "nrem_sleep", "Compare the nonlinear nasal pressure signal, thermal airflow and chest/abdomen displacement during regular breathing."],
+      rem: ["REM sleep", "rem_sleep", "Breathing varies more in REM; displacement and airflow need not change by equal amounts."],
+      osa: ["Obstructive apnoea", "obstructive_apnoea", "During obstruction the airway is closed, but the chest and abdomen move in opposite directions as effort continues."],
+      cheyne: ["Cheyne–Stokes", "cheyne_stokes", "A prescribed waxing and waning breathing pattern alternates with central pauses."]
+    }},
+    mri: { span: 30, states: {
+      quiet: ["Quiet rest", "quiet_rest", "The AC belt follows changes in chest expansion. Breathing also shifts the magnetic field, and slower respiratory variation modulates BOLD."],
+      sighs: ["Sighs & rail clipping", "quiet_rest", "Large breaths can exceed the belt's recording range. Terracotta bands mark clipped samples."],
+      hold: ["6 s breath hold", "quiet_rest", "During a hold, the lung volume stays flat while the AC-coupled belt drifts back toward baseline."]
+    }},
+    bedside: { span: 16, states: {
+      quiet: ["Quiet rest", "quiet_rest", "Capnography, thoracic impedance and ECG provide different views of breathing and circulation."],
+      narrowing: ["Airway narrowing", "moderate_bronchoconstriction", "The capnogram becomes sloped as the lung empties unevenly. Impedance follows chest displacement rather than airway flow."]
+    }},
+    wearables: { span: 16, states: {
+      young: ["Young adult rest", "quiet_rest", "Breathing modulates heart rate, ECG amplitude and the peripheral pulse. Neither waveform measures airflow directly."],
+      ageing: ["Healthy ageing", "healthy_ageing", "A weaker respiratory heart-rate swing can make breathing harder to infer from a wearable even when air continues to move."]
+    }}
   };
-  var ORDER = ["quiet", "asthma", "sighs", "apnoea"];
   var PHASE = {
-    in: ["Breathing in", "The phrenic nerve fires, the diaphragm contracts and air flows in."],
-    out: ["Breathing out", "The diaphragm relaxes and the stretched lungs spring back."],
-    outNarrow: ["Breathing out", "The diaphragm relaxes, but narrowed airways slow the emptying."],
-    pause: ["Pause", "The lungs rest at their relaxed volume until the next burst of drive."],
-    occluded: ["Airway closed", "The diaphragm pulls against a collapsed airway, so no air moves."],
-    closed: ["Breath held", "The airway is shut, effort stops and airflow falls to zero."]
+    in: ["Breathing in", "The diaphragm contracts and air flows in."],
+    out: ["Breathing out", "The diaphragm relaxes and the lungs spring back."],
+    pause: ["Pause", "The lungs rest before the next breath."],
+    occluded: ["Airway closed", "Effort continues against a collapsed airway."],
+    closed: ["Breath held", "Airflow falls to zero."]
   };
-
-  var st = { story: "quiet", narrowing: 0, rate: 14 };
-  var stream = null, clock = 0, lastTs = null, ranges = {}, lastLower = 0, phaseKey = "", nextEvent = 0, eventIdx = 0;
-
+  var st = { story: "pulmonary", state: "quiet", hidden: false };
+  var stream, clock, lastTs, ranges = {}, phaseKey = "", lastLower = 0, lastDraw = 0, nextEvent = Infinity;
   function story() { return STORIES[st.story]; }
-  function defaultRate(id) { var sd = window.BreathSim.SHARED_DEFAULTS[id]; return sd && sd.rate_bpm ? sd.rate_bpm : C.DEFAULT_BREATH.rate_bpm; }
-  function params() {
-    var over = { rate_bpm: st.rate };
-    if (st.narrowing > 0) C.applyNarrowing(over, st.narrowing);
-    return C.liveParams(story().preset, over);
-  }
+  function scenario() { return story().states[st.state]; }
+  function montage() { return C.MONTAGES[st.story]; }
   function start() {
-    stream = new Live(params());
-    clock = 62; stream.advanceTo(clock);
-    lastTs = null; ranges = {}; phaseKey = ""; nextEvent = clock + 1; eventIdx = 0;
-  }
-
-  function setStory(id, keepValues) {
-    st.story = id;
-    if (!keepValues) { st.narrowing = story().narrowing; st.rate = defaultRate(story().preset); }
-    syncUI(); start(); setCallouts(); App.updateHash();
-  }
-
-  function syncUI() {
-    var s = story();
-    $("exTitle").textContent = s.title;
-    $("exLede").textContent = s.lede;
-    document.querySelectorAll("#exStories [data-story]").forEach(function (b) { b.setAttribute("aria-pressed", String(b.dataset.story === st.story)); });
-    $("exNarrow").value = st.narrowing; $("exNarrowVal").textContent = fix(st.narrowing, 2);
-    $("exRate").value = st.rate; $("exRateVal").textContent = fix(st.rate, 1) + " /min";
-    App.fill($("wsExplore"));
-  }
-
-  function setCallouts() {
-    App.stage.setCallouts([
-      { id: "phrenic", label: "Phrenic nerve", sub: "drive", tone: "drive", at: "phrenicR", side: "left", dy: -24 },
-      { id: "vagus", label: "Vagus nerve", sub: "heart rate", tone: "heart", at: "vagusL", side: "right", dy: -34 },
-      { id: "airways", label: st.narrowing > 0.05 ? "Narrowed airways" : "Airways", tone: "air", at: "bronchi_l", rel: [0.5, -0.25, 0.2], side: "right", dy: 16 },
-      { id: "diaphragm", label: "Diaphragm", tone: "drive", at: "diaphragm", rel: [-0.5, 0.45, 0.6], side: "left", dy: 20 }
-    ], function (kind, c) {
-      var fig = c.tone === "air" ? "exFlowFig" : c.tone === "drive" ? "exPmusFig" : null;
-      if (fig) $(fig).classList.toggle("emph", kind === "enter");
-    });
-  }
-
-  // Expiratory peak of each finished breath, marked on the airflow trace.
-  function expiratoryPeaks(win) {
-    var out = [];
-    win.breaths.forEach(function (b) {
-      var lo = Math.max(0, b.lo), hi = Math.min(win.n - 1, b.hi), k, pk = lo, pv = -Infinity, es = hi, mv = Infinity, mk = -1;
-      for (k = lo; k <= hi; k++) if (win.flow[k] > pv) { pv = win.flow[k]; pk = k; }
-      for (k = pk; k <= hi; k++) if (win.flow[k] <= 0) { es = k; break; }
-      for (k = es; k <= hi; k++) if (win.flow[k] < mv) { mv = win.flow[k]; mk = k; }
-      if (mk >= 0 && mv < -0.05) out.push(mk);
-    });
-    return out;
-  }
-
-  function draw() {
-    var s = story(), win = stream.window(s.span, 0.02), air = T.air[0], drive = T.drive[0];
-    var g = PL.chart($("exFlow"), { height: 150, span: s.span, zero: true, steady: [ranges, "flow"],
-      series: [{ t: win.time, y: win.flow, color: air, width: 1.8, fillBelow: 0, fillColor: T.rgba(air, 0.12) }] });
-    expiratoryPeaks(win).forEach(function (k) {
-      g.ctx.fillStyle = "#fff"; g.ctx.strokeStyle = air; g.ctx.lineWidth = 1.5;
-      g.ctx.beginPath(); g.ctx.arc(g.X(win.time[k]), g.Y(win.flow[k]), 3.2, 0, 2 * Math.PI); g.ctx.fill(); g.ctx.stroke();
-    });
-    PL.chart($("exPmus"), { height: 130, span: s.span, steady: [ranges, "pmus"], xLabel: "Time (s)",
-      series: [{ t: win.time, y: win.pmus, color: drive, width: 1.8 }] });
-  }
-
-  function caption(f) {
-    var key = A.phaseOf(f);
-    if (key === "out" && st.narrowing > 0.15) key = "outNarrow";
-    if (key === phaseKey) return;
-    phaseKey = key;
-    var p = PHASE[key];
-    $("exPhase").innerHTML = '<span class="phase-dot ph-' + key + '"></span><strong>' + p[0] + '.</strong> ' + p[1];
-  }
-
-  function frame(ts) {
-    if (!stream) return;
-    var dt = lastTs === null ? 0 : Math.min(0.1, (ts - lastTs) / 1000);
-    lastTs = ts;
-    clock += dt;
-    // Sighs & holds: alternate the two events every few breaths.
-    if (st.story === "sighs" && clock >= nextEvent) {
-      stream.trigger(eventIdx % 2 ? "hold" : "sigh");
-      nextEvent = clock + (eventIdx % 2 ? 18 : 12); eventIdx++;
+    var clipping = st.story === "mri" && st.state === "sighs";
+    stream = new Live(C.liveParams(scenario()[1], { belt_clip_quantile: clipping ? 0.97 : null }));
+    clock = 91;
+    if (st.story === "mri" && (st.state === "hold" || clipping)) {
+      stream.advanceTo(76);
+      stream.trigger(clipping ? "sigh" : "hold");
     }
     stream.advanceTo(clock);
-    draw();
+    lastTs = null; ranges = {}; phaseKey = ""; lastDraw = 0; nextEvent = clock + 15;
+  }
+  function select(id, state) {
+    st.story = id; st.state = state || Object.keys(story().states)[0];
+    syncUI(); start(); App.updateHash();
+  }
+  var LABELS = {
+    flow: "Spirometry airflow", pressure: "Nasal cannula (pressure)", therm: "Thermistor",
+    bands: "Chest & abdomen RIP", mri: "MRI B0 shift", volume: "True lung volume",
+    effort: "Phrenic drive (P_mus)"
+  };
+  function plotName(k, hidden) {
+    if (k === "flow" && hidden) return "True airflow";
+    return LABELS[k] || window.PhrenicLabPlots.STRIPS[k].name;
+  }
+  function buildPlots(el, keys, hidden) {
+    var LP = window.PhrenicLabPlots;
+    el.innerHTML = keys.map(function (k) {
+      var name = plotName(k, hidden), info = k === "capno" ? ' <span data-info="capno"></span>' : k === "effort" ? ' <span data-info="pmus"></span>' : "";
+      return '<figure class="trace" data-signal="' + k + '"><figcaption class="t-' + LP.STRIPS[k].tone + '">' +
+        name + info + ' <span class="unit">(' + LP.STRIPS[k].unit + ')</span></figcaption><canvas role="img" aria-label="' + name + '"></canvas></figure>';
+    }).join("");
+    App.info.enhance(el);
+  }
+  function setCallouts() {
+    var airway = {id:"air", label:"Trachea", tone:"air", at:"trachea", side:"right", dy:-15},
+      chest = {id:"chest", label:"Chest wall", tone:"belt", at:"chest", side:"left"},
+      heart = {id:"heart", label:"Heart", tone:"heart", at:"heart", side:"right", dy:20},
+      diaphragm = {id:"diaphragm", label:"Diaphragm", tone:"drive", at:"diaphragm", side:"right", dy:12},
+      nerve = {id:"nerve", label:"Phrenic nerve", sub:"drive", tone:"drive", at:"phrenicR", side:"left", dy:-25},
+      lungs = {id:"lung", label:"Lung", tone:"air", at:"bronchi_l", side:"right", dy:10},
+      vagus = {id:"vagus", label:"Vagus nerve", tone:"heart", at:"vagusL", side:"left", dy:-22};
+    var pins = {
+      pulmonary: [airway, lungs, diaphragm],
+      sleep: [airway, chest, diaphragm],
+      mri: [chest, lungs, diaphragm],
+      bedside: [airway, chest, heart],
+      wearables: [heart, vagus, diaphragm]
+    }[st.story];
+    if ((st.hidden && montage().hidden.indexOf("effort") >= 0) || (st.story === "sleep" && st.state === "osa")) pins.push(nerve);
+    App.stage.setCallouts(pins);
+  }
+  function syncUI() {
+    $("exTitle").textContent = montage().label;
+    $("exLede").textContent = scenario()[2];
+    $("exModelNote").hidden = !story().note;
+    $("exModelNote").textContent = story().note || "";
+    $("exEvents").hidden = st.story !== "mri";
+    $("exStates").innerHTML = Object.keys(story().states).map(function (k) {
+      return '<button data-state="' + k + '" aria-pressed="' + (k === st.state) + '">' + story().states[k][0] + '</button>';
+    }).join("");
+    document.querySelectorAll("#exStories button").forEach(function (b) { b.setAttribute("aria-pressed", String(b.dataset.story === st.story)); });
+    $("exHidden").hidden = !st.hidden;
+    $("exReveal").setAttribute("aria-pressed", String(st.hidden));
+    $("exReveal").innerHTML = '<span aria-hidden="true">' + (st.hidden ? '−' : '＋') + '</span> ' + (st.hidden ? "Hide underlying physiology" : "Reveal hidden physiology");
+    buildPlots($("exRecorded"), montage().keys, false);
+    buildPlots($("exHiddenPlots"), montage().hidden, true);
+    setCallouts();
+  }
+  function draw() {
+    var LP = window.PhrenicLabPlots, span = story().span, win = stream.window(span, 0.02);
+    document.querySelectorAll("#wsExplore figure[data-signal]").forEach(function (fig) {
+      if (fig.closest("[hidden]")) return;
+      var k = fig.dataset.signal, ser = LP.stripSeries(k, win).main;
+      if (k === "therm") ser[0].color = "#568f88";
+      var bands = LP.eventSpans(win, k === "belt");
+      if (k === "belt" && win.rail !== null)
+        ser.push({t:[0,span],y:[win.rail,win.rail], color:T.alt[0],dash:[5,4],width:1});
+      PL.chart(fig.querySelector("canvas"), {height: 128, span: span, series: ser,
+        bands: bands, steady: [ranges,k], zero: k === "flow", xLabel: "Time (s)", labelOffset: win.labelOffset});
+    });
+  }
+  function frame(ts) {
+    if (!stream) return;
+    clock += lastTs === null ? 0 : Math.min(0.1, (ts-lastTs)/1000); lastTs = ts;
+    if (st.story === "mri" && st.state !== "quiet" && clock >= nextEvent) {
+      stream.trigger(st.state === "hold" ? "hold" : "sigh");
+      nextEvent = clock + (st.state === "hold" ? 22 : 18);
+    }
+    stream.advanceTo(clock);
+    if (ts - lastDraw > 60) { draw(); lastDraw = ts; }
     var f = stream.anatomyFrame();
-    if (f) { f.pmusPeak = stream.basePmax; App.stage.update(f); caption(f); }
+    if (f) {
+      f.pmusPeak = stream.basePmax; App.stage.update(f);
+      var key = A.phaseOf(f);
+      if (key !== phaseKey) {
+        phaseKey = key; var p = PHASE[key];
+        $("exPhase").innerHTML = '<span class="phase-dot ph-' + key + '"></span><strong>' + p[0] + '.</strong> ' + p[1];
+      }
+    }
     if (ts - lastLower > 300) {
-      lastLower = ts;
-      var sm = stream.summary();
+      lastLower = ts; var sm = stream.summary();
       $("exRateNum").textContent = fix(sm.rate, 1);
       $("exTptefNum").textContent = fix(sm.tptef, 2);
       $("exTrapNum").textContent = fix(Math.max(0, sm.vee), 2);
     }
   }
-
-  // Wiring
-  $("exStories").innerHTML = ORDER.map(function (id) { return '<button type="button" data-story="' + id + '">' + STORIES[id].label + '</button>'; }).join("");
-  document.querySelectorAll("#exStories [data-story]").forEach(function (b) { b.addEventListener("click", function () { setStory(b.dataset.story); }); });
-  $("exNarrow").addEventListener("input", function (e) {
-    var was = st.narrowing > 0.05;
-    st.narrowing = Number(e.target.value); syncUI();
-    if (stream) stream.p = params();
-    if (was !== st.narrowing > 0.05) setCallouts();
-    App.updateHash();
-  });
-  $("exRate").addEventListener("input", function (e) { st.rate = Number(e.target.value); syncUI(); if (stream) stream.p = params(); App.updateHash(); });
-  [["exFlowFig", "air"], ["exPmusFig", "drive"]].forEach(function (p) {
-    $(p[0]).addEventListener("pointerenter", function () { App.stage.highlight(p[1]); });
-    $(p[0]).addEventListener("pointerleave", function () { App.stage.highlight(null); });
-  });
-
+  $("exStories").innerHTML = Object.keys(STORIES).map(function (k) {
+    return '<button data-story="' + k + '">' + C.MONTAGES[k].label + '</button>';
+  }).join("");
+  $("exStories").addEventListener("click", function (e) { var b = e.target.closest("[data-story]"); if (b) select(b.dataset.story); });
+  $("exStates").addEventListener("click", function (e) { var b = e.target.closest("[data-state]"); if (b) select(st.story, b.dataset.state); });
+  $("exReveal").addEventListener("click", function () { st.hidden = !st.hidden; syncUI(); draw(); App.updateHash(); });
+  $("exSigh").addEventListener("click", function () { stream.trigger("sigh"); });
+  $("exHold").addEventListener("click", function () { stream.trigger("hold"); });
   App.register("explore", {
     title: "Explore",
-    activate: function (prm) {
-      var id = STORIES[prm.story] ? prm.story : st.story, changed = id !== st.story || !stream;
-      if (changed) { st.story = id; st.narrowing = story().narrowing; st.rate = defaultRate(story().preset); }
-      if (prm.narrowing !== undefined && isFinite(+prm.narrowing)) { st.narrowing = Math.max(0, Math.min(1, +prm.narrowing)); changed = true; }
-      if (prm.rate !== undefined && isFinite(+prm.rate)) { st.rate = Math.max(6, Math.min(30, +prm.rate)); changed = true; }
-      syncUI();
-      if (changed) start(); else stream.p = params();
-      App.stage.defaultView(); setCallouts(); App.stage.highlight(null);
-      lastTs = null; ranges = {}; phaseKey = "";
+    activate: function (p) {
+      var id = STORIES[p.story] ? p.story : st.story, state = STORIES[id].states[p.state] ? p.state : Object.keys(STORIES[id].states)[0];
+      st.hidden = p.hidden === "1"; App.stage.defaultView(); select(id, state); lastTs = null;
     },
     deactivate: function () {},
     frame: frame,
     resize: function () { ranges = {}; },
-    hash: function () {
-      var h = { story: st.story }, s = story();
-      if (Math.abs(st.narrowing - s.narrowing) > 1e-9) h.narrowing = st.narrowing.toFixed(2);
-      if (Math.abs(st.rate - defaultRate(s.preset)) > 1e-9) h.rate = String(st.rate);
-      return h;
-    }
+    hash: function () { return { story: st.story, state: st.state, hidden: st.hidden ? 1 : 0 }; }
   });
 })();

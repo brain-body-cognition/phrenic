@@ -9,7 +9,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" type="image/png" href="assets/icon-192.png">
 <link rel="apple-touch-icon" href="assets/icon-192.png">
-<link rel="stylesheet" href="styles.css?v=202612061030">
+<link rel="stylesheet" href="styles.css?v=202612061230">
 </head>
 <body data-mode="explore">
 <header class="topbar">
@@ -28,21 +28,23 @@
 <section class="ws ws-explore" id="wsExplore" data-ws="explore" role="tabpanel" aria-label="Explore" hidden>
   <div class="stage-col"><div class="stage-slot" data-stage></div></div>
   <div class="ex-panel">
-    <h1 id="exTitle">Quiet breathing</h1>
+    <div class="ex-eyebrow">Choose a recording setting</div>
+    <div class="stories" id="exStories" role="group" aria-label="Recording setting"></div>
+    <h1 id="exTitle"></h1>
+    <div id="exStates" class="state-options" role="group" aria-label="Breathing state"></div>
     <p class="lede" id="exLede"></p>
+    <p id="exModelNote" class="note" hidden></p>
+    <div id="exEvents" class="ex-events" hidden><button class="btn" id="exSigh">Trigger sigh</button><button class="btn" id="exHold">6 s hold</button></div>
     <p class="phase" id="exPhase" aria-live="polite"></p>
-    <figure class="trace" id="exFlowFig"><figcaption class="t-air">Airflow <span class="unit">(L/s)</span><span class="hint">dots mark peak expiratory flow</span></figcaption><canvas id="exFlow" role="img" aria-label="Airflow over the last breaths"></canvas></figure>
-    <figure class="trace" id="exPmusFig"><figcaption class="t-drive">Phrenic muscle effort <span class="unit">(P<sub>mus</sub>, cmH<sub>2</sub>O)</span></figcaption><canvas id="exPmus" role="img" aria-label="Breathing muscle effort over the last breaths"></canvas></figure>
+    <button id="exReveal" type="button" class="reveal" aria-pressed="false" aria-controls="exHidden"><span aria-hidden="true">＋</span> Reveal hidden physiology</button>
+    <section class="ex-recorded" aria-label="Recorded signals"><h2>Recorded signals</h2><div id="exRecorded"></div></section>
+    <section id="exHidden" class="ex-hidden" aria-label="Hidden physiology" hidden><h2>Hidden physiology <small>Model ground truth</small></h2><div id="exHiddenPlots"></div>
     <dl class="metrics">
       <div><dt><span id="exRateNum">–</span><small>/min</small></dt><dd>Breathing rate</dd></div>
-      <div><dt><span id="exTptefNum">–</span></dt><dd>tPTEF/Te, peak timing</dd></div>
-      <div><dt><span id="exTrapNum">–</span><small>L</small></dt><dd>Air trapped</dd></div>
+      <div><dt><span id="exTptefNum">–</span></dt><dd>tPTEF/Te <span data-info="tptef"></span></dd></div>
+      <div><dt><span id="exTrapNum">–</span><small>L</small></dt><dd>Air trapped <span data-info="vee"></span></dd></div>
     </dl>
-    <div class="seg stories" id="exStories" role="group" aria-label="Scenario"></div>
-    <div class="sliders">
-      <label for="exNarrow">Airway narrowing</label><input type="range" id="exNarrow" min="0" max="1" step="0.01"><output id="exNarrowVal"></output>
-      <label for="exRate">Breathing rate</label><input type="range" id="exRate" min="6" max="30" step="0.5"><output id="exRateVal"></output>
-    </div>
+    </section>
   </div>
 </section>
 
@@ -58,30 +60,19 @@
     <label class="speed">Speed <select id="cmpSpeed"><option value="0.5">0.5&times;</option><option value="1" selected>1&times;</option><option value="2">2&times;</option></select></label>
   </div>
   <div class="cmp-main">
-    <div class="cmp-stage">
-      <div class="stage-slot" data-stage></div>
-      <div class="stage-card" id="cmpEelv"></div>
-      <div class="stage-switch" id="cmpShow" role="group" aria-label="Anatomy follows"><button type="button" data-show="a"><i class="dot a"></i><span id="cmpShowA"></span></button><button type="button" data-show="b"><i class="dot b"></i><span id="cmpShowB"></span></button></div>
-    </div>
     <div class="cmp-traces">
-      <div class="only-overlay">
-        <figure class="trace"><figcaption>Airflow <span class="unit">(L/s)</span><span class="legend"><i class="ln a"></i><span class="lg-a"></span><i class="ln b"></i><span class="lg-b"></span></span></figcaption><canvas id="cmpFlow" role="img" aria-label="Airflow, both conditions overlaid"></canvas></figure>
-        <figure class="trace"><figcaption>Lung volume above rest <span class="unit">(L)</span><span class="legend"><i class="ln a"></i><span class="lg-a"></span><i class="ln b"></i><span class="lg-b"></span></span></figcaption><canvas id="cmpVol" role="img" aria-label="Lung volume, both conditions overlaid"></canvas></figure>
-      </div>
-      <div class="only-side side-grid">
-        <div class="side-col a"><h3><i class="ln a"></i><span class="lg-a"></span></h3>
-          <figure class="trace"><figcaption>Airflow <span class="unit">(L/s)</span></figcaption><canvas id="cmpFlowA"></canvas></figure>
-          <figure class="trace"><figcaption>Lung volume above rest <span class="unit">(L)</span></figcaption><canvas id="cmpVolA"></canvas></figure></div>
-        <div class="side-col b"><h3><i class="ln b"></i><span class="lg-b"></span></h3>
-          <figure class="trace"><figcaption>Airflow <span class="unit">(L/s)</span></figcaption><canvas id="cmpFlowB"></canvas></figure>
-          <figure class="trace"><figcaption>Lung volume above rest <span class="unit">(L)</span></figcaption><canvas id="cmpVolB"></canvas></figure></div>
-      </div>
+      <div class="compare-legend"><i class="dot a"></i><span class="lg-a"></span><i class="dot b"></i><span class="lg-b"></span></div>
+      <div class="only-overlay cmp-trace-grid"><figure class="trace"><figcaption>Airflow <span class="unit">(L/s)</span></figcaption><canvas id="cmpFlow" role="img" aria-label="Airflow"></canvas></figure><figure class="trace"><figcaption>Lung volume above rest <span class="unit">(L)</span></figcaption><canvas id="cmpVol" role="img" aria-label="Lung volume above rest"></canvas></figure><figure class="trace"><figcaption>CO₂ capnogram <span data-info="capno"></span> <span class="unit">(mmHg)</span></figcaption><canvas id="cmpCapno" role="img" aria-label="CO₂ capnogram"></canvas></figure></div>
+      <div class="only-side side-grid"><div class="side-col a"><h3><i class="dot a"></i><span class="lg-a"></span></h3><figure class="trace"><figcaption>Airflow <span class="unit">(L/s)</span></figcaption><canvas id="cmpFlowA" role="img" aria-label="Airflow"></canvas></figure><figure class="trace"><figcaption>Lung volume above rest <span class="unit">(L)</span></figcaption><canvas id="cmpVolA" role="img" aria-label="Lung volume above rest"></canvas></figure><figure class="trace"><figcaption>CO₂ capnogram <span data-info="capno"></span> <span class="unit">(mmHg)</span></figcaption><canvas id="cmpCapnoA" role="img" aria-label="CO₂ capnogram"></canvas></figure></div><div class="side-col b"><h3><i class="dot b"></i><span class="lg-b"></span></h3><figure class="trace"><figcaption>Airflow <span class="unit">(L/s)</span></figcaption><canvas id="cmpFlowB" role="img" aria-label="Airflow"></canvas></figure><figure class="trace"><figcaption>Lung volume above rest <span class="unit">(L)</span></figcaption><canvas id="cmpVolB" role="img" aria-label="Lung volume above rest"></canvas></figure><figure class="trace"><figcaption>CO₂ capnogram <span data-info="capno"></span> <span class="unit">(mmHg)</span></figcaption><canvas id="cmpCapnoB" role="img" aria-label="CO₂ capnogram"></canvas></figure></div></div>
     </div>
   </div>
   <div class="cmp-lower">
     <div class="cmp-loops">
-      <h2>Flow–volume loop <span class="muted only-overlay-inline">(overlaid)</span></h2>
-      <div class="loops"><div><canvas id="cmpLoop" role="img" aria-label="Flow against volume for the latest breaths"></canvas></div><div class="only-side"><canvas id="cmpLoopB" role="img" aria-label="Flow against volume, Condition B"></canvas></div></div>
+      <h2>Breath mechanics</h2>
+      <div class="loops">
+        <figure><h3>Flow–volume loop <span data-info="fv"></span></h3><canvas id="cmpLoop" role="img" aria-label="Flow-volume loops, both presets"></canvas></figure>
+        <figure><h3>Chest–abdomen loop <span data-info="km"></span></h3><canvas id="cmpKm" role="img" aria-label="Konno–Mead loops, both presets"></canvas></figure>
+      </div>
     </div>
     <div class="cmp-table">
       <h2>Respiratory comparison</h2>
@@ -114,15 +105,6 @@
   </aside>
   <div class="lab-stage">
     <div class="stage-slot" data-stage></div>
-    <div class="stage-tools" id="labStageTools">
-      <span class="seg dark sm" role="group" aria-label="Anatomy view"><button type="button" data-anat="3d">3D</button><button type="button" data-anat="diagram">Diagram</button><button type="button" data-anat="jar">Bell jar</button></span>
-      <label><input type="checkbox" id="anatHeart" checked> Heart</label>
-      <label><input type="checkbox" id="anatRibs"> Ribcage</label>
-      <label><input type="checkbox" id="anatRightLung" checked> Right lung</label>
-      <label><input type="checkbox" id="anatLeftLung"> Full left lung</label>
-      <label><input type="checkbox" id="anatBelt" checked> Belt</label>
-      <button type="button" class="linkbtn" id="anatReset">Reset view</button>
-    </div>
   </div>
   <section class="lab-traces" aria-label="Simulated recordings">
     <div class="lab-head">
@@ -134,11 +116,12 @@
         <span class="zoom"><button type="button" class="btn sm" id="zoomOut" aria-label="Zoom out" title="Show more time (or Ctrl/&#8984; + scroll)">&minus;</button><span id="spanLabel">30 s</span><button type="button" class="btn sm" id="zoomIn" aria-label="Zoom in" title="Show less time">+</button></span>
       </div>
     </div>
+    <div class="montage"><h3>Montage quick-presets</h3><div class="montage-options" id="labMontages" role="group" aria-label="Recording montage"></div></div>
     <p id="status" role="status"></p>
-    <div class="strips-wrap"><canvas id="strips" role="img" aria-label="Simulated recordings stacked on a shared time axis"></canvas></div>
+    <div class="strips-wrap"><span id="labCapnoInfo" class="strip-info" hidden><span data-info="capno"></span></span><canvas id="strips" role="img" aria-label="Simulated recordings stacked on a shared time axis"></canvas></div>
     <div class="lab-lower">
-      <figure><h3>Flow–volume</h3><canvas id="fv" role="img" aria-label="Flow plotted against lung volume for each breath"></canvas></figure>
-      <figure><h3>Chest–abdomen</h3><canvas id="km" role="img" aria-label="Chest band plotted against abdomen band for each breath"></canvas></figure>
+      <figure><h3>Flow–volume loop <span data-info="fv"></span></h3><canvas id="fv" role="img" aria-label="Flow plotted against lung volume for each breath"></canvas></figure>
+      <figure><h3>Chest–abdomen loop <span data-info="km"></span></h3><canvas id="km" role="img" aria-label="Chest band plotted against abdomen band for each breath"></canvas></figure>
     </div>
     <div class="lab-stats">
       <div class="stats-head"><h3>Breath statistics</h3><span class="note" id="statsNote"></span></div>
@@ -162,20 +145,20 @@
 <script src="vendor/three.min.js"></script>
 <script src="vendor/GLTFLoader.js"></script>
 <script src="vendor/DRACOLoader.js"></script>
-<script src="theme.js?v=202612061030"></script>
-<script src="plot.js?v=202612061030"></script>
-<script src="sim.js?v=202612061030"></script>
-<script src="stream.js?v=202612061030"></script>
-<script src="catalog.js?v=202612061030"></script>
-<script src="anatomy2d.js?v=202612061030"></script>
-<script src="anatomy.js?v=202612061030"></script>
-<script src="reconstruct_data.js?v=202612061030"></script>
-<script src="reconstruct.js?v=202612061030"></script>
-<script src="shell.js?v=202612061030"></script>
-<script src="explore.js?v=202612061030"></script>
-<script src="compare.js?v=202612061030"></script>
-<script src="lab-plots.js?v=202612061030"></script>
-<script src="lab.js?v=202612061030"></script>
-<script src="boot.js?v=202612061030"></script>
+<script src="theme.js?v=202612061230"></script>
+<script src="plot.js?v=202612061230"></script>
+<script src="sim.js?v=202612061230"></script>
+<script src="stream.js?v=202612061230"></script>
+<script src="catalog.js?v=202612061230"></script>
+<script src="anatomy2d.js?v=202612061230"></script>
+<script src="anatomy.js?v=202612061230"></script>
+<script src="reconstruct_data.js?v=202612061230"></script>
+<script src="reconstruct.js?v=202612061230"></script>
+<script src="shell.js?v=202612061230"></script>
+<script src="explore.js?v=202612061230"></script>
+<script src="compare.js?v=202612061230"></script>
+<script src="lab-plots.js?v=202612061230"></script>
+<script src="lab.js?v=202612061230"></script>
+<script src="boot.js?v=202612061230"></script>
 </body>
 </html>

@@ -1,4 +1,4 @@
-/* Compare workspace: two live engines on one clock. Condition A in teal, Condition B in
+/* Compare workspace: two live engines on one clock. First preset in teal, second preset in
    terracotta, overlaid or side by side, with a flow-volume loop and a table of differences. */
 (function () {
   "use strict";
@@ -6,37 +6,18 @@
   function $(id) { return document.getElementById(id); }
   function fix(x, d) { return isFinite(x) ? Number(x).toFixed(d).replace("-", "\u2212") : "\u2013"; }
 
-  var st = { a: "quiet_rest", b: "moderate_bronchoconstriction", layout: "overlay", paused: false, speed: 1, show: "b" };
-  var A = null, B = null, clock = 0, lastTs = null, ranges = {}, lastLower = 0, active = false;
+  var st = { a: "quiet_rest", b: "moderate_bronchoconstriction", layout: "overlay", paused: false, speed: 1 };
+  var A = null, B = null, clock = 0, lastTs = null, ranges = {}, lastLower = 0;
   var COL = { a: T.air[0], b: T.alt[0] };
 
   var ROWS = [
     { key: "rate", label: "Breathing rate", sub: "breaths per minute", d: 1, pct: true },
     { key: "vt", label: "Tidal volume", sub: "litres per breath", d: 2, pct: true },
     { key: "tptef", label: "tPTEF/Te", sub: "timing of peak expiratory flow", d: 2, pct: true },
-    { key: "vee", label: "End-expiratory air trapping", sub: "litres above the relaxed volume", d: 2, unit: " L" },
+    { key: "vee", label: "Air trapping (Vee)", sub: "litres above the relaxed volume", d: 2, unit: " L" },
     { key: "pmus", label: "Peak phrenic effort", sub: "P_mus, cmH\u2082O", d: 1, pct: true },
-    { key: "slope", label: "Capnogram phase III slope", sub: "CO\u2082 rise while breathing out, mmHg/s", d: 1 }
+    { key: "slope", label: "Phase III slope", sub: "CO\u2082 rise while breathing out, mmHg/s", d: 1 }
   ];
-
-  function shortName(s) { s = s.split(",")[0]; return s.length > 20 ? s.slice(0, 19) + "\u2026" : s; }
-  // A preset narrows the airways when its resistance or regional unevenness is raised above quiet rest.
-  function narrowed(id) {
-    var p = S.PRESETS[id], q = S.PRESETS.quiet_rest;
-    return p.resistance_cmh2o_s_l > q.resistance_cmh2o_s_l * 1.4 || p.ventilation_heterogeneity > 0.2;
-  }
-  function setCallouts() {
-    var na = narrowed(st.a), nb = narrowed(st.b), air;
-    if (nb && !na) air = { label: "Small airways", sub: "narrowed (terracotta)", tone: "alt" };
-    else if (na && !nb) air = { label: "Small airways", sub: "narrowed (teal)", tone: "air" };
-    else if (na && nb) air = { label: "Small airways", sub: "narrowed in both", tone: "air" };
-    else air = { label: "Left airways & vessels", tone: "air" };
-    App.stage.setCallouts([
-      Object.assign({ id: "airways", at: "bronchi_l", rel: [0.5, -0.25, 0.2], side: "right", dy: -10 }, air),
-      { id: "phrenic", label: "Phrenic nerve", tone: "drive", at: "phrenicR", side: "left", dy: -30 },
-      { id: "diaphragm", label: "Diaphragm", tone: "drive", at: "diaphragm", rel: [-0.5, 0.45, 0.6], side: "left", dy: 20 }
-    ]);
-  }
 
   function spanS() { return C.LONG_PRESETS[st.a] || C.LONG_PRESETS[st.b] ? 60 : 12; }
 
@@ -46,7 +27,6 @@
     A.advanceTo(clock); B.advanceTo(clock);
     lastTs = null; ranges = {};
     syncUI();
-    if (active) setCallouts();
   }
 
   // Slope of the alveolar plateau: a straight-line fit over the middle of each expiration,
@@ -71,52 +51,37 @@
   function syncUI() {
     $("cmpA").value = st.a; $("cmpB").value = st.b;
     document.querySelectorAll("#cmpLayout [data-layout]").forEach(function (b) { b.setAttribute("aria-pressed", String(b.dataset.layout === st.layout)); });
-    document.querySelectorAll("#cmpShow [data-show]").forEach(function (b) { b.setAttribute("aria-pressed", String(b.dataset.show === st.show)); });
     $("wsCompare").classList.toggle("side", st.layout === "side");
     $("cmpPause").textContent = st.paused ? "Resume" : "Pause";
     var la = C.label(st.a), lb = C.label(st.b);
     document.querySelectorAll(".lg-a").forEach(function (el) { el.textContent = la; });
     document.querySelectorAll(".lg-b").forEach(function (el) { el.textContent = lb; });
-    $("cmpThA").textContent = la;
-    $("cmpThB").textContent = lb;
-    $("cmpShowA").textContent = shortName(la);
-    $("cmpShowB").textContent = shortName(lb);
+    $("cmpThA").innerHTML = '<i class="dot a"></i>' + la;
+    $("cmpThB").innerHTML = '<i class="dot b"></i>' + lb;
   }
 
   function lastBreaths(win, n) { return win.breaths.slice(-n); }
-  function loopSegs(win, color) {
+  function loopSegs(win, color, x, y) {
     var bs = lastBreaths(win, 3);
     return bs.map(function (b, i) {
       var last = i === bs.length - 1;
-      return { xs: win.volume, ys: win.flow, lo: b.lo, hi: b.hi, color: color, alpha: last ? 1 : 0.25, width: last ? 2 : 1.1 };
+      return { xs: win[x], ys: win[y], lo: b.lo, hi: b.hi, color: color, alpha: last ? 1 : 0.25, width: last ? 2 : 1.1 };
     });
   }
-  function bounds(list) {
-    var xr = [Infinity, -Infinity], yr = [Infinity, -Infinity];
-    list.forEach(function (sg) { for (var i = sg.lo; i <= sg.hi; i++) { xr[0] = Math.min(xr[0], sg.xs[i]); xr[1] = Math.max(xr[1], sg.xs[i]); yr[0] = Math.min(yr[0], sg.ys[i]); yr[1] = Math.max(yr[1], sg.ys[i]); } });
-    return isFinite(xr[0]) ? [xr, yr] : null;
-  }
-
   function draw() {
     var sp = spanS(), wa = A.window(sp, 0.02), wb = B.window(sp, 0.02);
-    var fa = { t: wa.time, y: wa.flow, color: COL.a, width: 1.8 }, fb = { t: wb.time, y: wb.flow, color: COL.b, width: 1.8 };
-    var va = { t: wa.time, y: wa.volume, color: COL.a, width: 1.8 }, vb = { t: wb.time, y: wb.volume, color: COL.b, width: 1.8 };
-    var flowR = PL.steady(ranges, "flow", PL.rangeVis([fa, fb], 0, sp)), volR = PL.steady(ranges, "vol", PL.rangeVis([va, vb], 0, sp));
-    if (st.layout === "overlay") {
-      PL.chart($("cmpFlow"), { height: 150, span: sp, zero: true, yRange: flowR, series: [fa, fb] });
-      PL.chart($("cmpVol"), { height: 150, span: sp, yRange: volR, xLabel: "Time (s)", series: [va, vb] });
-    } else {
-      PL.chart($("cmpFlowA"), { height: 130, span: sp, zero: true, yRange: flowR, series: [fa] });
-      PL.chart($("cmpVolA"), { height: 130, span: sp, yRange: volR, xLabel: "Time (s)", series: [va] });
-      PL.chart($("cmpFlowB"), { height: 130, span: sp, zero: true, yRange: flowR, series: [fb] });
-      PL.chart($("cmpVolB"), { height: 130, span: sp, yRange: volR, xLabel: "Time (s)", series: [vb] });
-    }
-    // Both loops share axes so the earlier peak and higher end-expiratory volume of B read directly.
-    var sa = loopSegs(wa, COL.a), sb = loopSegs(wb, COL.b), ba = bounds(sa.concat(sb));
-    var lo = { xLabel: "Lung volume above rest (L)", yLabel: "Flow (L/s), breathing in up", xFromZero: true, height: 260 };
-    if (ba) { lo.xRange = PL.steady(ranges, "lx", ba[0]); lo.yRange = PL.steady(ranges, "ly", ba[1]); }
-    if (st.layout === "overlay") PL.loop($("cmpLoop"), Object.assign({ segments: sa.concat(sb) }, lo));
-    else { PL.loop($("cmpLoop"), Object.assign({ segments: sa }, lo)); PL.loop($("cmpLoopB"), Object.assign({ segments: sb }, lo)); }
+    [["Flow","flow"], ["Vol","volume"], ["Capno","capno"]].forEach(function (item) {
+      var k = item[1], sa = {t:wa.time,y:wa[k],color:COL.a,width:1.8}, sb = {t:wb.time,y:wb[k],color:COL.b,width:1.8};
+      var r = PL.steady(ranges, k, PL.rangeVis([sa,sb], 0, sp));
+      function plot(suffix, series) {
+        PL.chart($("cmp" + item[0] + suffix), {height: 170, span: sp, zero:k==="flow", yRange:r, xLabel:"Time (s)", series:series});
+      }
+      if (st.layout === "overlay") plot("", [sa,sb]); else { plot("A",[sa]); plot("B",[sb]); }
+    });
+    [["cmpLoop","volume","flow","Volume above rest (L)","Flow (L/s), breathing in up"], ["cmpKm","ab","rc","Abdomen band (L)","Chest band (L)"]].forEach(function (v) {
+      var segs = loopSegs(wa,COL.a,v[1],v[2]).concat(loopSegs(wb,COL.b,v[1],v[2]));
+      PL.loop($(v[0]), {segments:segs, xLabel:v[3], yLabel:v[4], xFromZero:v[1]==="volume", height:260, steady:[ranges,v[0]]});
+    });
   }
 
   function badge(row, a, b) {
@@ -128,15 +93,21 @@
     return '<span class="delta ' + (big ? "big" : "flat") + '">' + txt + '</span>';
   }
   function table(ma, mb) {
-    $("cmpTbody").innerHTML = ROWS.map(function (r) {
-      return '<tr><th scope="row">' + r.label + '<small>' + r.sub + '</small></th><td>' + fix(ma[r.key], r.d) + (r.unit || "") + '</td><td>' +
-        fix(mb[r.key], r.d) + (r.unit || "") + '</td><td>' + badge(r, ma[r.key], mb[r.key]) + '</td></tr>';
-    }).join("");
-    var dv = mb.vee - ma.vee;
-    $("cmpEelv").innerHTML = '<h3>Air left at the end of each breath</h3>' +
-      '<p><i class="dot a"></i>' + C.label(st.a) + '<b>' + fix(ma.vee, 2) + ' L</b></p>' +
-      '<p><i class="dot b"></i>' + C.label(st.b) + '<b>' + fix(mb.vee, 2) + ' L</b></p>' +
-      '<p class="d">Difference<b>' + (dv >= 0 ? "+" : "") + fix(dv, 2) + ' L</b></p>';
+    var tbody = $("cmpTbody");
+    if (!tbody.children.length) {
+      tbody.innerHTML = ROWS.map(function (r) {
+        var tip = {tptef:"tptef",vee:"vee",pmus:"pmus",slope:"slope"}[r.key];
+        return '<tr><th scope="row">' + r.label + (tip ? ' <span data-info="' + tip + '"></span>' : '') + '<small>' + r.sub + '</small></th><td></td><td></td><td></td></tr>';
+      }).join("");
+      App.info.enhance(tbody);
+    }
+    ROWS.forEach(function (r, i) {
+      var cells = tbody.children[i].cells;
+      cells[1].textContent = fix(ma[r.key],r.d) + (r.unit || "");
+      cells[2].textContent = fix(mb[r.key],r.d) + (r.unit || "");
+      cells[3].innerHTML = badge(r,ma[r.key],mb[r.key]);
+    });
+
   }
 
   function frame(ts) {
@@ -145,8 +116,6 @@
     lastTs = ts;
     if (!st.paused) { clock += dt * st.speed; A.advanceTo(clock); B.advanceTo(clock); }
     draw();
-    var s = st.show === "a" ? A : B, f = s.anatomyFrame();
-    if (f) { f.pmusPeak = s.basePmax; App.stage.update(f); }
     if (ts - lastLower > 400) { lastLower = ts; table(summary(A), summary(B)); }
   }
 
@@ -157,7 +126,6 @@
   document.querySelectorAll("#cmpLayout [data-layout]").forEach(function (b) {
     b.addEventListener("click", function () { st.layout = b.dataset.layout; syncUI(); ranges = {}; App.updateHash(); });
   });
-  document.querySelectorAll("#cmpShow [data-show]").forEach(function (b) { b.addEventListener("click", function () { st.show = b.dataset.show; syncUI(); }); });
   $("cmpPause").addEventListener("click", function () { st.paused = !st.paused; lastTs = null; syncUI(); });
   $("cmpSpeed").addEventListener("change", function (e) { st.speed = Number(e.target.value); });
 
@@ -169,13 +137,9 @@
       if (p.b && C.isPreset(p.b) && p.b !== st.b) { st.b = p.b; changed = true; }
       if (p.layout === "overlay" || p.layout === "side") st.layout = p.layout;
       if (changed) start(); else syncUI();
-      App.stage.defaultView();
-      active = true;
-      setCallouts();
-      App.stage.highlight(null);
       lastTs = null; ranges = {}; lastLower = 0;
     },
-    deactivate: function () { active = false; },
+    deactivate: function () {},
     frame: frame,
     resize: function () { ranges = {}; },
     hash: function () { return { a: st.a, b: st.b, layout: st.layout }; }

@@ -34,12 +34,27 @@
 
   // Sensor pins on the 3D stage; each lights up the recordings it produces.
   var PINS = [
-    { id: "air", label: "Airflow / CO\u2082", tone: "air", at: "mouth", side: "right", strips: ["flow", "pressure", "therm", "capno"] },
-    { id: "phrenic", label: "Phrenic nerve", sub: "C3\u2013C5", tone: "drive", at: "phrenicR", side: "left", dy: -30, strips: ["effort"] },
-    { id: "vagus", label: "Vagus nerve", sub: "CN X", tone: "heart", at: "vagusL", side: "right", dy: 10, strips: ["ecg", "ppg"] },
-    { id: "ecg", label: "Chest ECG", tone: "heart", at: "heart", rel: [0.45, -0.1, 0.9], side: "right", dy: 30, strips: ["ecg"] },
-    { id: "belt", label: "Dual RIP & AC belt", tone: "belt", at: "belt", side: "left", strips: ["bands", "belt"] }
+    { id: "air", label: "Trachea", tone: "air", at: "trachea", side: "right", dy: -12, strips: ["flow", "pressure", "therm", "capno"] },
+    { id: "phrenic", label: "Phrenic nerve", sub: "drive", tone: "drive", at: "phrenicR", side: "left", dy: -24, strips: ["effort"] },
+    { id: "heart", label: "Heart", tone: "heart", at: "heart", side: "right", dy: 22, strips: ["ecg", "ppg"] },
+    { id: "chest", label: "Chest wall", tone: "belt", at: "chest", side: "left", strips: ["bands", "bandsum", "belt", "imped", "mri", "megAp", "megPitch"] },
+    { id: "lung", label: "Lung / CO₂", tone: "co2", at: "bronchi_l", side: "right", strips: ["bold"] }
   ];
+  var pinSignature = "";
+  function syncPins(force) {
+    var keys = shownKeys(), signature = keys.join(",");
+    if (!force && pinSignature === signature) return;
+    pinSignature = signature;
+    var pins = PINS.filter(function (p) { return p.strips.some(function (k) { return keys.indexOf(k) >= 0; }); });
+    if (!pins.some(function (p) { return p.id === state.pin; })) state.pin = null;
+    state.hoverPin = null;
+    App.stage.setCallouts(pins, onPin);
+    App.stage.highlight(pinTone());
+    document.querySelectorAll("#labMontages button").forEach(function (b) {
+      var want = C.MONTAGES[b.dataset.montage].keys;
+      b.setAttribute("aria-pressed", String(keys.length === want.length && want.every(function (k) { return keys.indexOf(k) >= 0; })));
+    });
+  }
   function pinById(id) { for (var i = 0; i < PINS.length; i++) if (PINS[i].id === id) return PINS[i]; return null; }
   function highlightKeys() {
     var p = pinById(state.hoverPin || state.pin), out = {};
@@ -379,7 +394,7 @@
 
   function schedule() {
     if (!active) return;
-    App.stage.setLayers(labLayers());
+    syncPins(false);
     if (live()) { applyLiveSettings(); liveDirty = true; return; }
     if (pending) return;
     pending = true;
@@ -403,6 +418,13 @@
 
   function drawStrips(sim, t0, span) {
     geom = LP.drawStrips($("strips"), sim, t0, span, { keys: shownKeys(), overlay: state.overlay, steady: sim.live ? steadyRange : null, highlight: highlightKeys() });
+    var capnoInfo = $("labCapnoInfo"), row = geom ? geom.keys.indexOf("capno") : -1;
+    capnoInfo.hidden = row < 0;
+    if (row >= 0) {
+      capnoInfo.style.top = (geom.top + row * geom.rowH + 5) + "px";
+      capnoInfo.style.left = (geom.x0 - 56) + "px";
+    }
+
   }
 
   function frame(ts) {
@@ -500,12 +522,6 @@
   // ------------------------------------------------------------------
   // Pins and stage tools
   // ------------------------------------------------------------------
-  // The belt ring appears only while a belt or band recording is on screen.
-  function labLayers() {
-    var beltShown = ["bands", "bandsum", "belt", "imped"].some(function (k) { return state.shown[k]; });
-    return { heart: $("anatHeart").checked, ribs: $("anatRibs").checked, rightLung: $("anatRightLung").checked,
-      fullLeftLung: $("anatLeftLung").checked, belt: $("anatBelt").checked && beltShown };
-  }
   function pinTone() { var p = pinById(state.pin); return p ? p.tone : null; }
   function onPin(kind, c) {
     if (kind === "enter") state.hoverPin = c.id;
@@ -523,13 +539,6 @@
     if (live()) liveDirty = true; else drawSnapshotStrips();
   }
 
-  var labStageMode = "3d";
-  function syncStageTools() {
-    var st = App.stage;
-    document.querySelectorAll("#labStageTools [data-anat]").forEach(function (b) { b.setAttribute("aria-pressed", String(b.dataset.anat === st.mode)); });
-    $("anatReset").hidden = st.mode !== "3d";
-  }
-
   // ------------------------------------------------------------------
   // Wiring
   // ------------------------------------------------------------------
@@ -537,6 +546,17 @@
   $("problemSel").innerHTML = '<option value="">None</option>' + C.PROBLEMS.map(function (p) { return '<option value="' + p[0] + '">' + p[1] + '</option>'; }).join("");
   $("breathingSel").addEventListener("change", function (e) { choosePreset(e.target.value); });
   $("problemSel").addEventListener("change", function (e) { chooseProblem(e.target.value); });
+  $("labMontages").innerHTML = Object.keys(C.MONTAGES).map(function (k) {
+    return '<button type="button" data-montage="' + k + '" aria-pressed="false">' + C.MONTAGES[k].short + '</button>';
+  }).join("");
+  $("labMontages").addEventListener("click", function (e) {
+    var b = e.target.closest("[data-montage]"); if (!b) return;
+    var keys = C.MONTAGES[b.dataset.montage].keys;
+    state.order.forEach(function (k) { state.shown[k] = keys.indexOf(k) >= 0; });
+    state.order = keys.concat(state.order.filter(function (k) { return keys.indexOf(k) < 0; }));
+    state.overlay = false;
+    renderStripList(); renderControls(); schedule();
+  });
   $("stripsAll").addEventListener("click", function () { state.order.forEach(function (k) { state.shown[k] = true; }); renderStripList(); schedule(); });
   $("stripsNone").addEventListener("click", function () { state.order.forEach(function (k) { state.shown[k] = false; }); renderStripList(); schedule(); });
   // Simple keeps the core breathing controls; Advanced opens every group.
@@ -554,14 +574,6 @@
   $("zoomIn").addEventListener("click", function () { zoom(-1); });
   $("zoomOut").addEventListener("click", function () { zoom(1); });
   $("overlay").addEventListener("change", function (e) { state.overlay = e.target.checked; schedule(); });
-  document.querySelectorAll("#labStageTools [data-anat]").forEach(function (b) {
-    b.addEventListener("click", function () { labStageMode = b.dataset.anat; App.stage.setMode(labStageMode); syncStageTools(); });
-  });
-  ["anatHeart", "anatRibs", "anatRightLung", "anatLeftLung", "anatBelt"].forEach(function (id) {
-    $(id).addEventListener("change", function () { App.stage.setLayers(labLayers()); });
-  });
-  $("anatReset").addEventListener("click", function () { App.stage.resetCamera(); });
-
   // Recordings canvas: Ctrl/Cmd + scroll zooms; in a snapshot, drag or scroll sideways to pan and
   // click to place or remove an event. Hovering a strip lights the matching anatomy.
   var cv = $("strips"), drag = null, wheelAcc = 0;
@@ -619,12 +631,8 @@
       active = true;
       if (params.view === "snapshot" || params.view === "live") { if (params.view !== state.view) { state.view = params.view; renderEvents(); renderControls(); renderStripList(); syncZoom(); } }
       if (params.preset && C.isPreset(params.preset) && params.preset !== state.activePreset) choosePreset(params.preset);
-      App.stage.setLayers(labLayers());
-      App.stage.setMode(labStageMode);
-      App.stage.setCallouts(PINS, onPin);
-      App.stage.highlight(pinTone());
-      PINS.forEach(function (p) { if (p.chipEl) p.chipEl.classList.toggle("active", p.id === state.pin); });
-      syncStageTools();
+      App.stage.defaultView();
+      syncPins(true);
       lastTs = null; liveRanges = {}; lastLower = 0;
       if (live() && !stream) startLive();
       if (!live()) render();

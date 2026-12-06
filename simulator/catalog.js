@@ -154,8 +154,17 @@
     { k: "duration_s", g: "run", label: "Snapshot length", min: 15, max: 90, step: 5, fmt: function (v) { return v + " s"; }, show: function (s, m, live) { return !live; } }
   ];
 
+  // Real-world recording sets, used unchanged by Explore and Lab.
+  var MONTAGES = {
+    pulmonary: { label: "Pulmonary / Asthma", short: "Pulmonary", keys: ["flow", "capno"], hidden: ["volume", "effort"] },
+    sleep: { label: "Sleep lab (PSG)", short: "Sleep PSG", keys: ["pressure", "therm", "bands"], hidden: ["effort"] },
+    mri: { label: "MRI scanner", short: "MRI scanner", keys: ["belt", "mri", "bold"], hidden: ["volume"] },
+    bedside: { label: "Bedside / Anaesthesia", short: "Bedside", keys: ["capno", "imped", "ecg"], hidden: ["flow"] },
+    wearables: { label: "Wearables / Ageing", short: "Wearables", keys: ["ecg", "ppg"], hidden: ["flow", "volume"] }
+  };
+
   root.PhrenicCatalog = {
-    BREATHING: BREATHING, LONG_PRESETS: LONG_PRESETS, AIRWAY: AIRWAY, PRESET_NARROWING: PRESET_NARROWING,
+    MONTAGES: MONTAGES, BREATHING: BREATHING, LONG_PRESETS: LONG_PRESETS, AIRWAY: AIRWAY, PRESET_NARROWING: PRESET_NARROWING,
     DEFAULT_BREATH: DEFAULT_BREATH, LIVE_BASE: LIVE_BASE, PROBLEMS: PROBLEMS, GROUPS: GROUPS, CONTROLS: CONTROLS,
     label: label, isPreset: isPreset, presetOptions: presetOptions, applyNarrowing: applyNarrowing, liveParams: liveParams
   };

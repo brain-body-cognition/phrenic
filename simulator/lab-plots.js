@@ -6,6 +6,7 @@
 
   // Each recording, with the semantic tone of its trace.
   var STRIPS = {
+    volume: {name: "Lung volume", unit: "L above rest", tone: "air"},
     flow: { name: "Airflow", unit: "L/s", tone: "air" },
     pressure: { name: "Nasal pressure", unit: "a.u.", tone: "air" },
     therm: { name: "Nasal thermistor", unit: "a.u.", tone: "air" },
@@ -19,7 +20,7 @@
     effort: { name: "Phrenic muscle effort", unit: "P_mus, cmH\u2082O", tone: "drive" },
     megAp: { name: "MEG head position", unit: "front\u2013back, mm", tone: null },
     megPitch: { name: "MEG head pitch", unit: "degrees", tone: null },
-    mri: { name: "MRI head shift", unit: "mm; line within volumes, dots per volume", tone: null },
+    mri: { name: "MRI B0 shift", unit: "mm; sub-TR line, volume-TR dots", tone: "air" },
     bold: { name: "BOLD CO\u2082 wave", unit: "%, once per volume", tone: "co2" }
   };
   function colour(k) { return T.on(STRIPS[k].tone); }
@@ -36,7 +37,8 @@
     var T_ = sim.time, V = sim.volume, c = colour(k), out = { main: [], overlay: [] }, i;
     function o(t, y, alpha) { return { t: t, y: y, color: TRUE_LINE, alpha: alpha || 0.75, width: 1.1 }; }
     function inner(ref, y, pad) { var r = span(y); return rescale(ref, r[0] + pad * (r[1] - r[0]), r[1] - pad * (r[1] - r[0])); }
-    if (k === "flow") out.main.push({ t: T_, y: sim.flow, color: c });
+    if (k === "volume") out.main.push({ t: T_, y: V, color: c });
+    else if (k === "flow") out.main.push({ t: T_, y: sim.flow, color: c });
     else if (k === "pressure") {
       var r = span(sim.pressure), half = Math.max(Math.abs(r[1] - 0.1), Math.abs(r[0] - 0.1)), fr = span(sim.flow);
       var kf = half / Math.max(Math.abs(fr[0]), Math.abs(fr[1]), 1e-9), lin = new Float64Array(sim.n);
@@ -214,7 +216,7 @@
     });
   }
   function drawLoops(fv, km, sim, summary, store) {
-    PL.loop(fv, { segments: loopSegments(sim, summary, sim.volume, sim.flow, T.air[0]), xLabel: "Volume above resting level (L)",
+    PL.loop(fv, { segments: loopSegments(sim, summary, sim.volume, sim.flow, T.air[0]), xLabel: "Volume above rest (L)",
       yLabel: "Flow (L/s), breathing in up", xFromZero: true, steady: store ? [store, "fv"] : null });
     PL.loop(km, { segments: loopSegments(sim, summary, sim.ab, sim.rc, T.belt[0]), xLabel: "Abdomen band (L)",
       yLabel: "Chest band (L)", steady: store ? [store, "km"] : null });
@@ -324,13 +326,19 @@
       ["Gas & cardiorespiratory", "heart", [
         ["End-tidal CO\u2082", v(s.etco2, 1), "mmHg"], ["Phase III slope", v(s.slope, 1), "mmHg/s"], ["Heart rate", v(s.hr, 1), "bpm"], ["RSA modulation", v(s.rsa, 1), "bpm"]]]
     ];
-    el.innerHTML = groups.map(function (g) {
-      return '<section class="stat-group tone-' + g[1] + '"><h4>' + g[0] + '</h4><dl>' + g[2].map(function (r) {
-        return '<dt>' + r[0] + '</dt><dd><b>' + r[1] + '</b><small>' + r[2] + '</small></dd>';
-      }).join("") + '</dl></section>';
-    }).join("");
+    if (!el.children.length) {
+      var tips = {"Timing persistence":"ar1","Air trapping":"vee","Inspiratory peak timing":"tptif","Expiratory peak timing":"tptef","Peak phrenic effort":"pmus","Phase III slope":"slope","RSA modulation":"rsa"};
+      el.innerHTML = groups.map(function (g) {
+        return '<section class="stat-group tone-' + g[1] + '"><h4>' + g[0] + '</h4><dl>' + g[2].map(function (r) {
+          return '<dt>' + r[0] + (tips[r[0]] ? ' <span data-info="' + tips[r[0]] + '"></span>' : '') + '</dt><dd><b></b><small>' + r[2] + '</small></dd>';
+        }).join("") + '</dl></section>';
+      }).join("");
+      root.Phrenic.info.enhance(el);
+    }
+    groups.forEach(function(g,i){ el.children[i].querySelectorAll("dd b").forEach(function(b,j){b.textContent=g[2][j][1];}); });
+
   }
 
 
-  root.PhrenicLabPlots = { STRIPS: STRIPS, colour: colour, drawStrips: drawStrips, drawLoops: drawLoops, breathStats: breathStats, drawStats: drawStats };
+  root.PhrenicLabPlots = { STRIPS: STRIPS, colour: colour, stripSeries: stripSeries, eventSpans: eventSpans, drawStrips: drawStrips, drawLoops: drawLoops, breathStats: breathStats, drawStats: drawStats };
 })(window);

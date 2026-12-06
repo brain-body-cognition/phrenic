@@ -39,8 +39,8 @@
     sternum: { role: "frame", side: 0, tones: ["belt"], layer: "ribs" }, spine_thoracic: { role: "spine", layer: "ribs" }
   };
   var TONE_HEX = { air: 0x01cfba, drive: 0xf5c542, belt: 0x7fb0de, heart: 0xe85d56, co2: 0xb49ae6, alt: 0xf08a5d };
-  var CAMERA = { theta: 0.22, phi: 1.5, radius: 6.3 };
-  var DEFAULT_LAYERS = { heart: true, ribs: false, belt: false, fullLeftLung: false, rightLung: true };
+  var CAMERA = { theta: 0.22, phi: 1.5, radius: 5.4 };
+  var DEFAULT_LAYERS = { heart: true, ribs: false, fullLeftLung: false, rightLung: true };
 
   function Anatomy() {
     this.mode = "3d";
@@ -67,7 +67,6 @@
       '<svg class="anat-leaders" aria-hidden="true"></svg>' +
       '<div class="anat-callouts"></div>' +
       '<div class="anat-hint">Drag to rotate \u00b7 scroll to zoom \u00b7 double-click to reset</div>' +
-      '<button type="button" class="anat-labels" aria-pressed="true" title="Show or hide anatomy labels">Labels</button>' +
       '<div class="anat-loading">Loading anatomy\u2026</div>';
     this.el = el;
     this.canvas = el.querySelector(".anat-gl");
@@ -76,15 +75,32 @@
     this.calloutEl = el.querySelector(".anat-callouts");
     this.hint = el.querySelector(".anat-hint");
     this.loading = el.querySelector(".anat-loading");
-    this.labelsBtn = el.querySelector(".anat-labels");
+    this.controls = document.createElement("div");
+    this.controls.className = "stage-tools";
+    this.controls.innerHTML =
+      '<button type="button" class="anat-labels" aria-pressed="true">Labels</button>' +
+      '<label><input type="checkbox" data-layer="rightLung" checked> Right lung</label>' +
+      '<label><input type="checkbox" data-layer="fullLeftLung"> Left lung</label>' +
+      '<label><input type="checkbox" data-layer="heart" checked> Heart</label>' +
+      '<label><input type="checkbox" data-layer="ribs"> Ribs</label>' +
+      '<span class="seg dark sm" role="group" aria-label="Anatomy view"><button type="button" data-anat="3d">3D</button><button type="button" data-anat="diagram">Diagram</button><button type="button" data-anat="jar">Jar</button></span>' +
+      '<button type="button" class="linkbtn anat-reset">Reset</button>';
+    this.labelsBtn = this.controls.querySelector(".anat-labels");
     var self = this;
     this.labelsBtn.addEventListener("click", function () { self.setLabels(!self.showLabels); });
+    this.controls.querySelectorAll("[data-layer]").forEach(function (cb) {
+      cb.addEventListener("change", function () { var l = {}; l[cb.dataset.layer] = cb.checked; self.setLayers(l); });
+    });
+    this.controls.querySelectorAll("[data-anat]").forEach(function (b) {
+      b.addEventListener("click", function () { self.setMode(b.dataset.anat); });
+    });
+    this.controls.querySelector(".anat-reset").addEventListener("click", function () { self.resetCamera(); });
     if (root.ResizeObserver) new root.ResizeObserver(function () { self.resize(); self.redraw(); }).observe(el);
   };
 
   // Move the stage into a workspace slot.
   P.attach = function (host) {
-    if (this.el.parentNode !== host) host.appendChild(this.el);
+    if (this.el.parentNode !== host) { host.appendChild(this.el); host.appendChild(this.controls); }
     this.resize();
     this.redraw();
   };
@@ -95,14 +111,14 @@
     this.resize();
     this.redraw();
   };
-  P.setLayers = function (layers) { Object.assign(this.layers, layers); this.redraw(); };
+  P.setLayers = function (layers) { Object.assign(this.layers, layers); this._syncMode(); this.redraw(); };
   P.setLabels = function (on) {
     this.showLabels = !!on;
     this.labelsBtn.setAttribute("aria-pressed", String(this.showLabels));
     this._placeCallouts();
   };
-  // Workspaces without layer controls show the default cutaway: heart and right lung, no ribcage or belt, left lung open.
-  P.defaultView = function () { this.layers = Object.assign({}, DEFAULT_LAYERS); this.setMode("3d"); };
+  // Workspaces without layer controls show the default cutaway: heart and right lung, no ribcage, left lung open.
+  P.defaultView = function () { this.layers = Object.assign({}, DEFAULT_LAYERS); this.setMode("3d"); this.resetCamera(); };
   P.resetCamera = function () { this.cam = Object.assign({}, CAMERA); this.redraw(); };
   // Persistent semantic highlight ("air", "drive", "belt", "heart", "co2") or null.
   P.highlight = function (tone) { if (tone !== this.hl) { this.hl = tone || null; this.redraw(); } };
@@ -113,6 +129,12 @@
     this.canvas.style.display = gl ? "block" : "none";
     this.svg.style.display = gl ? "none" : "block";
     this.hint.style.display = gl ? "" : "none";
+    var self = this;
+    this.controls.querySelectorAll("[data-layer]").forEach(function (cb) { cb.checked = self.layers[cb.dataset.layer];
+      cb.disabled = self.mode === "jar" || (self.mode === "diagram" && (cb.dataset.layer === "rightLung" || cb.dataset.layer === "fullLeftLung")); });
+    this.controls.querySelectorAll("[data-anat]").forEach(function (b) { b.setAttribute("aria-pressed", String(b.dataset.anat === self.mode)); });
+    this.controls.querySelector(".anat-reset").disabled = this.mode !== "3d";
+    this.labelsBtn.disabled = this.mode !== "3d";
     this.loading.style.display = this.mode === "3d" && this.ready && !this.loaded && !this.failed ? "" : "none";
   };
 
@@ -152,7 +174,7 @@
     this.canvas.addEventListener("wheel", function (e) {
       e.preventDefault();
       var dy = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1) * (e.ctrlKey ? 4 : 1);
-      self.cam.radius = clamp(self.cam.radius * Math.exp(clamp(dy, -200, 200) * 0.0016), 1.3, 11);
+      self.cam.radius = clamp(self.cam.radius * Math.exp(clamp(dy, -200, 200) * 0.0016), 2.2, 7.0);
       self.redraw();
     }, { passive: false });
     this.canvas.addEventListener("dblclick", function () { self.resetCamera(); });
@@ -240,7 +262,7 @@
     return n ? sum.multiplyScalar(1 / n) : null;
   };
 
-  // Airflow arrow above the trachea, the abdominal belt, and anchor points for callouts.
+  // Airflow arrow above the trachea, and anchor points for callouts.
   P._addExtras = function (scene) {
     var T3 = root.THREE, V = T3.Vector3, tb = this._box("trachea"), db = this._box("diaphragm");
     var arrowMat = new T3.MeshStandardMaterial({ color: TONE_HEX.air, roughness: 0.35, emissive: TONE_HEX.air, emissiveIntensity: 0.35, toneMapped: false });
@@ -249,13 +271,7 @@
     arrow.position.set(tb ? tb.getCenter(new V()).x : 0, tb ? tb.max.y + 0.16 : 1.5, tb ? tb.getCenter(new V()).z : 0.15);
     scene.add(arrow);
     this.arrow = arrow;
-    var beltMat = new T3.MeshStandardMaterial({ color: TONE_HEX.belt, roughness: 0.45, transparent: true, opacity: 0.85, toneMapped: false });
-    var belt = new T3.Mesh(new T3.TorusGeometry(1.0, 0.04, 10, 64), beltMat);
-    belt.rotation.x = Math.PI / 2; belt.scale.set(1, 0.74, 1);
-    belt.position.set(0, db ? db.min.y - 0.12 : -1.0, -0.02);
-    scene.add(belt);
-    this.belt = belt; this.beltMat = beltMat; this.beltY = belt.position.y;
-    this.anchors.belt = belt.position.clone().add(new V(-0.7, 0, 0.53));
+    this.anchors.chest = db ? db.getCenter(new V()).add(new V(-0.58, 0.30, 0.53)) : new V(-0.58, -0.5, 0.5);
     this.anchors.mouth = arrow.position.clone().add(new V(0, -0.1, 0.04));
     // Points where each nerve is in view from the front: the neck, and above the heart on the left.
     this.anchors.phrenicR = this._alongNerve("phrenic_nerve_r", 0.12);
@@ -277,7 +293,7 @@
   P._render3D = function (f) {
     var c = this.cam, self = this, hl = this.hoverHl || this.hl, L = this.layers;
     this.camera.position.set(c.radius * Math.sin(c.phi) * Math.sin(c.theta), c.radius * Math.cos(c.phi), c.radius * Math.sin(c.phi) * Math.cos(c.theta));
-    this.camera.lookAt(0, 0.1, 0);
+    this.camera.lookAt(0, 0.25, 0);
     var vf = clamp(f.vFast, 0, 1.2), vs = clamp(f.vSlow, 0, 1.2), rc = clamp(f.rc, -0.35, 0.9), ab = clamp(f.ab, -0.25, 0.95);
     var drive = clamp(f.pmus / Math.max(4, f.pmusPeak || 8), 0, 1.3), fl = f.beatFlash || 0;
     var vagal = clamp(-f.flow / 0.35, 0, 1), trap = f.het > 0.02 ? clamp((vs - vf * 0.6) * 2.2 + f.het * 0.55, 0, 1) : 0;
@@ -341,13 +357,6 @@
     var a = this.arrow;
     a.visible = Math.abs(f.flow) >= 0.03;
     if (a.visible) { a.rotation.z = f.flow > 0 ? Math.PI : 0; a.scale.set(0.9, clamp(0.6 + Math.abs(f.flow), 0.6, 1.35), 0.9); }
-    this.belt.visible = L.belt;
-    if (L.belt) {
-      this.belt.scale.set(1 + 0.08 * ab, 0.74 * (1 + 0.16 * ab), 1);
-      var bHex = f.clipped ? TONE_HEX.alt : TONE_HEX.belt;
-      this.beltMat.color.setHex(bHex); this.beltMat.emissive.setHex(bHex);
-      this.beltMat.emissiveIntensity = f.clipped ? 0.7 : hl === "belt" ? 0.6 : 0.12;
-    }
     this.renderer.render(this.scene, this.camera);
   };
 
@@ -357,6 +366,7 @@
   // ------------------------------------------------------------------
   P.setCallouts = function (list, onCallout) {
     var self = this;
+    this.hoverHl = null;
     this.callouts = list || [];
     this.onCallout = onCallout || null;
     this.calloutEl.innerHTML = "";
@@ -390,13 +400,13 @@
 
   P._placeCallouts = function () {
     var show = this.mode === "3d" && this.loaded && this.callouts.length && this.showLabels;
-    this.labelsBtn.style.display = this.mode === "3d" && this.loaded && this.callouts.length ? "" : "none";
     this.calloutEl.style.display = this.leaderEl.style.display = show ? "" : "none";
     if (!show) return;
     var w = this.el.clientWidth, h = this.el.clientHeight, narrow = w < 460, lines = "", self = this;
     this.leaderEl.setAttribute("viewBox", "0 0 " + w + " " + h);
+    var placed = [];
     this.callouts.forEach(function (c) {
-      var p = self._anchor(c), visible = !!p && !(c.at === "heart" && !self.layers.heart) && !(c.at === "belt" && !self.layers.belt);
+      var p = self._anchor(c), visible = !!p && !(c.at === "heart" && !self.layers.heart);
       var v = visible ? p.project(self.camera) : null, sx = v ? (v.x * 0.5 + 0.5) * w : 0, sy = v ? (-v.y * 0.5 + 0.5) * h : 0;
       // Hide callouts whose anchor is off screen or behind the camera (when zoomed in close).
       if (v && (v.z > 1 || sx < 4 || sx > w - 4 || sy < 4 || sy > h - 4)) visible = false;
@@ -404,7 +414,13 @@
       if (!visible) return;
       var cw = c.chipEl.offsetWidth, ch = c.chipEl.offsetHeight, side = c.side || (sx < w / 2 ? "left" : "right");
       var lx = side === "left" ? (narrow ? Math.max(6, sx - cw - 34) : 14) : (narrow ? Math.min(w - cw - 6, sx + 34) : w - cw - 14);
-      var ly = clamp(sy + (c.dy || 0) - ch / 2, 8, h - ch - 8);
+      var ly = clamp(sy + (c.dy || 0) - ch / 2, 8, h - ch - 28);
+      var preferred = ly, maxY = Math.max(8, h - ch - 28);
+      function free(y) { return !placed.some(function (r) { return lx < r.x + r.w + 4 && lx + cw + 4 > r.x && y < r.y + r.h + 4 && y + ch + 4 > r.y; }); }
+      for (var step = 1; !free(ly) && step < 30; step++) {
+        ly = clamp(preferred + (step % 2 ? 1 : -1) * Math.ceil(step / 2) * (ch + 6), 8, maxY);
+      }
+      placed.push({x: lx, y: ly, w: cw, h: ch});
       c.dotEl.style.transform = "translate(" + (sx - 5).toFixed(1) + "px," + (sy - 5).toFixed(1) + "px)";
       c.chipEl.style.transform = "translate(" + lx.toFixed(1) + "px," + ly.toFixed(1) + "px)";
       var ex = side === "left" ? lx + cw : lx, ey = ly + ch / 2;
