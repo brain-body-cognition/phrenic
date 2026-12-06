@@ -1,41 +1,41 @@
-# Typed Pipeline, Extensibility & Simulation-Based Inference
+# Custom Sensors, Priors, and Inverse Modelling
 
-`phrenic 0.2.0` organises forward simulation around four explicit seams so new sensors, biological mechanisms, priors, and inference backends compose cleanly without tangling physiology with measurement hardware.
+When you want to compare sensors, test how a pipeline behaves under different scanner settings, or infer hidden breathing traits from real recordings, it helps to keep three things separate: the person's biology, the experimental protocol, and the measurement hardware. `phrenic` represents each one with its own configuration object (`Physiology`, `Protocol`, and `Hardware`) and connects them through a shared internal trajectory (`PhysiologicalState`).
 
 ```mermaid
 flowchart LR
-    P["Physiology (θ)<br/>rhythm, mechanics, CO2 loop,<br/>cardiac & vascular coupling"] --> Core
-    PR["Protocol<br/>duration, sighs, holds,<br/>inhaled CO2 blocks, task cues"] --> Core
-    Core["Forward physics<br/>drive.py + mechanics.py + gas.py"] --> S["PhysiologicalState<br/>flow, volume, P_mus, PaCO2,<br/>beats, chest-wall volumes"]
-    H["Hardware (ν)<br/>selected sensors, TR, ECG fs,<br/>clipping, loose belt, ectopy"] --> R["SENSOR_REGISTRY<br/>render_sensors(state, hw, rng)"]
+    P["Physiology<br/>rhythm, mechanics, CO₂ loop,<br/>cardiac and vascular coupling"] --> Core
+    PR["Protocol<br/>duration, sighs, holds,<br/>inhaled CO₂, task cues"] --> Core
+    Core["Forward physics<br/>drive, mechanics, and gas exchange"] --> S["PhysiologicalState<br/>flow, volume, effort, PaCO₂,<br/>heartbeats, chest-wall motion"]
+    H["Hardware<br/>selected sensors, TR, ECG fs,<br/>clipping, loose belt, ectopy"] --> R["Sensor registry<br/>render_sensors()"]
     S --> R
     R --> Out["Coupled sensor outputs"]
-    Out --> Inv["SimulationPosterior (inverse.py)<br/>or external neural SBI (to_training_arrays)"]
+    Out --> Inv["SimulationPosterior<br/>or external neural SBI"]
 ```
 
-## 1. Typed forward runs and re-rendering hardware
+## 1. Separate biology from hardware (and swap sensors on the same breaths)
 
-`simulate()` takes three frozen dataclasses — `Physiology`, `Protocol`, and `Hardware` — and returns only the sensor channels listed in `Hardware.sensors` (or all registered sensors when `sensors=None`), together with the shared `PhysiologicalState`.
+Passing `Physiology`, `Protocol`, and `Hardware` to `simulate()` lets you render only the channels you need (leaving `Hardware.sensors=None` renders every registered sensor). Because the returned dictionary also includes `state`, you can re-render the exact same breathing trajectory under a faster MRI repetition time, a different ECG sampling rate, or harsher belt clipping without regenerating the person.
 
 ```python
 import numpy as np
 from phrenic import Hardware, Physiology, Protocol, render_sensors, simulate
 
-phys = Physiology.from_preset(
+person = Physiology.from_preset(
     "quiet_rest",
     rate_bpm=14.0,
     chemo_gain=0.04,        # opt-in two-pool CO2 chemoreflex loop
     arterial_stiffness=1.3, # damps finger PPG respiratory pulse-height modulation
 )
-prot = Protocol(
+protocol = Protocol(
     duration_s=180.0,
     fs=50.0,
     inspired_co2_blocks_s=((60.0, 45.0, 28.0),),  # (start_s, duration_s, mmHg rise)
 )
-hw = Hardware(sensors=("ac_belt", "capnogram", "mri_b0", "bold"), mri_tr_s=1.5)
-sim = simulate(phys, prot, hw, seed=1)
+hardware = Hardware(sensors=("ac_belt", "capnogram", "mri_b0", "bold"), mri_tr_s=1.5)
+sim = simulate(person, protocol, hardware, seed=1)
 
-# Re-render the exact same breathing trajectory under faster MRI and 250 Hz ECG
+# Re-render the exact same breaths under a 0.8 s MRI TR and 250 Hz ECG
 alt = render_sensors(
     sim["state"],
     Hardware(sensors=("ecg", "mri_b0", "bold"), ecg_fs=250.0, mri_tr_s=0.8),
@@ -43,9 +43,9 @@ alt = render_sensors(
 )
 ```
 
-## 2. Adding a custom sensor
+## 2. Add a custom sensor
 
-Any callable matching `(state: PhysiologicalState, hardware: Hardware, rng: np.random.Generator) -> dict` can be registered without modifying core mechanics or gas code. Top-level functions also work across parallel `simulate_batch(..., n_workers>1)` workers.
+Each built-in sensor is a plain Python function that reads `PhysiologicalState`, `Hardware`, and a NumPy random generator and returns a dictionary of arrays. You can register a new sensor in a few lines without editing the lung or gas-exchange code. If you define the function at module top level so Python can pickle it, it also works inside parallel `simulate_batch(..., n_workers>1)` runs.
 
 ```python
 from phrenic import Hardware, PhysiologicalState, register_sensor, simulate
@@ -59,13 +59,13 @@ register_sensor("piezo_chest", piezo_chest_band)
 sim = simulate(hardware=Hardware(sensors=("ac_belt", "piezo_chest")), seed=0)
 ```
 
-## 3. Age-blind priors, demographic priors, and clinical deviants
+## 3. Priors and clinical profiles
 
-Priors sit outside the forward physics in `priors.py` so validation stays leak-free:
+Priors live outside the forward equations in `priors.py` so you can choose whether demographics enter at all.
 
-- **`BlindPrior`**: Wide, age-free prior for training and validating waveform-only inverse models without demographic leakage.
-- **`NormativePrior(age, sex, height_cm, bmi)`**: Empirical lifespan resting reference (ages 6–88, with paediatric stature scaling when height is omitted) for computing post-hoc normative z-scores and centiles.
-- **`clinical_deviant(name, **overrides)`**: Named clinical regimes (`copd`, `ild`, `sleep_apnoea`, `rbd_autonomic`, `dysfunctional_breathing`) expressed strictly as `Physiology` parameter deltas that can be overridden directly to sweep severity.
+- **`BlindPrior`** samples realistic adults across a wide range without using age, sex, or BMI. Use it when training or validating a waveform-only inverse model so that age priors cannot leak into your validation results.
+- **`NormativePrior(age, sex, height_cm, bmi)`** encodes empirical resting reference curves from ages 6 to 88 (including paediatric body-size scaling when height is omitted). Use it to score a person's waveform estimates against peers of the same age and build, or to sample realistic age-stratified synthetic cohorts.
+- **`clinical_deviant(name, **overrides)`** starts from a baseline physiology and applies named parameter shifts for `copd`, `ild`, `sleep_apnoea`, `rbd_autonomic`, or `dysfunctional_breathing`. Any parameter in the profile can be overridden directly to sweep severity.
 
 ```python
 from phrenic import BlindPrior, NormativePrior, clinical_deviant
@@ -75,9 +75,9 @@ ref_70f = NormativePrior(age=70, sex="female", height_cm=162, bmi=25)
 mild_copd = clinical_deviant("copd", rate_bpm=17.5, resistance_cmh2o_s_l=7.5)
 ```
 
-## 4. Simulation-Based Inference (`SimulationPosterior`)
+## 4. Infer hidden parameters with `SimulationPosterior`
 
-`SimulationPosterior` provides a zero-bloat NumPy/SciPy local-linear ABC backend built for multi-sensor recordings with missing channels, plus clean array export for external neural posterior estimators (for example PyTorch/`sbi`).
+Simulation-based inference works by running the forward model many times with known parameters, summarising each simulated recording into the same features you can compute on real data, and matching a new recording to its nearest simulations. `SimulationPosterior` implements a fast local-linear regression adjustment in pure NumPy and SciPy, with no `scikit-learn` or `torch` dependency.
 
 ```python
 import numpy as np
@@ -105,17 +105,18 @@ thetas, feats = simulate_batch(
 post = SimulationPosterior(n_neighbors=40).fit(feats, thetas[["rate_bpm", "ar1_phi", "vt_l"]])
 est = post.predict({"obs_rate": 15.2, "obs_dt_sd": 0.45})
 
-# Post-hoc normative centiles from the age-blind posterior
+# Place the age-blind waveform estimate onto age and sex reference centiles
 profile = post.deviation_profile({"obs_rate": 15.2, "obs_dt_sd": 0.45}, NormativePrior(age=45, sex="male"))
 
-# Export aligned raw NumPy arrays for optional neural SBI backends
+# Export aligned NumPy arrays if you prefer to train a neural posterior estimator (e.g. sbi)
 X, Theta, feature_names, target_names = post.to_training_arrays()
 ```
 
-Key methods on `SimulationPosterior`:
+### What `SimulationPosterior` handles out of the box
 
-- `predict_one()` / `predict()`: Projects onto whichever observed features are finite, falling back to the unconditional prior when all features for a target are missing.
-- `sbc_check(val_feats, val_thetas, calibrate=True)`: Computes held-out coverage, Pearson *r*, MAE, and mean rank, calibrating per actually-observed sensor subset.
-- `fit_visit_variance()` / `predict_next_visit()`: Combines within-scan posterior uncertainty with day-to-day biological state variance estimated from repeat visits.
-- `deviation_profile(obs, normative_prior)`: Places age-blind posterior estimates onto age/sex/BMI-conditioned normative centiles.
-- `to_training_arrays()`: Exports aligned `(X, Theta)` arrays preserving exact boundary values (such as open-loop `chemo_gain = 0.0`) for neural SBI training.
+- **Missing sensors (`predict()` / `predict_one()`):** Predictions automatically restrict the lookup to whichever features are finite in the observed recording. When every informative channel for a parameter is missing, the estimate falls back to the prior bank rather than failing or guessing.
+- **Calibration checks (`sbc_check()`):** Evaluates held-out simulations for empirical interval coverage, Pearson correlation, mean absolute error, and posterior rank balance. With `calibrate=True`, interval widths are adjusted separately for each observed subset of sensors.
+- **Repeat-visit uncertainty (`fit_visit_variance()` and `predict_next_visit()`):** Within-scan posterior intervals are naturally narrower than day-to-day biological fluctuation. Passing paired repeat visits estimates the extra between-visit standard deviation and folds it into predictions for a future session.
+- **Normative scoring (`deviation_profile()`):** Compares age-blind waveform estimates against a `NormativePrior` to return z-scores and centiles without using demographics during inference.
+- **Neural SBI export (`to_training_arrays()`):** Returns aligned `(X, Theta)` NumPy arrays using raw parameter values (preserving exact zeros such as open-loop `chemo_gain = 0.0`) so you can swap in a neural density estimator later without changing the simulation pipeline.
+

@@ -4,23 +4,11 @@
 
 This page covers the structure of the simulator and the mechanisms it models. You can also try the [interactive breathing simulator](https://brain-body-cognition.github.io/phrenic/) in a browser, or work through [Simulating lung mechanics and coupled breathing sensors](tutorials/lung-mechanics-and-sensors.md). For recovering breathing from recorded fMRI, MEG, ECG, belts, or spirometry, see the sister package [`neuroresp`](https://github.com/brain-body-cognition/neuroresp).
 
-## Where `phrenic` fits
-
-`phrenic` runs a two-minute multi-sensor recording in pure NumPy and SciPy in roughly 200 ms, linking spontaneous lung and chest-wall mechanics to coupled airway, wearable, cardiac, MEG, and fMRI signals plus inverse inference and an open browser companion.
-
-| Capability | `phrenic` | Clinical / ICU engines (e.g. Pulse, BioGears, SIMSPIRE) | Signal generators (e.g. NeuroKit2) | Anatomy & ventilator apps |
-| :--- | :--- | :--- | :--- | :--- |
-| Spontaneous lung, chest-wall & CO₂ physics | Yes | Strong | No (periodic templates) | Varies |
-| Coupled wearable, cardiac & MRI/MEG sensors + artefacts | Yes | Limited (clinical monitors) | Partial (no mechanics or MRI/MEG) | No |
-| Fast pure-Python batch runs & SBI / cross-sensor replay | Yes | Heavy (C++ / clinical focus) | Forward signals only | No |
-| Free interactive browser companion | Yes | Rare | No | Paid / closed apps |
-| ICU mechanical ventilation & full haemodynamics | Out of scope | Strong | No | Strong (ventilator apps) |
-
 ---
 
 ## Architecture
 
-The simulator lives in `src/phrenic/` and keeps respiratory physiology separate from measurement hardware. Typed configs (`types.py`), presets (`presets.py`), priors (`priors.py`), lung and chest-wall mechanics (`mechanics.py`), breath-by-breath drive (`drive.py`), two-pool gas exchange (`gas.py`), pluggable sensor adapters (`sensors.py`, `registry.py`), unified forward runs (`pipeline.py`, `api.py`), and local-linear SBI (`inverse.py`) have zero neuroimaging, `scikit-learn`, or `torch` dependencies, and each sensor reads only the physical variable its real instrument responds to.
+The package lives in `src/phrenic/` and keeps respiratory physiology strictly separate from measurement hardware. Every module runs in pure NumPy and SciPy (with no neuroimaging, `scikit-learn`, or `torch` dependencies), and each sensor adapter reads only the physical variable its real instrument responds to.
 
 ```mermaid
 flowchart LR
@@ -28,17 +16,18 @@ flowchart LR
     subgraph Core["Lung & chest-wall core (mechanics.py, drive.py)"]
         C["Nonlinear Rohrer-RC lung (1 or 2 units)<br/>+ Konno-Mead chest wall"]
     end
-    C --> S["Shared physiological state<br/>flow (fast/slow), volume, P_mus,<br/>ribcage & abdomen volumes"]
+    C --> G["Two-pool gas exchange (gas.py)<br/>alveolar & arterial CO₂ -> BOLD"]
+    G --> S["Shared PhysiologicalState<br/>flow (fast/slow), volume, P_mus,<br/>PaCO₂, heartbeats, chest-wall volumes"]
     R["Real calibrated airflow<br/>(simulate_sensors_from_flow)"] --> S
-    subgraph Sensors["Forward sensor layer (sensors.py, api.py)"]
-        S --> A["Airway & gas<br/>flow, pressure, CO2 capnogram, thermistor"]
+    subgraph Sensors["Forward sensor layer (sensors.py, registry.py)"]
+        S --> A["Airway & gas<br/>flow, pressure, CO₂ capnogram, thermistor"]
         S --> B["Chest wall<br/>dual DC RIP, AC belt, impedance"]
         S --> K["Cardiac<br/>shared beat clock → ECG & PPG"]
         S --> M["Neuroimaging<br/>MRI B0 shifts, BOLD RRF, MEG coils"]
     end
 ```
 
-Two waveform engines and four replay or gas-exchange entry points share this framework:
+Two waveform engines and five downstream entry points share this core:
 
 - **`analytic` engine (default):** Builds smooth, volume-balanced flow lobes with exact zero-flow pauses. Useful for unit tests, quickstarts, and showing hardware artefacts against clean landmarks.
 - **`mechanics` engine:** Drives a mechanical lung and two-compartment chest wall with inspiratory muscle effort, producing asymmetric flow, passive recoil, dynamic hyperinflation, and ribcage-abdomen phase lag.
@@ -46,7 +35,7 @@ Two waveform engines and four replay or gas-exchange entry points share this fra
 - **Real-airflow replay (`simulate_sensors_from_flow`):** Takes a recorded calibrated spirometry trace, optionally removes slow baseline drift, and passes it through the chest-wall split and sensor adapters.
 - **Sensor-array replay (`replay_sensor_array`):** Anchors the breathing clock to one recorded sensor (airflow, belt, dual RIP, capnogram, or ECG) and draws 5th–95th percentile envelopes for the remaining sensors, with optional age, sex, height, and BMI priors (`replay.py`).
 - **Two-pool CO₂ and BOLD model (`simulate_two_pool_co2`):** Tracks alveolar CO₂ and a slower blood-and-tissue store from airway flow beyond dead space, producing continuous arterial PaCO₂ and a delayed cortical BOLD trace (`gas.py`).
-- **Typed pipeline, pluggable sensors, priors, and SBI (`simulate`, `simulate_batch`, `register_sensor`, `SimulationPosterior`):** Separates latent `Physiology`, experimental `Protocol`, and `Hardware` nuisances across a shared `PhysiologicalState`, with age-blind and demographic priors (`priors.py`) and missing-sensor posterior inference (`inverse.py`). See [SBI & Extensibility](sbi-and-extensibility.md).
+- **Typed pipeline and inverse modelling (`simulate`, `simulate_batch`, `register_sensor`, `SimulationPosterior`):** Separates `Physiology`, `Protocol`, and `Hardware` around a shared `PhysiologicalState`, adds custom sensor registration, and provides age-free and demographic priors (`priors.py`) alongside local-linear inverse inference (`inverse.py`). See [Custom Sensors & Inference](sbi-and-extensibility.md).
 
 ---
 
@@ -124,7 +113,7 @@ Parameters are grouped into five physiological domains so it is clear which sens
 | **Cardiorespiratory coupling** | Respiratory sinus arrhythmia (RSA) and Mayer waves | `heart_rate_bpm`, `rsa_amp_bpm`, `mayer_amp_bpm` | ECG and PPG beat intervals paired with breathing |
 | **Cardiorespiratory coupling** | Peripheral pulse-wave amplitude (PWA) | `ppg_pwa_scale` | Finger PPG pulse height (distinct from heart-rate RSA) |
 
-Default quiet-rest runs remain open-loop (`chemo_gain = 0`, `cue_strength = 0`), while opt-in closed-loop two-pool CO₂ chemoreflex (`chemo_gain > 0`), inhaled CO₂ blocks (`Protocol.inspired_co2_blocks_s`), active expiratory hold shaping (`exp_active_hold_frac`), causal cue-coupled phase locking (`Protocol.cue_times_s`, `cue_strength`), and arterial-stiffness PPG scaling (`arterial_stiffness`) are available on `Physiology` and `Protocol`.
+By default, quiet-rest runs stay open-loop (`chemo_gain = 0` and `cue_strength = 0`). When you want feedback or experimental perturbations, `Physiology` and `Protocol` also support closed-loop CO₂ chemoreflex control (`chemo_gain > 0`), inhaled CO₂ blocks (`inspired_co2_blocks_s`), active expiratory holds (`exp_active_hold_frac`), causal cue-coupled timing (`cue_times_s`, `cue_strength`), and arterial-stiffness scaling on finger PPG (`arterial_stiffness`).
 
 ---
 
@@ -161,6 +150,18 @@ Across the 30 adults, `quiet_rest` falls inside the empirical interquartile rang
 
 ---
 
+## Where `phrenic` fits
+
+In pure NumPy and SciPy, `phrenic` generates a two-minute multi-sensor recording in roughly 200 ms. That puts it between whole-body clinical engines (built for ICU ventilation and haemodynamics) and periodic psychophysiology signal generators (built for quick peak-detector tests without lung mechanics or imaging artefacts).
+
+| Capability | `phrenic` | Clinical and ICU engines (e.g. Pulse, BioGears, SIMSPIRE) | Signal generators (e.g. NeuroKit2) | Anatomy and ventilator apps |
+| :--- | :--- | :--- | :--- | :--- |
+| Spontaneous lung, chest-wall, and CO₂ physics | Yes | Strong | No (periodic templates) | Varies |
+| Coupled wearable, cardiac, and MRI/MEG sensors with faults | Yes | Limited (clinical monitors) | Partial (no mechanics or imaging) | No |
+| Fast Python batch runs, inverse inference, and sensor replay | Yes | Heavy (C++ or clinical focus) | Forward signals only | No |
+| Free interactive browser companion | Yes | Rare | No | Paid or closed apps |
+| ICU mechanical ventilation and full haemodynamics | Out of scope | Strong | No | Strong (ventilator apps) |
+
 ## Scope and limits
 
 The mechanics engine is built for quiet resting breathing, with a few explicit boundaries:
@@ -174,7 +175,7 @@ The mechanics engine is built for quiet resting breathing, with a few explicit b
 
 ## Appendix: Equations and solver details
 
-For reference, the exact expressions implemented in `mechanics.py`, `drive.py`, `sensors.py`, and `api.py` are:
+For reference, the exact expressions implemented in `mechanics.py`, `drive.py`, `gas.py`, `sensors.py`, and `registry.py` are:
 
 - **Inspiratory muscle pressure P_mus(t):** For normalised inspiratory time u = t / Ti in [0, 1], effort rises briskly and rounds smoothly into peak inspiration as 0.5 · P_max · (1 − cos(π · u^p)), where p = `insp_drive_exp` (default 0.60). Over early expiration s = t − Ti in [0, T_brake], where T_brake = min(Te, 2.5 · `braking_tau_s`), optional active hold (`exp_active_hold_frac`) maintains P_max over `hold_s = min(0.8 · T_brake, exp_active_hold_frac · T_brake)` before tapering as 0.5 · P_max · (1 + cos(π(s − hold_s) / (T_brake − hold_s))), then stays at zero for s ≥ T_brake.
 - **Causal cue-coupled timing and closed-loop CO₂:** When `cue_strength > 0` and a cue falls in a breath, only post-braking expiration after cue onset is nudged toward `cue_target_phase`, leaving pre-cue muscle pressure untouched. When `chemo_gain > 0`, a causal two-pool alveolar/tissue CO₂ state (with baseline resting CO₂ production fixed from baseline ventilation) feeds delayed, first-order smoothed PaCO₂ back into breath amplitude; `Protocol.inspired_co2_blocks_s` raises inspired CO₂ in both the controller and capnogram.
@@ -184,7 +185,7 @@ For reference, the exact expressions implemented in `mechanics.py`, `drive.py`, 
 - **Konno-Mead chest-wall split:** V_rc(t) = f_rc · V(t) + u(t) and V_ab(t) = (1 − f_rc) · V(t) − u(t), where u(t) relaxes toward f_rc · (1 − f_rc) · `rc_ab_lag_s` · Q(t) with time constant max(0.06 s, 0.5 · |`rc_ab_lag_s`|), ensuring V_rc + V_ab = V at every sample.
 - **Two-unit parallel lung heterogeneity:** When `ventilation_heterogeneity` h > 0, compliance splits into two parallel units (C/2 each) sharing P_mus(t) and glottic conductance, with fast branch resistance 2·R1·(1 − 0.72·h) and slow branch resistance 2·R1·(1 + 2.20·h) plus weighted expiratory narrowing. As h → 0, total volume V_fast + V_slow and total flow Q_fast + Q_slow collapse identically to the single-unit equation.
 - **Airway pressure and AC belt:** Nasal pressure is sign(Q) · Q² + 0.1 plus Gaussian noise; the AC belt passes the scaled abdominal compartment through a first-order high-pass filter with cutoff `ac_highpass_hz`, followed by optional upper-rail clipping and loose-strap flatlines.
-- **Capnography, thermistor, impedance, MEG coils, and BOLD RRF:** Capnography advects CO2 through a 1D branched anatomical dead space (`dead_space_l`: 40% shared trachea, 30% fast branch, 30% slow branch) with 0.20 s mixing and `capno_delay_s` tubing delay. The thermistor applies a first-order low-pass filter (`thermistor_tau_s`); thoracic impedance scales V_rc with beat-locked systolic dips; MEG head coils couple V to AP shift and lagged pitch with gentle drift; and `bold_rv_rrf` convolves rolling 6 s RV with the Birn et al. (2008) RRF on `mri_vol_time_s`.
+- **Capnography, thermistor, impedance, MEG coils, and BOLD RRF:** Capnography advects CO₂ through a 1D branched anatomical dead space (`dead_space_l`: 40% shared trachea, 30% fast branch, 30% slow branch) with 0.20 s mixing and `capno_delay_s` tubing delay. The thermistor applies a first-order low-pass filter (`thermistor_tau_s`). Thoracic impedance scales V_rc with beat-locked systolic dips, MEG head coils couple V to AP shift and lagged pitch with gentle drift, and `bold_rv_rrf` convolves rolling 6 s RV with the Birn et al. (2008) RRF on `mri_vol_time_s`.
 
 ---
 

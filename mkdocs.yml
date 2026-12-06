@@ -22,7 +22,7 @@ markdown_extensions:
 nav:
   - Overview: index.md
   - Model & Calibration: model.md
-  - SBI & Extensibility: sbi-and-extensibility.md
+  - Custom Sensors & Inference: sbi-and-extensibility.md
   - Tutorials:
       - Lung mechanics and sensors: tutorials/lung-mechanics-and-sensors.md
   - Interactive simulator: https://brain-body-cognition.github.io/phrenic/

@@ -185,11 +185,11 @@ side_legend(ax)
 plt.show()
 ```
 
-Higher resistance blunts peak flow and stretches passive emptying; higher compliance increases volume excursion and lengthens recoil; post-inspiratory braking rounds the expiratory turnaround and moves peak expiratory flow away from the instant of reversal; and ribcage-abdomen phase lag shifts each single band relative to airway zero-flow while their sum aligns with the vertical zero-flow lines.
+Higher resistance blunts peak flow and stretches passive emptying, whereas higher compliance increases volume excursion and lengthens recoil. Post-inspiratory braking rounds the expiratory turnaround and delays peak expiratory flow, and ribcage-abdomen phase lag shifts each individual band relative to airway zero-flow while their sum stays aligned with the vertical zero-flow lines.
 
 ## 3. Resting bronchoconstriction presets and flow-volume loops
 
-The four named presets cover supine quiet rest, seated quiet rest, and mild or moderate resting tidal bronchoconstriction (higher expiratory and low-volume resistance, with passive expiration). Comparing steady breaths across presets illustrates how bronchoconstriction reshapes tidal loops and chest-wall coordination even when minute ventilation is defended at 0.50 L per breath.
+Four of the resting presets cover supine quiet rest, seated quiet rest, and mild or moderate resting tidal bronchoconstriction (higher expiratory and low-volume resistance, with passive expiration). Comparing steady breaths across them shows how bronchoconstriction reshapes tidal loops and chest-wall coordination even when minute ventilation is defended at 0.50 L per breath.
 
 ```{python}
 preset_list = [
@@ -257,7 +257,7 @@ In the left panel, higher expiratory resistance shifts the loop rightward along 
 
 ## 4. Driving the lung core directly (`solve_lung_mechanics`)
 
-Because the lung and chest-wall solver sits in its own zero-neuroimaging module, you can pass any custom or externally generated inspiratory effort trace `pmus` directly into `solve_lung_mechanics()`. Below we drive the lung with a smooth breathing-rate acceleration from 10 to 22 breaths/min under elevated resistance to show frequency-dependent breath-stacking.
+Because the lung and chest-wall solver runs on its own without sensor or neuroimaging dependencies, you can pass any custom or externally generated inspiratory effort trace `pmus` directly into `solve_lung_mechanics()`. Below we drive the lung with a smooth breathing-rate acceleration from 10 to 22 breaths/min under elevated resistance to show frequency-dependent breath-stacking.
 
 ```{python}
 fs = 100.0
@@ -365,7 +365,7 @@ plt.show()
 ## 6. Summary
 
 - Use `model="analytic"` when you want exact analytical zero-flow boundaries for unit tests and quickstarts, and `model="mechanics"` (or a preset) when passive emptying, breath-stacking, post-inspiratory braking, or ribcage-abdomen phase lag matter.
-- Keep resting elevated-resistance presets interpreted as mild-to-moderate tidal bronchoconstriction with passive expiration, separate from forced spirometry or closed-loop gas exchange.
+- Treat resting elevated-resistance presets as mild-to-moderate tidal bronchoconstriction with passive expiration, separate from forced spirometry or active abdominal expiration.
 - Use `solve_lung_mechanics()` to test custom or externally generated inspiratory drive curves on the same mechanical lung.
 - Use `simulate_sensors_from_flow()` to pair real human breathing irregularity with controlled belt clipping, loose straps, slow-TR MRI sampling, low-RSA ECG, and finger PPG.
 
