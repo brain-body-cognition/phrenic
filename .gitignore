@@ -11,3 +11,4 @@ _site/
 *.nii
 *.nii.gz
 !tests/fixtures/*.nii.gz
+uv.lock

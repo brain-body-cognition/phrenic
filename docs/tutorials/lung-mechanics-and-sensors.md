@@ -9,7 +9,7 @@ real spirometry through the same sensor layer.
 
 See [Model & Calibration](../model.md) for the architecture and
 equations, and the
-[README](https://github.com/brain-body-cognition/phrenic#command-line)
+[README](https://github.com/brain-body-cognition/phrenic#simulate-coupled-sensors-from-one-breathing-body)
 for CLI flags. The analysis steps use the sister package `neuroresp`,
 so install both in Python 3.11 or newer with
 `python -m pip install phrenic neuroresp`.

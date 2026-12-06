@@ -16,7 +16,7 @@ jupyter: python3
 
 This walkthrough covers the respiratory mechanics simulator in `phrenic`: how the quiet-rest lung and chest-wall core differs from analytic waveforms, how individual physical parameters change breath shape, how resting bronchoconstriction presets behave, and how to replay real spirometry through the same sensor layer.
 
-See [Model & Calibration](../model.md) for the architecture and equations, and the [README](https://github.com/brain-body-cognition/phrenic#command-line) for CLI flags. The analysis steps use the sister package `neuroresp`, so install both in Python 3.11 or newer with `python -m pip install phrenic neuroresp`.
+See [Model & Calibration](../model.md) for the architecture and equations, and the [README](https://github.com/brain-body-cognition/phrenic#simulate-coupled-sensors-from-one-breathing-body) for CLI flags. The analysis steps use the sister package `neuroresp`, so install both in Python 3.11 or newer with `python -m pip install phrenic neuroresp`.
 
 ```{python}
 from pathlib import Path

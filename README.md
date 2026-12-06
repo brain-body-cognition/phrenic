@@ -133,7 +133,7 @@ Existing breathing simulators belong to separate worlds. Whole-body clinical eng
 
 ## Working with `neuroresp`
 
-`phrenic` is the sister package to [`neuroresp`](https://github.com/brain-body-cognition/neuroresp). Whereas `phrenic` runs forward from respiratory physiology to coupled sensor signals, `neuroresp` works backwards from recorded fMRI, MEG, ECG, belts, and airflow to recover breathing and clean brain scans. The CSV, BIDS-physio TSV/JSON, and NPZ files written by `phrenic simulate` plug directly into `neuroresp airflow`, `neuroresp belt`, `neuroresp meg`, and `neuroresp fuse`.
+`phrenic` is the sister package to [`neuroresp`](https://github.com/brain-body-cognition/neuroresp). Whereas `phrenic` runs forward from respiratory physiology to coupled sensor signals, `neuroresp` works backwards from recorded fMRI, MEG, ECG, belts, and airflow to recover breathing and clean brain scans. From a `phrenic simulate` run, use `flow.csv` with `neuroresp airflow`, the BIDS belt recordings with `neuroresp belt`, and `ecg.npz` with `neuroresp meg`.
 
 ## Documentation
 
