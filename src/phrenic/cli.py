@@ -127,6 +127,7 @@ def _build_simulate_parser(parser: argparse.ArgumentParser) -> None:
                         help="Multiplier on respiratory PPG pulse-wave amplitude modulation (default 1.0 or preset)")
     parser.add_argument("--noise-level", type=float, default=.01, help="Relative sensor noise")
     parser.add_argument("--seed", type=int, default=0, help="Random seed")
+    parser.add_argument("--fnirs", action="store_true", help="Write two-distance optical signals to fnirs.csv")
     parser.add_argument("--no-plot", action="store_true", help="Skip overview.png")
     parser.set_defaults(hold_intervals_s=[], loose_intervals_s=[], obstructive_intervals_s=[], motion_intervals_s=[])
 
@@ -148,6 +149,18 @@ def _run_simulate(params: dict) -> int:
         "time_s": "s", "flow_l_s": "L/s", "nasal_pressure": "arbitrary units",
         "pe_mm": "mm", "ecg": "arbitrary units",
     }
+    if "fnirs_time_s" in sim:
+        optical = {key: value for key, value in sim.items() if key.startswith("fnirs_")}
+        pd.DataFrame(optical).to_csv(out / "fnirs.csv", index=False)
+        for key in optical:
+            if key == "fnirs_time_s":
+                channel_units[key] = "s"
+            elif key.endswith("_um"):
+                channel_units[key] = "µM"
+            elif "_od_" in key:
+                channel_units[key] = "natural-log OD"
+            else:
+                channel_units[key] = "relative intensity"
     for desc, sig_key, units in (("rip", "rip_volume", "L"), ("acbelt", "ac_belt", "arbitrary units")):
         channel_units[desc] = units
         stem = f"sub-sim_task-rest_desc-{desc}_physio"

@@ -8,6 +8,7 @@ from collections.abc import Callable, Mapping
 import numpy as np
 from scipy.signal import lfilter
 
+from .fnirs import fnirs_from_state
 from .sensors import (
     _clock,
     _ecg,
@@ -190,6 +191,7 @@ for _sname, _sfn in (
     ("meg", _adapter_meg),
     ("mri_b0", _adapter_mri_b0),
     ("bold", _adapter_bold),
+    ("fnirs", fnirs_from_state),
 ):
     register_sensor(_sname, _sfn)
 

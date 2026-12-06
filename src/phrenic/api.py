@@ -207,6 +207,7 @@ def simulate_respiration(
     etco2_mmhg=38.0,
     thermistor_tau_s=0.70,
     swallow_times_s=(),
+    fnirs=False,
 ):
     """Generate coupled multi-sensor respiratory recordings on shared clocks."""
     if model is None:
@@ -231,11 +232,13 @@ def simulate_respiration(
     if rsa_amp_bpm is None:
         rsa_amp_bpm = shared_defaults.get("rsa_amp_bpm", 3.0 if model == "mechanics" else 6.0)
     if mayer_amp_bpm is None:
-        mayer_amp_bpm = shared_defaults.get("mayer_amp_bpm", 2.5 if model == "mechanics" else 0.0)
+        mayer_amp_bpm = shared_defaults.get("mayer_amp_bpm", 2.5 if model == "mechanics" or fnirs else 0.0)
     if ppg_pwa_scale is None:
         ppg_pwa_scale = shared_defaults.get("ppg_pwa_scale", 1.0)
 
     params = locals().copy()
+    if not fnirs:
+        params.pop("fnirs")
     positive = {
         "duration_s": duration_s, "fs": fs, "rate_bpm": rate_bpm, "vt_l": vt_l,
         "mri_tr_s": mri_tr_s, "mri_pe_scale_mm_per_l": mri_pe_scale_mm_per_l,
@@ -455,7 +458,7 @@ def simulate_respiration(
         flow_slow=(None if mech is None else mech["flow_slow"]),
         heterogeneity=(0.0 if mech_params is None else mech_params["ventilation_heterogeneity"]),
         capno_delay_s=capno_delay_s, dead_space_l=dead_space_l, etco2_mmhg=etco2_mmhg,
-        thermistor_tau_s=thermistor_tau_s, rng=rng,
+        thermistor_tau_s=thermistor_tau_s, rng=rng, fnirs=fnirs,
     )
     result = {"time_s": time, "fs": fs, "sigh_windows_s": sigh_windows, "truth": truth_df,
               **sensors, "params": params}

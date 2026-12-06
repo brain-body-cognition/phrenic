@@ -15,7 +15,7 @@ flowchart LR
 
 ## 1. Separate biology from hardware (and swap sensors on the same breaths)
 
-Passing `Physiology`, `Protocol`, and `Hardware` to `simulate()` lets you render only the channels you need (leaving `Hardware.sensors=None` renders every registered sensor). Because the returned dictionary also includes `state`, you can re-render the exact same breathing trajectory under a faster MRI repetition time, a different ECG sampling rate, or harsher belt clipping without regenerating the person.
+Passing `Physiology`, `Protocol`, and `Hardware` to `simulate()` lets you render only the channels you need (leaving `Hardware.sensors=None` renders all 12 registered sensors, including `"fnirs"`). Because the returned dictionary also includes `state`, you can re-render the exact same breathing trajectory under a faster MRI repetition time, a different ECG sampling rate, harsher belt clipping, or alternate fNIRS optode wavelengths and distances without regenerating the person.
 
 ```python
 import numpy as np
@@ -42,6 +42,8 @@ alt = render_sensors(
     np.random.default_rng(2),
 )
 ```
+
+For the two-layer optical fNIRS sensor, `fnirs_from_state(sim["state"], hw, rng)` provides the same direct re-rendering hook across custom `fnirs_wavelengths_nm`, `fnirs_short_mm`, `fnirs_long_mm`, `fnirs_dpf`, `fnirs_fs_hz`, `fnirs_short_long_hbr_lag_deg`, and `fnirs_mayer_scale` settings. See [Optical fNIRS Sensor](fnirs.md) for the full parameter table and `neuroresp` handoff.
 
 ## 2. Add a custom sensor
 

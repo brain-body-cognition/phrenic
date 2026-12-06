@@ -151,6 +151,13 @@ class Hardware:
     capno_delay_s: float = 2.0
     thermistor_tau_s: float = 0.70
     noise_level: float = 0.01
+    fnirs_fs_hz: float = 12.5
+    fnirs_wavelengths_nm: tuple[float, float] = (760.0, 850.0)
+    fnirs_short_mm: float = 8.0
+    fnirs_long_mm: float = 35.0
+    fnirs_dpf: float = 6.0
+    fnirs_short_long_hbr_lag_deg: float = 55.0
+    fnirs_mayer_scale: float = 1.0
 
 
 @dataclass

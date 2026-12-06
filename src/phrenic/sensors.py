@@ -463,6 +463,7 @@ def _synthesize_sensors(
     etco2_mmhg: float,
     thermistor_tau_s: float,
     rng: np.random.Generator,
+    fnirs: bool = False,
 ) -> dict:
     """Shared forward sensor translation layer decoupled from the lung core."""
     n = len(time)
@@ -546,4 +547,14 @@ def _synthesize_sensors(
         out["bold_rv_rrf"] = bold_rrf_from_volume(
             volume[:n], time, fs, vol_time, noise_level=noise_level, rng=rng,
         )
+    if fnirs:
+        from .fnirs import _optics
+        from .gas import simulate_two_pool_co2
+        from .types import Hardware
+
+        gas = simulate_two_pool_co2(flow[:n], fs, dead_space_l=dead_space_l,
+                                    paco2_init_mmhg=etco2_mmhg)
+        out.update(_optics(Hardware(noise_level=noise_level), rng, duration_s,
+                           latent_time, volume, vt_l, beats, ecg_time, mayer,
+                           time, gas["paco2_mmhg"], ppg_pwa_scale))
     return out
