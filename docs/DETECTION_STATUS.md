@@ -4,48 +4,29 @@
 
 ## Two-Tier Architecture & Empirical Verdict
 
-- **Tier 1 — Fast physiology-informed detection (`phrenic.landmarks` & `phrenic.detect` — DEFAULT):** Transparent, zero-training signal rules guided by physical knowledge of sensors and physiology (3-scale `log RMS` asymmetric surge-and-taper kernels with soft pre-burst dip support, smoothed prominence+duration belt deep-breath scoring, respiratory-band AC-belt hold detection + AC decay-slope peak/trough classification, cardiac RSA polarity alignment). Named honestly as physiology-informed detection—not forward-model inference.
-- **Tier 2 — Targeted forward-model hypothesis scoring (`phrenic.hypotheses` — OPT-IN DIAGNOSTIC):** Explicit generative hypothesis scoring (Tobit rail-censored likelihood for clipped breaths, 4-hypothesis AC-belt hold vs. post-sigh decay vs. strap dropout, 3-hypothesis burst vs. slow-wave vs. transient).
-- **Paired real-human shootout verdict (private `phrenic-lab@6271f74`, 1,596 HCP runs + 720 cued holds):** **Tier 1 won cleanly as the default detector** because real scanner belts contain non-Gaussian drift and strap creep that make rigid parametric likelihoods too strict on holds/bursts and too permissive on noisy clipped breaths. Tier 2 adds targeted value on single ambiguous events—rescuing clipped Table S1 deep breaths (82.9% → 88.6% recall), lifting binary burst consensus κ (0.354 → 0.464), and tightening UCLA hold onset timing (1.80 → 1.51 s)—and therefore stays strictly **opt-in** for targeted hypothesis inspection rather than replacing Tier 1.
-
-### Decoupling Fast Neural/Arousal Events from CO₂ Feedback
-
-- Isolated sighs and arousal-triggered bursts (such as task-release tapers or `MCAP-A3` micro-arousals) can launch directly from baseline with zero preceding hypoventilation. Isolated sighs never require a prior dip, and any ~10 s shallow pre-burst dip acts strictly as soft supporting evidence boosting burst confidence—never a mandatory gate.
-
-## Focus Rings
-
-Natural awake and resting breathing (spontaneous events and breath landmarks) is our core scientific focus. Sleep PSG cohorts serve only as out-of-domain stress tests—we are not competing with clinical PSG scorers.
+- **Tier 1 — Fast physiology-informed detection (`phrenic.landmarks`, `phrenic.fusion`, `phrenic.detect` — DEFAULT):** Two-stage breath landmark localisation (confirm cycle, then backtrack to the physical transition corner), complete native flow-shape and capnogram Phase III features, Konno–Mead dual-strap fusion, 3-scale `log RMS` asymmetric surge-and-taper kernels with soft pre-burst dip support, smoothed prominence+duration belt deep-breath scoring, respiratory-band AC-belt hold detection + AC decay-slope peak/trough classification, cardiac RSA polarity alignment, and 5-fold participant-CV human-consensus probability calibration.
+- **Tier 2 — Correlated-noise forward-model hypothesis scoring (`phrenic.hypotheses` — OPT-IN DIAGNOSTIC):** AR(1)-whitened generalised least-squares and Bartlett-adjusted Tobit rail-censored forward-model hypothesis scoring (`score_clipped_breath`, `score_flat_belt`, `score_burst_window`, `refine_with_forward_model`, ~0.02 s per 15-min scan).
+- **Paired real-human shootout verdict (private `phrenic-lab@9e69c66`):** Replacing white-Gaussian likelihoods with AR(1)/GLS whitening completely cured Tier 2's first-pass collapse—bringing Tier 2 into tight parity with Tier 1 across HCP deep breaths (**0.785** vs 0.785 AUC), bursts (**0.883** vs 0.883 AUC), motion rejection (**91.4%**), `UCLA CNP` holds (**0.932** F1), and `NKI-Rockland` holds (**0.635** vs 0.632 F1). Tier 1 stays the fast default, with whitened Tier 2 available opt-in for explicit generative hypothesis testing and clipped-breath depth reconstruction.
 
 ---
 
-## Where We Stand Right Now (`phrenic@09ef49a`, private `phrenic-lab@b45576a` & `6271f74`)
+## Where We Stand After Phases 1–4 (`phrenic@799cf61+`, Vardent `15102–15104`)
 
-### Tier 1 Spontaneous Events, Holds, & Landmarks (Ring 1 Focus)
+### Natural Breathing Landmarks, Multi-Sensor Fusion, Holds, & Spontaneous Events (Ring 1 Focus)
 
-| What we are testing | Where we stand | Current Tier 1 evidence (`phrenic` vs. human / baseline) | What the waveforms & checks tell us |
+| What we are testing | Where we stand | Verified real-human evidence | Key scientific finding |
 | :--- | :--- | :--- | :--- |
-| **Voluntary breath-holds & peak/trough phase** (`UCLA CNP` & `NKI-Rockland`) | **Strong hit** | `UCLA`: **0.92 F1** (98.5% precision, 86% recall, 1.80 s error); `Rockland`: **0.61 F1** (97.9% precision, 44% recall, 1.46 s error); **118 / 118 (100%)** of PPG-RSA-resolved `UCLA` holds classified as **inspiratory peak holds** | Respiratory-band oscillation-collapse on AC belts + PPG RSA polarity unlocked both high hold recall and exact AC-decay-slope peak-hold classification |
-| **Tapering breathing bursts** (HCP 35 timestamps + 1,596 runs) | **Human-rater parity** | **0.881 run AUC** (matches JDP–CJL human AUC **0.877**, vs 0.914 `lynch_belt` using published template); **80% timestamp recall** (28/35, vs 46% for `lynch_belt`), zero fMRI BOLD | 3-scale L2-normalised `log RMS` asymmetric kernels (8, 16, 32 s) with soft pre-burst dip support cleanly separate burst runs without any cohort-specific template |
-| **Isolated deep breaths / sighs** (HCP 35 timestamps + 1,596 runs) | **Strong / near parity** | **0.785 run AUC** (vs 0.848 `lynch_belt`); **83% timestamp recall** on ADC point samples (29/35; **89%** with opt-in Tier 2 Tobit); male–female gap **+3.2–3.9 pp** (matching human +1.9 pp) | Smoothed prominence + duration + 6 s RMS scoring eliminated burst bleed; preserving raw ADC rails lifted recall from 74% → 83% |
-| **Motion rejection** (HCP 35 marked motion controls) | **Strong** | **89–91% specificity** (31–32/35 rejected, vs 74% for `lynch_belt`) | Only 3–4 of 35 non-respiratory motion controls trigger a false call |
-| **Capnogram onsets** (`CapnoBase`, 42 people) | **Solved** | Exhalation **0.99 F1** (47 ms) · Inhalation **0.97 F1** (120 ms) | Clean match to human raters across 42 recordings |
-| **Airflow breath onsets** (`Canterbury`, 20 people) | **Strong** | **0.79 F1**, **20 ms** median onset error | Zero-flow chatter resolved; remaining misses sit near ±500 ms on slow loaded breaths |
-| **Belt-to-airflow & polarity** (`CPAP`, `PEEP`, `Schumann`, `Fantasia`) | **Understood** | `CPAP` abdomen **0.89 F1** (80 ms); ECG/PPG RSA lifts polarity resolution (47% → 70% `Schumann`, 43% `UCLA` with PPG, 95% `Fantasia`) | Waveform shape alone fails under positive pressure; cardiac RSA is the reliable polarity cue |
-| **Cross-sensor event transfer** (`HCP`, `WAND`, `PEEP`) | **Honest boundary mapped** | Run-level propensity transfers moderately (`HCP` belt vs. MRI B0: burst `r = 0.59`, sigh `r = 0.53`; `WAND` belt vs. capnogram: burst `r = 0.49`), while discrete event-level F1 stays modest (`0.18–0.24` belt vs. B0; near zero belt vs. capnogram/stepped-PEEP airflow) | Continuous event propensity transfers across modalities much better than exact single-event timestamps |
-| **Coughs & swallows** | **Exploratory only** | Airflow/thermistor sharp expiratory spikes tagged `unvalidated_exploratory`; single-belt spikes kept as transient motion | Zero human-labelled cough/swallow ground truth in HARP yet |
-| **EEG-blind arousal check** (`CAP`, 34 nights) | **Confirmed** | Bursts (**0.79 → 1.02 → 1.28×**) and sighs (**0.68 → 0.88 → 1.07×**) step cleanly across `MCAP-A1 → A2 → A3` | Confirms physiology-only event calls track cortical micro-arousals |
-
----
-
-## Paired Tier 1 vs. Tier 2 Shootout (Same Inputs, Private `phrenic-lab@6271f74`)
-
-| Benchmark | Tier 1 (`phrenic`) | Tier 2 (`phrenic_tier2`) | Verdict |
-| :--- | :---: | :---: | :--- |
-| **HCP Deep Breaths** (Table S1 recall / concordant AUC / κ) | 82.9% / **0.785** / **0.270** | **88.6%** / 0.645 / 0.024 | Tier 2 Tobit rescues clipped events locally, but over-fires globally on noisy clips |
-| **HCP Tapering Bursts** (Table S1 recall / concordant AUC / κ) | **54.3%** / **0.880** / 0.354 | 22.9% / 0.815 / **0.464** | Tier 1 wins continuous ranking & recall; Tier 2 sharpens binary run κ |
-| **HCP Motion Rejection** (35 marked controls) | **91.4%** (32/35) | 88.6% (31/35) | Tier 1 leads |
-| **UCLA CNP Cued Holds** (300 holds: F1 / onset error) | **0.918** / 1.80 s | 0.801 / **1.51 s** | Tier 1 wins F1 & recall; Tier 2 trims onset error on clean decays |
-| **NKI-Rockland Cued Holds** (420 holds: F1 / precision / recall) | **0.608** / **97.9%** / **44.1%** | 0.267 / 97.0% / 15.5% | Real scanner drift breaks strict single-exponential AC assumptions |
+| **Capnogram onsets & Phase III** (`CapnoBase`, 42 people) | **Solved** | Exhalation **0.99 F1 (47 ms)** · Inhalation **0.97 F1 (70 ms)**; native `etco2` & `phase3_slope` | Two-stage curvature-knee backtracking centered both inspiration and expiration right on 0 ms |
+| **Airflow onsets & flow shape** (`Canterbury` 240 runs, `CPAP` 30 runs) | **Strong** | `Canterbury` **0.79 F1 (10 ms median error)**; `CPAP` **0.93 F1 (4 ms median error)**; native `nasal_pressure` √-linearisation & `tPTEF/tE`, `tPTIF/tI`, flatness | Separating cycle confirmation from interpolated zero-crossing cut airflow error to 4–10 ms |
+| **Konno–Mead dual-RIP fusion** (`CPAP` 30 · `PEEP` 59) | **Clear win** | `CPAP`: chest 0.805 · abdomen 0.907 → **Fused 0.931 F1** (95.6% recall; burst-score `r` with airflow doubled to **0.48**); `PEEP`: chest 0.427 · abdomen 0.493 → **Fused 0.555 F1** | Phase-aligned Konno–Mead fusion beats either individual strap on both cohorts and handles dead straps gracefully |
+| **Unknown-belt polarity** (`CPAP`, `PEEP`, `Schumann`, `Fantasia`) | **Cardiac RSA works** | `CPAP` abd **83%**, `PEEP` chest **89%**; ECG/PPG RSA lifts resolved coverage (`Schumann` 57% → **73%**, `Fantasia` **95%**, `UCLA` **43%** with PPG) | Cardiac RSA is the reliable polarity cue; waveform shape alone remains unreliable on pressure-loaded chest straps |
+| **Voluntary breath-holds & peak/trough phase** (`UCLA CNP` · `NKI-Rockland`) | **Strong hit** | `UCLA`: **0.93 F1** (99% prec, 88% rec, 1.85 s); `Rockland`: **0.63 F1** (98% prec, 47% rec, 1.51 s); **118 / 118 (100%)** of PPG-RSA-resolved `UCLA` holds called **inspiratory peak holds** | AC-belt oscillation-collapse + PPG RSA polarity unlocks both high hold recall and exact AC decay-slope peak-hold classification |
+| **Tapering breathing bursts** (HCP 35 timestamps + 1,596 runs) | **Human-rater parity** | **0.884 run AUC** (matches JDP–CJL human AUC **0.877**); **80% timestamp recall** (28/35 vs 46% `lynch_belt`); calibrated **κ = 0.621** (F1 0.776, ECE 0.070, Brier 0.139), zero fMRI BOLD | 3-scale `log RMS` asymmetric kernels + soft pre-burst dip + 5-fold participant-CV Platt calibration reaches near-human run agreement purely from physiology |
+| **Isolated deep breaths / sighs** (HCP 35 timestamps + 1,596 runs) | **Strong / calibrated** | **0.785 run AUC** (83% recall on ADC rails, 74% anti-aliased); calibrated **κ = 0.446** (F1 0.764, ECE 0.085, Brier 0.198); sex-neutral (+3.2–3.9 pp vs human +1.9 pp) | Smoothed prominence+duration eliminated burst bleed; `log1p` Platt calibration turns raw scores into honest probabilities with `< 60 s` abstention |
+| **Motion rejection** (HCP 35 marked motion controls) | **Strong** | **91.4% specificity** (32/35 rejected, vs 74% for `lynch_belt`) | Only 3 of 35 marked motion controls leak |
+| **Belt + MRI B0 fusion** (`HCP` 96 paired clipped runs · `WAND`) | **Honest boundary** | Rescued **44 clipped deep breaths** (0.46/run, `mri_b0_rescued`) and nudged burst AUC `0.883 → 0.886`; deep-breath AUC unchanged (`0.776 → 0.775`) | Useful targeted depth rescue on clipped rails; global run ranking is already saturated by smoothed belt timing+prominence |
+| **Coughs & swallows** | **Exploratory only** | Airflow/thermistor sharp expiratory spikes tagged `unvalidated_exploratory`; single-belt spikes kept as transient motion | Zero human-labelled cough/swallow ground truth in HARP yet (candidate prospective targets for `Hull BreathLab` with chest IMU + submental EMG) |
+| **EEG-blind arousal check** (`CAP`, 34 nights) | **Confirmed** | Bursts (**0.79 → 1.02 → 1.28×**) and sighs (**0.68 → 0.88 → 1.07×**) step cleanly across `MCAP-A1 → A2 → A3` | Confirms physiology-only events track cortical micro-arousals |
 
 ---
 
@@ -54,18 +35,20 @@ Natural awake and resting breathing (spontaneous events and breath landmarks) is
 | Phenotype & measure | All runs (`n = 399`) Day 1–Day 2 `r` / ICC | Unclipped runs (`n = 45`) Day 1–Day 2 `r` / ICC | Sex difference (Male − Female, 1,596 runs) |
 | :--- | :---: | :---: | :---: |
 | **Human consensus · Bursts** (JDP + CJL) | 0.47 / 0.47 | 0.42 / 0.42 | **+12.7 pp** higher in males |
-| **`phrenic` · Burst rate** *(0.881 AUC, 80% recall)* | **0.53 / 0.53** | **0.40 / 0.41** | **+14.8 pp** higher in males |
+| **`phrenic` · Burst rate** *(0.884 AUC, 80% recall)* | **0.53 / 0.53** | **0.40 / 0.41** | **+14.8 pp** higher in males |
 | **Human consensus · Deep breaths** (JDP + CJL) | 0.47 / 0.47 | 0.26 / 0.25 | **+1.9 pp** (sex-neutral) |
 | **`phrenic` · Sigh score / rate** *(0.785 AUC, 83% recall)* | **0.58 / 0.59** | **0.43 / 0.29** | **+3.9–4.2 pp** (sex-neutral) |
 
 ---
 
-## Visual Evidence Archive
+## Visual Evidence Archive (Private `shanelindsay/phrenic-lab`)
 
-- Baseline sniff sheets (Vardent `15061`): private `phrenic-lab@012ac17` (`results/sl1286_sniff_v2/figures/`).
-- Ring 1 pass sniff sheets (Vardent `15064`): private `phrenic-lab@6ce3f5f` (`results/sl1286_sniff_v3/figures/`).
-- Spontaneous-events v4 (Vardent `15074`): private `phrenic-lab@17deecc` (`results/sl1286_spontaneous_v4/`).
-- Spontaneous-events v5 (Vardent `15080`): private `phrenic-lab@57ac812` (`results/sl1286_spontaneous_v5/`).
-- Step 1 holds + cross-sensor transfer v6 (Vardent): private `phrenic-lab@b45576a` (`results/sl1286_step1_v6/`).
-- Step 2 paired Tier 1 vs. Tier 2 shootout (Vardent): private `phrenic-lab@6271f74` (`results/sl1286_tier2_v1/`).
+- Baseline sniff sheets (Vardent `15061`): `012ac17` (`results/sl1286_sniff_v2/`).
+- Ring 1 pass sniff sheets (Vardent `15064`): `6ce3f5f` (`results/sl1286_sniff_v3/`).
+- Spontaneous-events v4–v5 & HCP Day 1–2 stability (`15074`, `15080`): `17deecc`, `57ac812`.
+- Step 1 holds + cross-sensor transfer (`15083`): `b45576a`.
+- Step 2 white-noise Tier 1 vs. Tier 2 (`15085`): `6271f74`.
+- **Phases 1 & 3** (two-stage landmarks + AR(1)-whitened Tier 2, `15102`): `9e69c66` (`results/sl1286_p1_p3/`).
+- **Phase 2** (Konno–Mead dual-RIP + belt/B0 fusion, `15103`): `c923ecc` (`results/sl1286_phase2_fusion/`).
+- **Phase 4A** (5-fold participant-CV Platt calibration, `15104`): coefficients embedded in `src/phrenic/detect.py`.
 
