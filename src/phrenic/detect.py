@@ -224,10 +224,10 @@ def _ac_pauses(y, fs, period):
         # Exclude the filter transition at either end when checking the quiet core.
         trim = min(_window(fs, period / 2), (j - i) // 4)
         core = slice(i + trim, j - trim)
-        if np.median(rms[core]) > 0.15 * np.median(ref[core]):
+        if np.median(rms[core]) > 0.24 * np.median(ref[core]):
             continue
         before, after = slice(i - flank, i), slice(j, j + flank)
-        if any(np.median(rms[side]) < 0.6 * np.median(ref[side]) for side in (before, after)):
+        if any(np.median(rms[side]) < 0.55 * np.median(ref[side]) for side in (before, after)):
             continue
         # Third differences suppress a smooth AC relaxation and retain sample
         # jitter. Require residual variation of both signs relative to the
@@ -255,12 +255,15 @@ def _ac_pauses(y, fs, period):
             np.median(abs(np.diff(y[side], n=3))) for side in (slice(i - flank, i), slice(j, j + flank))
         )
         floor = max(0.05 * jitter, 16 * np.spacing(max(abs(y[core]).max(), 1.0)))
-        q1, q3 = np.quantile(np.diff(y[core], n=3), [0.25, 0.75])
+        residual = np.diff(y[core], n=3)
+        if len(residual) < 3:
+            continue
+        q1, q3 = np.quantile(residual, [0.25, 0.75])
         if (
             q1 < -floor
             and q3 > floor
             and all(
-                np.median(rms[side]) > 0.6 * np.median(ref[side])
+                np.median(rms[side]) >= 0.55 * np.median(ref[side])
                 for side in (slice(i - flank, i), slice(j, j + flank))
             )
         ):
@@ -449,7 +452,7 @@ def _belt_deep_breaths(y, t, fs, usable, rail, breaths):
                 }
             )
         )
-    if not cycles or breaths.empty:
+    if not cycles:
         return pd.DataFrame()
     c = pd.concat(cycles, ignore_index=True)
     typical = c.duration.median()
@@ -465,16 +468,22 @@ def _belt_deep_breaths(y, t, fs, usable, rail, breaths):
     prominent = c.prominence >= typical_prominence + 0.10 + 0.15 * c.duration.std(ddof=0)
     c["sustained"] = c.shoulder > 1.10 * typical_prominence
     c["strength"] = np.sqrt(np.maximum(0, (excess - 1.5) * c.prominence))
-    c = c.loc[(prominent | c.clipped) & (c.strength > 0)].copy()
+    # Rail saturation censors prominence, but a boosted envelope alone
+    # cannot rescue a clipped cycle without measured duration excess.
+    c = c.loc[np.where(c.clipped, raw > 1.5, prominent) & (c.strength > 0)].copy()
     # A rippled crest may have several fine landmark rows. Assign the event
     # to the row containing the smoothed peak, retaining the full coarse cycle.
-    rows = breaths.start_s.searchsorted(t[c.peak], side="right") - 1
-    c["row"] = rows
-    owner = breaths.iloc[np.maximum(rows, 0)]
-    valid = (rows >= 0) & (t[c.peak] < owner.end_s.to_numpy())
-    valid &= ~(owner.in_burst | owner.has_inh_pause | owner.has_exp_pause).to_numpy()
-    valid &= owner.censored_reason.ne("transient_or_fault").to_numpy()
-    return c.loc[valid].sort_values("strength").drop_duplicates("row", keep="last").set_index("row")
+    c["row"] = -1
+    if not breaths.empty:
+        rows = breaths.start_s.searchsorted(t[c.peak], side="right") - 1
+        owner = breaths.iloc[np.maximum(rows, 0)]
+        aligned = (rows >= 0) & (t[c.peak] < owner.end_s.to_numpy())
+        c.loc[aligned, "row"] = rows[aligned]
+        # Several smoothed crests can belong to one fine breath. Keep its
+        # strongest candidate, but retain every distinct unowned coarse cycle.
+        owned = c[c.row >= 0].sort_values("strength").drop_duplicates("row", keep="last")
+        c = pd.concat([owned, c[c.row < 0]])
+    return c.sort_values("peak")
 
 
 def _breath_events(land, t, invalid, sensor):
@@ -744,10 +753,11 @@ def annotate_respiration(
     if belt:
         belt_sighs = _belt_deep_breaths(clean, t, fs, usable, land.clip_mask, breaths)
         if not belt_sighs.empty:
-            idx = belt_sighs.index
-            breaths.loc[idx, "is_sigh"] = True
-            breaths.loc[idx, "sigh_strength"] = belt_sighs.strength
-            breaths.loc[idx, "sigh_confidence"] = -np.expm1(-belt_sighs.strength)
+            owned = belt_sighs[belt_sighs.row >= 0].set_index("row")
+            owned = owned.loc[~breaths.loc[owned.index, "in_burst"]]
+            breaths.loc[owned.index, "is_sigh"] = True
+            breaths.loc[owned.index, "sigh_strength"] = owned.strength
+            breaths.loc[owned.index, "sigh_confidence"] = -np.expm1(-owned.strength)
     traces = {k: np.zeros(len(t)) for k in ("sigh_prob", "burst_prob", "pause_prob", "periodic_prob")}
     records = []
 
@@ -759,12 +769,13 @@ def annotate_respiration(
     for row in breaths.itertuples():
         i, j = t.searchsorted([row.start_s, row.end_s])
         taper[i:j] = row.in_burst
-        if row.is_sigh:
-            if belt and belt_sighs.at[row.Index, "sustained"]:
-                continue
-            if belt:
-                i, j = belt_sighs.loc[row.Index, ["left", "right"]].astype(int)
+        if row.is_sigh and not belt:
             traces["sigh_prob"][i:j] = row.sigh_confidence
+    if not belt_sighs.empty:
+        for c in belt_sighs.itertuples():
+            if not c.sustained and not taper[c.left : c.right].any():
+                traces["sigh_prob"][c.left : c.right] = -np.expm1(-c.strength)
+    sustained_hold = np.zeros(len(t), bool)
     burst_gain_seconds = 0.0
     envelope_bursts = set()
     periodic_channels = {}
@@ -858,7 +869,7 @@ def annotate_respiration(
             # recovery into a spurious multi-breath taper.
             elevated = group.depth_ratio.gt(1.10) & ~group.event_censored
             if group.is_sigh.any():
-                if belt and not belt_sighs.loc[group.index[group.is_sigh], "sustained"].all():
+                if belt and not owned.loc[group.index[group.is_sigh], "sustained"].all():
                     continue
                 # An isolated sigh can lie at either end of an otherwise good
                 # window. Only relabel a sigh that initiates a sustained chain.
@@ -880,12 +891,14 @@ def annotate_respiration(
         support = gaussian_filter1d(taper[a:b].astype(float), max(0.5, fs))
         traces["burst_prob"][a:b] = np.where(periodic, 0, np.maximum(burst, 0.8 * support))
         intervals = _low_intervals(y, fs, period, sensor, ratio, base)
-        if sensor == "ac_belt":
+        pauses = []
+        if sensor in {"ac_belt", "belt"}:
             pauses = _ac_pauses(y, fs, period)
             intervals = pauses + [
                 (i, j, f)
                 for i, j, f in intervals
-                if (not f or 10 <= (j - i) / fs <= 120) and not any(i < v and j > u for u, v, _ in pauses)
+                if (sensor == "belt" or not f or 10 <= (j - i) / fs <= 120)
+                and not any(i < v and j > u for u, v, _ in pauses)
             ]
         for i, j, flat in intervals:
             if not available[i] or land.clip_mask[a + i : a + j].any():
@@ -932,7 +945,10 @@ def annotate_respiration(
                 else "belt_only_unconfirmed"
             )
             if flat and dur >= 4 - 1e-8:
-                sub = _hold_type(sensor, land.polarity, y, i, j, fs)
+                phase_sensor = "ac_belt" if (i, j, True) in pauses else sensor
+                sub = _hold_type(phase_sensor, land.polarity, y, i, j, fs)
+                if (j - i) / fs >= 8:
+                    sustained_hold[a + i : a + j] = True
                 emit(start, stop, "pause_or_hold", sub, tier, 0.85 if supported else 0.55, r)
                 traces["pause_prob"][a + i : a + j] = 0.85 if supported else 0.55
             if dur >= 10 - 1e-8 and r <= (0.70 if desat else 0.65):
@@ -972,47 +988,59 @@ def annotate_respiration(
     # Rebuild the trace from accepted events after burst and pause arbitration.
     traces["sigh_prob"].fill(0)
     belt_strength_seconds = 0.0
-    for row in breaths[breaths.is_sigh].itertuples():
-        i, j = t.searchsorted([row.start_s, row.end_s])
-        start, end, clipped = row.start_s, row.end_s, row.clipped
-        if belt:
-            candidate = belt_sighs.loc[row.Index]
-            i, j = int(candidate.left), int(candidate.right)
-            start, end, clipped = t[i], t[j], candidate.clipped or clipped
-        if (
-            (belt and taper[i:j].any())
-            or traces["pause_prob"][i:j].any()
-            or traces["periodic_prob"][i:j].any()
-        ):
-            breaths.loc[row.Index, ["is_sigh", "sigh_confidence", "sigh_strength"]] = [
-                False,
-                0.0,
-                0.0,
-            ]
-            continue
-        traces["sigh_prob"][i:j] = row.sigh_confidence
-        if belt:
-            belt_strength_seconds += row.sigh_strength * (end - start)
-        sub, tier = (
-            ("clipped_deep_breath", "clipped_timing_only")
-            if clipped
-            else (
-                ("isolated_sigh", "breath_depth")
-                if belt or row.depth_ratio >= 1.75
+    if belt and not belt_sighs.empty:
+        excluded = taper | sustained_hold | (traces["periodic_prob"] > 0)
+        for candidate in belt_sighs.itertuples():
+            i, j, row = candidate.left, candidate.right, candidate.row
+            if excluded[i:j].any():
+                if row >= 0:
+                    breaths.loc[row, ["is_sigh", "sigh_confidence", "sigh_strength"]] = [False, 0.0, 0.0]
+                continue
+            confidence = -np.expm1(-candidate.strength)
+            clipped = candidate.clipped or (row >= 0 and breaths.clipped.iat[row])
+            depth = breaths.depth_ratio.iat[row] if row >= 0 and not clipped else np.nan
+            if row >= 0:
+                breaths.loc[row, ["is_sigh", "sigh_confidence", "sigh_strength"]] = [
+                    True,
+                    confidence,
+                    candidate.strength,
+                ]
+            traces["sigh_prob"][i:j] = confidence
+            belt_strength_seconds += candidate.strength * (t[j] - t[i])
+            emit(
+                t[i],
+                t[j],
+                "sigh",
+                "clipped_deep_breath" if clipped else "isolated_sigh",
+                "clipped_timing_only" if clipped else "breath_depth",
+                confidence,
+                depth,
+                1,
+            )
+    elif not belt:
+        for row in breaths[breaths.is_sigh].itertuples():
+            i, j = t.searchsorted([row.start_s, row.end_s])
+            if traces["pause_prob"][i:j].any() or traces["periodic_prob"][i:j].any():
+                breaths.loc[row.Index, ["is_sigh", "sigh_confidence", "sigh_strength"]] = [False, 0.0, 0.0]
+                continue
+            traces["sigh_prob"][i:j] = row.sigh_confidence
+            sub, tier = (
+                ("clipped_deep_breath", "clipped_timing_only")
+                if row.clipped
+                else ("isolated_sigh", "breath_depth")
+                if row.depth_ratio >= 1.75
                 else ("deep_breath_candidate", "breath_timing")
             )
-        )
-        # Rail clipping censors depth, while the timing call remains usable.
-        emit(
-            start,
-            end,
-            "sigh",
-            sub,
-            tier,
-            row.sigh_confidence,
-            np.nan if clipped else row.depth_ratio,
-            1,
-        )
+            emit(
+                row.start_s,
+                row.end_s,
+                "sigh",
+                sub,
+                tier,
+                row.sigh_confidence,
+                np.nan if row.clipped else row.depth_ratio,
+                1,
+            )
     events = pd.DataFrame.from_records(records, columns=EVENT_COLUMNS).sort_values(
         "onset_s", ignore_index=True
     )

@@ -364,3 +364,44 @@ def test_calibrated_volume_sigh_keeps_amplitude_order_without_lengthening():
         assert not result.breaths.in_burst.any()
         scores.append(result.scores["sigh_score"])
     assert scores[1] > scores[0]
+
+
+@pytest.mark.parametrize("fine_row", ["missing", "post_sigh_pause"])
+def test_coarse_sigh_survives_missing_or_paused_fine_breath(monkeypatch, fine_row):
+    from phrenic import detect
+
+    fs = 25
+    t = np.arange(120 * fs) / fs
+    phase = (t - (2.5 / 6.5) * np.clip(t - 40, 0, 6.5)) / 4
+    deep = (t >= 40) & (t < 46.5)
+    belt = np.minimum((1 + deep) * (1 - np.cos(2 * np.pi * phase)) - 1, 0.75)
+
+    def fine_landmarks(*args, **kwargs):
+        land = extract_landmarks(*args, **kwargs)
+        owner = (land.breaths.start_s <= 43) & (land.breaths.end_s > 43)
+        assert owner.any()
+        if fine_row == "missing":
+            land.breaths = land.breaths.loc[~owner].reset_index(drop=True)
+        else:
+            land.breaths.loc[owner, "trough_dwell_s"] = 5.0
+        return land
+
+    monkeypatch.setattr(detect, "extract_landmarks", fine_landmarks)
+    result = annotate_respiration(belt, fs, sensor="belt", polarity=1)
+    sigh = result.events.query("event_type == 'sigh'")
+    assert sigh.subtype.tolist() == ["clipped_deep_breath"]
+    assert sigh.peak_ratio.isna().all()
+    assert result.breaths.is_sigh.sum() == int(fine_row == "post_sigh_pause")
+    assert result.scores["sigh_score"] > 0
+    assert result.traces["sigh_prob"].any()
+
+
+@pytest.mark.parametrize("phase,subtype", [("peak", "flat_belt_insp_hold"), ("trough", "flat_belt_exp_hold")])
+def test_scanner_belt_hold_phase_with_reversed_wiring(phase, subtype):
+    sim = simulate_respiration(duration_s=100, fs=25, hold_intervals_s=((42, 14),), hold_phase=phase, seed=9)
+    for sign in (-1, 1):
+        result = annotate_respiration(sign * sim["ac_belt"], 25, sensor="belt", polarity=sign)
+        holds = result.events.query("event_type == 'pause_or_hold' and onset_s < 50 < end_s")
+        assert holds.subtype.tolist() == [subtype]
+        sighs = result.events.query("event_type == 'sigh'")
+        assert not ((sighs.onset_s < holds.end_s.iat[0]) & (sighs.end_s > holds.onset_s.iat[0])).any()

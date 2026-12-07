@@ -38,6 +38,7 @@ else:
 
 GROUPS = {
     "lynch_hcp": ("hcp",),
+    "transfer": ("wand", "hcp"),
     "landmarks": ("capnobase", "canterbury", "cpap", "peep", "schumann", "fantasia"),
     "holds": ("ds000030", "nki_rockland"),
     "psg_ipa": ("psg_ipa",),
@@ -79,25 +80,27 @@ def calls(result, kind):
     return ev[(ev.event_type == kind) & ev.censored_reason.isna()].reset_index(drop=True)
 
 
-def match_events(ref, pred, tolerance=None):
-    """Maximum one-to-one matches, then best timing or overlap. Interval IoU >= 0.30."""
+def match_events(ref, pred, tolerance=None, *, min_iou=None):
+    """Maximum one-to-one matches, then best eligible timing or overlap."""
     ref, pred = np.asarray(ref).reshape(-1, 2), np.asarray(pred).reshape(-1, 2)
     if not len(ref) or not len(pred):
         return np.array([], int), np.array([], int)
     rows, cols, costs = [], [], []
     for i, (a, b) in enumerate(ref):
-        if tolerance is None:
+        loss = np.full(len(pred), np.inf)
+        if tolerance is None or min_iou is not None:
             overlap = np.maximum(0, np.minimum(b, pred[:, 1]) - np.maximum(a, pred[:, 0]))
             quality = overlap / np.maximum(b - a + pred[:, 1] - pred[:, 0] - overlap, 1e-12)
-            eligible = np.flatnonzero(quality >= 0.30)
-            loss = 1 - quality[eligible]
-        else:
+            eligible = quality >= (0.30 if min_iou is None else min_iou)
+            loss[eligible] = 1 - quality[eligible]
+        if tolerance is not None:
             error = abs(a - pred[:, 0])
-            eligible = np.flatnonzero(error <= tolerance)
-            loss = error[eligible] / tolerance
+            eligible = error <= tolerance
+            loss[eligible] = np.minimum(loss[eligible], error[eligible] / tolerance)
+        eligible = np.flatnonzero(np.isfinite(loss))
         rows.extend([i] * len(eligible))
         cols.extend(eligible)
-        costs.extend(1 + loss)
+        costs.extend(1 + loss[eligible])
     # Private dummy column per reference. Missing one match costs more than all timing tie-breaks.
     rows.extend(range(len(ref)))
     cols.extend(len(pred) + np.arange(len(ref)))
@@ -115,14 +118,15 @@ class Results:
         self.rows = []
         self.errors = defaultdict(list)
         self.hcp_traits = []
+        self.transfer_scores = defaultdict(list)
 
     def add(self, ds, label, metric, unit, num, den):
         if den > 0 and np.isfinite(num) and pd.notna(unit):
             self.cells[ds, label, metric].append((unit, num, den))
 
-    def compare(self, ds, label, unit, refs, preds):
+    def compare(self, ds, label, unit, refs, preds, *, tolerance=None, min_iou=None):
         refs, preds = np.asarray(refs).reshape(-1, 2), np.asarray(preds).reshape(-1, 2)
-        left, right = match_events(refs, preds)
+        left, right = match_events(refs, preds, tolerance, min_iou=min_iou)
         n = len(left)
         for metric, num, den in [
             ("precision", n, len(preds)),
@@ -132,6 +136,24 @@ class Results:
         ]:
             self.add(ds, label, metric, unit, num, den)
         return left, right
+
+    def transfer(self, ds, label, unit, reference, other):
+        for kind, score, tolerance, min_iou in [
+            ("sigh", "sigh_score", 4.0, None),
+            ("tapering_burst", "burst_score", 15.0, 0.20),
+        ]:
+            self.compare(
+                ds,
+                f"{label} / {kind}",
+                unit,
+                intervals(calls(reference, kind)),
+                intervals(calls(other, kind)),
+                tolerance=tolerance,
+                min_iou=min_iou,
+            )
+            x, y = reference.scores[score], other.scores[score]
+            if pd.notna(x) and pd.notna(y):
+                self.transfer_scores[ds, label, score].append((unit, x, y))
 
     def row(self, ds, label, metric, value, units, observations, numerator=None, denominator=None):
         minimum = 2 if ds in {"psg_ipa", "ucddb", "capslpdb", "cpap", "peep", "synthetic"} else 10
@@ -175,12 +197,25 @@ class Results:
 
     def merge(self, other):
         self.hcp_traits.extend(other.hcp_traits)
+        for key, records in other.transfer_scores.items():
+            self.transfer_scores[key].extend(records)
         for key, records in other.cells.items():
             self.cells[key].extend(records)
         for key, records in other.errors.items():
             self.errors[key].extend(records)
 
     def finish(self):
+        for (ds, label, score), records in self.transfer_scores.items():
+            units, a, b = zip(*records)
+            if len(set(a)) > 1 and len(set(b)) > 1:
+                self.row(
+                    ds,
+                    label,
+                    score + "_spearman_rho",
+                    stats.spearmanr(a, b).statistic,
+                    len(set(units)),
+                    len(records),
+                )
         for (ds, label), records in self.errors.items():
             errors = np.concatenate([v for _, v in records])
             self.row(
@@ -719,6 +754,50 @@ def run_detector(wave, sensor, extras=None):
     return annotate_respiration(wave[0], wave[1], time_s=clock(wave), sensor=sensor, **(extras or {}))
 
 
+def transfer_pair(results, ds, label, unit, belt, other, sensor):
+    """Score only simultaneous usable time, retaining native scanner-volume timing."""
+    from phrenic.landmarks import _faults
+
+    waves, clocks, good = [], [], []
+    for (x, fs, start), kind in zip((belt, other), ("belt", sensor), strict=True):
+        # WAND physiology is sampled at 1 kHz. Keep gaps on the original
+        # clock instead of filtering through them or joining their flanks.
+        factor = max(1, int(np.ceil(fs / 50)))
+        if factor > 1:
+            finite = np.isfinite(x)
+            x = signal.resample_poly(np.where(finite, x, 0), 1, factor, padtype="constant")
+            if not finite.all():
+                missing = (
+                    signal.convolve(
+                        (~finite).astype(float),
+                        np.ones(20 * factor + 1),
+                        mode="same",
+                        method="direct",
+                    )[::factor]
+                    > 0
+                )
+                x[missing] = np.nan
+            fs /= factor
+        wave = x, fs, start
+        t = clock(wave)
+        _, loose = _faults(x, t, fs, kind, None, None)
+        waves.append(wave)
+        clocks.append(t)
+        good.append(~loose)
+
+    paired = []
+    for i, kind in enumerate(("belt", sensor)):
+        t, other_t = clocks[i], clocks[1 - i]
+        shared = good[i] & (np.interp(t, other_t, good[1 - i], left=0, right=0) == 1)
+        if not shared.any():
+            return
+        x, fs, _ = waves[i]
+        first, last = np.flatnonzero(shared)[[0, -1]]
+        span = slice(first, last + 1)
+        paired.append(run_detector((np.where(shared[span], x[span], np.nan), fs, t[first]), kind))
+    results.transfer(ds, label, unit, *paired)
+
+
 def reference_sign(row):
     evidence = str(getattr(row, "polarity_evidence", "")).lower()
     if "unverified" in evidence or "unknown" in evidence:
@@ -771,7 +850,7 @@ def score_polarity(ds, site, unit, wave, sensor, sign, cardiac, results, infer):
 
 def evaluate_run(root, run, channels, events, results, lookup, rankings, diag=None, category=None):
     ds, unit = run.dataset, run.participant_id
-    rows = {str(c.standard_name).lower(): c for c in channels.itertuples()}
+    rows = {str(name).lower(): c for c in channels.itertuples() for name in (c.channel, c.standard_name)}
 
     def channel(family):
         return next((rows[name] for name in NAMES[family].split() if name in rows), None)
@@ -858,6 +937,25 @@ def evaluate_run(root, run, channels, events, results, lookup, rankings, diag=No
             sheets.rsa_window(diag, belt, ecg, estimate)
         return
 
+    if ds in GROUPS["transfer"] and run.transfer:
+        belt = get("belt")
+        partners = []
+        if ds == "wand":
+            partners.append(("belt vs capnogram", channel("co2"), "capnogram"))
+        if ds == "wand" or lookup[1] is not None:
+            pe_names = ["pe_mm", "mri_subtr_pe_mm", "mri_vol_pe_mm", "mri_b0"]
+            if ds == "hcp":
+                pe_names.append("trans_x")  # REST LR/RL phase-encoding axis
+            pe = next((rows[k] for k in pe_names if k in rows), None)
+            partners.append(("belt vs MRI B0 proxy", pe, "mri_b0"))
+        for label, row, sensor in partners:
+            present = belt is not None and row is not None
+            results.add(ds, label, "paired_channel_fraction", unit, int(present), 1)
+            if present:
+                transfer_pair(results, ds, label, unit, belt, read_wave(root, row), sensor)
+        if ds == "wand" or not run.lynch_hcp:
+            return
+
     if ds == "hcp":
         belt = get("belt")
         if belt is None:
@@ -917,8 +1015,32 @@ def evaluate_run(root, run, channels, events, results, lookup, rankings, diag=No
         belt, ppg = get("belt"), get("ppg")
         predictions = {}
         if belt is not None:
-            result = run_detector(belt, "belt")
+            cardiac = {}
+            if ppg is not None:
+                # The annotator expects pulse sample zero at the belt origin.
+                grid = belt[2] + np.arange(int(np.ceil(len(belt[0]) * ppg[1] / belt[1]))) / ppg[1]
+                cardiac = {
+                    "ppg": np.interp(grid, clock(ppg), ppg[0], left=np.nan, right=np.nan),
+                    "ppg_fs": ppg[1],
+                }
+            result = run_detector(belt, "ac_belt", cardiac)
             predictions["belt"] = calls(result, "pause_or_hold")
+            results.add(
+                ds,
+                "belt vs cued hold",
+                "ppg_available_fraction",
+                unit,
+                int(ppg is not None),
+                1,
+            )
+            results.add(
+                ds,
+                "belt vs cued hold",
+                "polarity_resolved_fraction",
+                unit,
+                int(result.polarity.polarity is not None),
+                1,
+            )
         if ppg is not None:
             x, fs, start = ppg
             try:
@@ -982,22 +1104,30 @@ def evaluate_run(root, run, channels, events, results, lookup, rankings, diag=No
                 continue
             wave = np.interp(grid, clock(displacement), displacement[0], left=np.nan, right=np.nan)
             common = np.isfinite(flow[0]) & np.isfinite(wave)
-            if not common.any():
+            label = f"{site} RIP vs airflow"
+            # Count failures among recorded channels with an overlapping clock.
+            overlap = (grid >= displacement[2]) & (grid <= clock(displacement)[-1]) & np.isfinite(flow[0])
+            if not overlap.any():
                 continue
+            dead = not common.any() or np.ptp(np.percentile(wave[common], [1, 99])) <= 1e-6
+            sign = reference_sign(channel(site)) or 1
+            if not dead:
+                rip = (np.where(common, wave, np.nan), *flow[1:])
+                pred = run_detector(rip, "rip", {"polarity": sign})
+                dead = pred.landmarks.loose_mask[overlap].mean() > 0.80
+            results.add(ds, label, "sensor_dead_channel_fraction", unit, int(dead), 1)
+            if dead:
+                continue
+            common &= ~pred.landmarks.loose_mask
             pair_ref = (
                 ref
                 if np.array_equal(common, np.isfinite(flow[0]))
                 else run_detector((np.where(common, flow[0], np.nan), *flow[1:]), "airflow")
             )
-            rip = (np.where(common, wave, np.nan), *flow[1:])
-            # The displacement channels measure circumference in mm (positive expansion).
             from phrenic import infer_polarity
 
-            sign = reference_sign(channel(site)) or 1
             score_polarity(ds, site, unit, rip, "rip", sign, None, results, infer_polarity)
-            pred = run_detector(rip, "rip", {"polarity": sign})
             rb, pb = pair_ref.landmarks.breaths, pred.landmarks.breaths
-            label = f"{site} RIP vs airflow"
             left, right = results.timings(ds, label, unit, rb.insp_start_s, pb.insp_start_s)
             for col in ("peak_dwell_s", "trough_dwell_s"):
                 diff = rb[col].to_numpy(float)[left] - pb[col].to_numpy(float)[right]
@@ -1017,14 +1147,14 @@ def evaluate_run(root, run, channels, events, results, lookup, rankings, diag=No
                     np.column_stack((rb.insp_start_s.to_numpy()[left], pb.insp_start_s.to_numpy()[right])),
                     intervals(calls(pred, "sigh")),
                 )
-            for kind in ("sigh", "tapering_burst", "pause_or_hold"):
-                results.compare(
-                    ds,
-                    f"{site} RIP vs airflow / {kind}",
-                    unit,
-                    intervals(calls(pair_ref, kind)),
-                    intervals(calls(pred, kind)),
-                )
+            results.transfer(ds, label, unit, pair_ref, pred)
+            results.compare(
+                ds,
+                label + " / pause_or_hold",
+                unit,
+                intervals(calls(pair_ref, "pause_or_hold")),
+                intervals(calls(pred, "pause_or_hold")),
+            )
         if diag is not None:
             sheets.rip_windows(diag, ds, flow, {"chest": chest, "abdomen": abdomen}, sites, ref)
         return
@@ -1153,6 +1283,8 @@ def benchmark(
     diagnostics=None,
     polarity_references=None,
     hcp_analysis_hz=50,
+    transfer=False,
+    lynch_hcp=True,
 ):
     results, rankings, status = Results(), [], {}
     with ExitStack() as stack:
@@ -1171,7 +1303,9 @@ def benchmark(
             ).df()
             if ds == "hcp":
                 onset, rated, _ = lookup
-                wanted = set(rated.index) | set(zip(onset.subject_id, onset.run_index))
+                wanted = set(rated.index)
+                if lynch_hcp:
+                    wanted |= set(zip(onset.subject_id, onset.run_index))
                 subject = runs.participant_id.str.removeprefix("hcp_")
                 keys = list(zip(subject, runs.condition.map(hcp_run_index)))
                 runs = (
@@ -1193,7 +1327,7 @@ def benchmark(
                         ["annotated", "repeat", "run_id"], ascending=[False, True, True]
                     ).head(hcp_limit)
                 chosen = set(zip(runs.participant_id.str.removeprefix("hcp_"), runs.run_index))
-                for (person, index), rating in rated.iterrows():
+                for (person, index), rating in rated.iterrows() if lynch_hcp else ():
                     if discovery is not None and person not in discovery:
                         continue
                     results.add(
@@ -1209,7 +1343,7 @@ def benchmark(
                         rankings.append(
                             (person, pattern, "JDP (reference panel)", "CJL", cjl, jdp, bool(jdp))
                         )
-                for event in onset.itertuples():
+                for event in onset.itertuples() if lynch_hcp else ():
                     if discovery is None or event.subject_id in discovery:
                         results.add(
                             ds,
@@ -1220,6 +1354,8 @@ def benchmark(
                             1,
                         )
             else:
+                if ds == "wand":
+                    runs = runs[runs.condition == "7T rest scan"]
                 if ds in GROUPS["holds"]:
                     runs = runs[runs.condition.str.contains("hold|bht", case=False, na=False)]
                 if ds == "psg_ipa":
@@ -1260,6 +1396,8 @@ def benchmark(
                 # pandas itertuples classes are not picklable. Send only necessary run metadata.
                 info = SimpleNamespace(
                     dataset=ds,
+                    transfer=transfer,
+                    lynch_hcp=lynch_hcp,
                     run_id=run.run_id,
                     participant_id=run.participant_id,
                     hcp_analysis_hz=hcp_analysis_hz,
@@ -1323,10 +1461,14 @@ def synthetic(root, datasets):
     """A small disposable HARP edition using the same waveform reader and scorers as real data."""
     runs, channels, events, anchors, ratings = [], [], [], [], []
     for ds in datasets:
-        for i in range(24 if ds == "hcp" else 12 if ds in {*GROUPS["holds"], *GROUPS["landmarks"]} else 4):
+        for i in range(
+            24 if ds == "hcp" else 12 if ds in {"wand", *GROUPS["holds"], *GROUPS["landmarks"]} else 4
+        ):
             person = f"{ds}_fixture{i}"
             rid = f"psg_ipa_SN{i + 1}" if ds == "psg_ipa" else person
             condition = "rfMRI_REST1_LR" if ds == "hcp" else "breathhold" if ds in GROUPS["holds"] else "rest"
+            if ds == "wand":
+                condition = "7T rest scan"
             runs.append((rid, ds, None if ds == "psg_ipa" else person, condition))
             fs, start = 20.0, -2.0 if ds in GROUPS["holds"] else 0.0
             duration = 210 if ds in {"ucddb", "psg_ipa"} else 150
@@ -1334,6 +1476,14 @@ def synthetic(root, datasets):
             belt = (1 + 0.05 * np.sin(t / 7 + i)) * np.sin(2 * np.pi * (t / 4 + i / 20))
             belt *= 1 + 2 * np.exp(-(((t - 65) / 3) ** 2))
             belt[(t > 75) & (t < 90)] = 0.01
+            if ds in GROUPS["transfer"]:
+                # Isolated prolonged excursion followed by a separate taper.
+                extra = 2 + 0.1 * (i % 8)
+                phase = (t - extra / (4 + extra) * np.clip(t - 60, 0, 4 + extra)) / 4
+                deep = (t >= 60) & (t < 64 + extra)
+                age = np.maximum(0, t - 97)
+                gain = 1 + (1.3 + i % 3) * deep + (2 + i % 4) * (-np.expm1(-age / 2)) * np.exp(-age / 12)
+                belt = gain * (1 - np.cos(2 * np.pi * phase)) - 1
             pulse = (1 + 0.12 * belt) * np.sin(2 * np.pi * t * 1.1)
             physical = {
                 "respiratory_belt": belt,
@@ -1345,8 +1495,13 @@ def synthetic(root, datasets):
             }
             if ds in GROUPS["holds"]:
                 planted = np.cos(2 * np.pi * t / 4)
-                planted[(t >= 80) & (t < 100)] = 1
+                hold = (t >= 80) & (t < 100)
+                planted *= (-1) ** i
+                planted[hold] = (-1) ** i * np.exp(-(t[hold] - 80) / 4)
                 physical["respiratory_belt"] = planted + np.random.default_rng(i).normal(0, 0.001, len(t))
+                beats = np.cumsum(1.1 + 0.18 * planted) / fs
+                physical["pulse"] = (1 + 0.12 * planted) * np.exp(-(((beats % 1 - 0.5) / 0.08) ** 2))
+
             if ds in {"psg_ipa", "ucddb"}:
                 gain = np.interp(t, [0, 78, 80, 101, 103, duration], [1, 1, 0.002, 0.002, 1, 1])
                 physical["airflow"] = gain * np.sin(2 * np.pi * t / 4)
@@ -1356,6 +1511,10 @@ def synthetic(root, datasets):
                 physical["oxygen_saturation"] = 97 - 4 * ((t > 103) & (t < 112))
             if ds in {"cpap", "peep"} and i % 3:
                 physical["abdominal_effort"] = np.roll(belt, int(fs * 1.1))
+            if ds in {"cpap", "peep"} and i == 0:
+                physical["abdominal_effort"] = np.full_like(t, 833.0)
+            if ds == "wand":
+                physical["carbon_dioxide"] = (4 + 0.3 * gain) / (1 + np.exp(5 * np.sin(2 * np.pi * phase)))
             if ds == "capnobase":
                 physical["carbon_dioxide"] = 40 / (1 + np.exp(8 * np.cos(2 * np.pi * (t / 4 + i / 20))))
             if ds in {"schumann", "fantasia"}:
@@ -1372,11 +1531,38 @@ def synthetic(root, datasets):
                 unit = ("L/min" if ds == "peep" else "L/s") if name == "airflow" else "a.u."
                 sign = "inspiration positive" if name in {"respiratory_belt", "airflow"} else None
                 channels.append((rid, name, name, fs, start, filename, 1.0, 0.0, None, unit, sign))
+            if ds in {"wand", "hcp"}:
+                # Sample the MRI proxy independently, after the belt starts.
+                name = "trans_x" if ds == "hcp" else "pe_mm"
+                tr = TR if ds == "hcp" else 1.5
+                scan = np.arange(2, t[-1], tr)
+                motion = np.interp(scan, t, belt)
+                filename = f"{rid}_motion.parquet"
+                pd.DataFrame({name: motion}).to_parquet(root / filename, index=False)
+                channels.append(
+                    (
+                        rid,
+                        name,
+                        name,
+                        1 / tr,
+                        scan[0],
+                        filename,
+                        1.0,
+                        0.0,
+                        None,
+                        "mm",
+                        None,
+                    )
+                )
             if ds == "hcp":
                 anchors.extend(
                     [
                         (f"fixture{i}", 1, tt, kind)
-                        for tt, kind in [(65.0, "deep_breath"), (75.0, "burst"), (25.0, "motion")]
+                        for tt, kind in [
+                            (60.0, "deep_breath"),
+                            (97.0, "burst"),
+                            (25.0, "motion"),
+                        ]
                     ]
                 )
                 r = {"subject_id": f"fixture{i}", "run_index": 1}
@@ -1396,7 +1582,7 @@ def synthetic(root, datasets):
                         if time >= 0
                     )
             elif ds in GROUPS["holds"]:
-                events.append((rid, "hold_ons", 80.0 if i % 2 else 25.0, 20.0))
+                events.append((rid, "hold_ons", 25.0 if i == 0 else 80.0, 20.0))
             elif ds == "psg_ipa":
                 events.extend(
                     (rid, f"scorer{j}:Obstructive apnea", (80.0 if i % 2 else 145.0) + 0.1 * j, 20.0)
@@ -1453,8 +1639,15 @@ scorable runs for both systems. Human agreement is reported on those runs and th
 The published BOLD-dependent participant AUCs are excluded from all detector comparisons.
 
 Interval matches maximise one-to-one matches with intersection/union ≥ 0.30. Precision, recall and F1 pool event
-counts. Onset error averages absolute errors over matched events. PPG uses the recovered respiratory waveform.
-Airflow–RIP transfer measures agreement. Clinical channels share a clock, with primary PSG rates limited to 32 Hz.
+counts. Cross-sensor sighs match within 4 s of onset. Tapering bursts match within 15 s or at IoU ≥ 0.20.
+Each event can match once. Cross-sensor F1 measures agreement. Spearman rho compares continuous scores across
+paired runs. WAND and rated HCP MRI comparisons use phase-encoding displacement on the common recording clock.
+Frozen RIP channels (1st–99th percentile range ≤ 1e-6 or >80% loose) contribute to dead-channel fractions only.
+Airflow can call a sigh from a ≥1.75× local tidal volume with prominent flanks, without lengthening.
+RIP uses smoothed prominence and duration excess, with timing evidence on clipped excursions. This definition
+difference can reduce agreement even on functioning PEEP belts. Onset error averages absolute matched errors.
+For cued holds the AC belt uses simultaneous pulse timing for RSA when available. The separate PPG-derived
+comparison uses the recovered respiratory waveform. Clinical channels share a clock, with primary PSG rates limited to 32 Hz.
 The PSG-IPA respiratory task contains five of the twenty recordings. Continuous consensus intervals require
 simultaneous votes from distinct manual scorers. Human F1 pools all 66 scorer pairs. UCDDB subtype accuracy
 includes unclassified predictions on matched central and obstructive events. CAP enrichment divides observed
@@ -1525,6 +1718,8 @@ def main(argv=None):
             parser.error("Expected one independently established sign (+1 or -1) per reference channel")
     diagnostics = sheets.Diagnostics() if args.plot_sheets else None
     options = {
+        "transfer": "transfer" in groups,
+        "lynch_hcp": "lynch_hcp" in groups,
         "hcp_limit": hcp_limit,
         "workers": args.workers,
         "diagnostics": diagnostics,
