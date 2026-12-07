@@ -375,7 +375,8 @@ def rip_windows(diag, ds, flow, waves, sites, ref):
     starts = flow[2] + np.unique(np.minimum(np.arange(0, duration, 45), max(0, duration - 45)))
 
     def count(values):
-        seq = np.sort(np.asarray(values)[np.isfinite(values)])
+        arr = np.asarray(values, dtype=float)
+        seq = np.sort(arr[np.isfinite(arr)])
         return np.searchsorted(seq, starts + 45) - np.searchsorted(seq, starts)
 
     f1 = []
