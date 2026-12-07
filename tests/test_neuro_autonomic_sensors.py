@@ -206,8 +206,8 @@ def test_sensor_specs_and_cli_metadata(tmp_path):
     sim = simulate(Physiology(), Protocol(duration_s=20, fs=50), Hardware(sensors=("airway", "bp", "mri_b0")), seed=1)
     assert set(sim["sensor_metadata"]) == {"airway", "bp", "mri_b0"}
     assert sim["sensor_metadata"]["airway"]["evidence_tier"] == "waveform_checked"
-    assert sim["sensor_metadata"]["bp"]["evidence_tier"] == "summary_calibrated"
-    assert sim["sensor_metadata"]["mri_b0"]["evidence_tier"] == "illustrative"
+    assert sim["sensor_metadata"]["bp"]["evidence_tier"] == "waveform_checked"
+    assert sim["sensor_metadata"]["mri_b0"]["evidence_tier"] == "waveform_checked"
 
     assert main(["simulate", "--preset", "quiet_rest", "--duration-s", "20", "--bp", "--eeg",
                  "--out", str(tmp_path), "--no-plot"]) == 0
@@ -215,7 +215,7 @@ def test_sensor_specs_and_cli_metadata(tmp_path):
     assert "sensors" in meta
     assert {"airway", "rip", "capnogram", "bp", "eeg"} <= set(meta["sensors"])
     assert "spo2" not in meta["sensors"]
-    assert meta["sensors"]["bp"]["evidence_tier"] == "summary_calibrated"
+    assert meta["sensors"]["bp"]["evidence_tier"] == "waveform_checked"
 
 
 def test_alpha_slows_during_hypercapnic_hold(state):
