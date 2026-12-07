@@ -30,17 +30,6 @@
 
 ---
 
-## Are Tapering Bursts & Deep Breaths Stable Day-to-Day Traits? (HCP `n = 399`, Day 1 `REST1` vs. Day 2 `REST2`)
-
-| Phenotype & measure | All runs (`n = 399`) Day 1–Day 2 `r` / ICC | Unclipped runs (`n = 45`) Day 1–Day 2 `r` / ICC | Sex difference (Male − Female, 1,596 runs) |
-| :--- | :---: | :---: | :---: |
-| **Human consensus · Bursts** (JDP + CJL) | 0.47 / 0.47 | 0.42 / 0.42 | **+12.7 pp** higher in males |
-| **`phrenic` · Burst rate** *(0.884 AUC, 80% recall)* | **0.53 / 0.53** | **0.40 / 0.41** | **+14.8 pp** higher in males |
-| **Human consensus · Deep breaths** (JDP + CJL) | 0.47 / 0.47 | 0.26 / 0.25 | **+1.9 pp** (sex-neutral) |
-| **`phrenic` · Sigh score / rate** *(0.785 AUC, 83% recall)* | **0.58 / 0.59** | **0.43 / 0.29** | **+3.9–4.2 pp** (sex-neutral) |
-
----
-
 ## Visual Evidence Archive (Private `shanelindsay/phrenic-lab`)
 
 - Baseline sniff sheets (Vardent `15061`): `012ac17` (`results/sl1286_sniff_v2/`).
