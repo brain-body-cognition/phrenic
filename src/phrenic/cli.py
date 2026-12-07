@@ -1,4 +1,4 @@
-"""Command-line interface for phrenic (simulate, presets, replay)."""
+"""Command-line interface for phrenic (simulate, presets, replay, detect)."""
 
 from __future__ import annotations
 
@@ -12,6 +12,9 @@ import pandas as pd
 
 from . import __version__
 from .api import simulate_respiration
+from .detect import annotate_respiration
+from .hypotheses import refine_with_forward_model
+from .landmarks import SENSORS as _DETECT_SENSORS
 from .plot import save_simulation_figure
 from .presets import MECHANICS_PRESETS
 from .registry import sensor_metadata
@@ -290,41 +293,70 @@ def _load_replay_column(df: pd.DataFrame, path: Path, column: str | None) -> np.
     return df[numeric[0]].to_numpy(dtype=float)
 
 
-def _run_replay(args: argparse.Namespace) -> int:
-    if args.input.suffix.lower() == ".npz":
-        data = np.load(args.input)
-        key = args.column or ("ecg" if "ecg" in data else None)
+def _load_signal_input(
+    path: Path,
+    fs_arg: float | None,
+    column: str | None,
+    *,
+    second_column: str | None = None,
+    time_column: str | None = None,
+    default_npz_key: str | None = "ecg",
+) -> tuple[np.ndarray, float, np.ndarray | None, np.ndarray | None, pd.DataFrame | None]:
+    if path.suffix.lower() == ".npz":
+        data = np.load(path)
+        key = column or (default_npz_key if default_npz_key and default_npz_key in data else None)
         if key is None or key not in data:
             raise ValueError(f"Specify --column for NPZ input; keys: {list(data.keys())}")
         sig = np.asarray(data[key], dtype=float)
-        fs = float(args.fs if args.fs is not None else data.get("fs_ecg", data.get("fs", np.nan)))
+        fs = float(fs_arg if fs_arg is not None else data.get("fs_ecg", data.get("fs", np.nan)))
         if not np.isfinite(fs) or fs <= 0:
             raise ValueError("Pass --fs when sampling frequency is not stored in the NPZ")
-        second = None
-    else:
-        path = args.input
-        is_tsv = path.name.lower().endswith((".tsv", ".tsv.gz", ".txt"))
-        metadata = {}
-        names = None
-        if path.name.endswith(("_physio.tsv", "_physio.tsv.gz")):
-            sidecar = path.with_name(path.name.removesuffix(".gz").removesuffix(".tsv") + ".json")
-            metadata = json.loads(sidecar.read_text())
-            if not isinstance(metadata, dict):
-                raise ValueError(f"Expected a JSON object in {sidecar}")
-            names = metadata.get("Columns")
-            if not isinstance(names, list) or not names or not all(isinstance(c, str) for c in names):
-                raise ValueError(f"Expected column names in {sidecar}")
-        rate = args.fs if args.fs is not None else metadata.get("SamplingFrequency")
-        if not isinstance(rate, (float, int)) or not np.isfinite(rate) or rate <= 0:
-            raise ValueError("Provide a positive sampling frequency via --fs or BIDS SamplingFrequency")
-        fs = float(rate)
-        df = pd.read_csv(path, sep="\t" if is_tsv else ",", header=None if names else "infer")
-        if names:
-            if len(names) != len(df.columns) or len(set(names)) != len(names):
-                raise ValueError(f"BIDS Columns must name each column of {path} exactly once")
-            df.columns = names
-        sig = _load_replay_column(df, path, args.column)
-        second = _load_replay_column(df, path, args.second_column) if args.second_column else None
+        return sig, fs, None, None, None
+    is_tsv = path.name.lower().endswith((".tsv", ".tsv.gz", ".txt"))
+    metadata = {}
+    names = None
+    if path.name.endswith(("_physio.tsv", "_physio.tsv.gz")):
+        sidecar = path.with_name(path.name.removesuffix(".gz").removesuffix(".tsv") + ".json")
+        metadata = json.loads(sidecar.read_text())
+        if not isinstance(metadata, dict):
+            raise ValueError(f"Expected a JSON object in {sidecar}")
+        names = metadata.get("Columns")
+        if not isinstance(names, list) or not names or not all(isinstance(c, str) for c in names):
+            raise ValueError(f"Expected column names in {sidecar}")
+    rate = fs_arg if fs_arg is not None else metadata.get("SamplingFrequency")
+    if not isinstance(rate, (float, int)) or not np.isfinite(rate) or rate <= 0:
+        raise ValueError("Provide a positive sampling frequency via --fs or BIDS SamplingFrequency")
+    fs = float(rate)
+    df = pd.read_csv(path, sep="\t" if is_tsv else ",", header=None if names else "infer")
+    if names:
+        if len(names) != len(df.columns) or len(set(names)) != len(names):
+            raise ValueError(f"BIDS Columns must name each column of {path} exactly once")
+        df.columns = names
+    sig = _load_replay_column(df, path, column)
+    second = _load_replay_column(df, path, second_column) if second_column else None
+    time_s = _load_replay_column(df, path, time_column) if time_column else None
+    return sig, fs, second, time_s, df
+
+
+def _json_safe(value):
+    if isinstance(value, dict):
+        return {str(k): _json_safe(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_safe(v) for v in value]
+    if isinstance(value, (np.bool_, bool)):
+        return bool(value)
+    if isinstance(value, (np.floating, float)):
+        val = float(value)
+        return val if np.isfinite(val) else None
+    if isinstance(value, (np.integer, int)):
+        return int(value)
+    return value
+
+
+def _run_replay(args: argparse.Namespace) -> int:
+    sig, fs, second, _, _ = _load_signal_input(
+        args.input, args.fs, args.column, second_column=args.second_column,
+    )
 
     res = replay_sensor_array(
         sig, fs, source=args.source, second_signal=second,
@@ -370,6 +402,87 @@ def _run_replay(args: argparse.Namespace) -> int:
     return 0
 
 
+def _parse_polarity(raw: str) -> str | int:
+    text = raw.strip().lower()
+    if text == "auto":
+        return "auto"
+    if text in ("1", "+1"):
+        return 1
+    if text == "-1":
+        return -1
+    raise ValueError(f"Expected --polarity of 'auto', '1', or '-1'; got {raw!r}")
+
+
+def _run_detect(args: argparse.Namespace) -> int:
+    sig, fs, _, time_s, df = _load_signal_input(
+        args.input, args.fs, args.column, time_column=args.time_column, default_npz_key=None,
+    )
+    rip_chest = rip_abdomen = None
+    if args.rip_chest or args.rip_abdomen:
+        if df is None:
+            raise ValueError("--rip-chest and --rip-abdomen require a CSV or TSV input file")
+        rip_chest = _load_replay_column(df, args.input, args.rip_chest) if args.rip_chest else None
+        rip_abdomen = _load_replay_column(df, args.input, args.rip_abdomen) if args.rip_abdomen else None
+
+    ecg = ecg_fs = None
+    if args.ecg is not None:
+        ecg, ecg_fs, _, _, _ = _load_signal_input(args.ecg, args.ecg_fs, args.ecg_column, default_npz_key="ecg")
+    ppg = ppg_fs = None
+    if args.ppg is not None:
+        ppg, ppg_fs, _, _, _ = _load_signal_input(args.ppg, args.ppg_fs, args.ppg_column, default_npz_key="ppg")
+    spo2 = spo2_fs = None
+    if args.spo2 is not None:
+        spo2, spo2_fs, _, _, _ = _load_signal_input(args.spo2, args.spo2_fs, args.spo2_column, default_npz_key="spo2")
+
+    run_id = args.run_id or args.input.name.removesuffix(".gz").removesuffix(".tsv").removesuffix(".csv").removesuffix(".npz")
+    res = annotate_respiration(
+        sig, fs,
+        sensor=args.sensor,
+        time_s=time_s,
+        polarity=_parse_polarity(args.polarity),
+        rip_chest=rip_chest,
+        rip_abdomen=rip_abdomen,
+        spo2=spo2,
+        spo2_fs=spo2_fs,
+        ecg=ecg,
+        ecg_fs=ecg_fs,
+        ppg=ppg,
+        ppg_fs=ppg_fs,
+        compensate_lag=args.compensate_lag,
+        run_id=run_id,
+        source_channel=args.column or args.sensor,
+    )
+    if args.tier2:
+        res = refine_with_forward_model(res, sig, fs, time_s=time_s, ac_highpass_hz=args.ac_highpass_hz)
+
+    out = args.out
+    out.mkdir(parents=True, exist_ok=True)
+    res.breaths.to_csv(out / "breaths.tsv", sep="\t", index=False)
+    res.events.to_csv(out / "events.tsv", sep="\t", index=False)
+    res.resp_events.to_csv(out / "resp_events.tsv", sep="\t", index=False)
+    res.sensor_events.to_csv(out / "sensor_events.tsv", sep="\t", index=False)
+    meta = _json_safe({
+        "phrenic_version": __version__,
+        "run_id": run_id,
+        "sensor": args.sensor,
+        "sampling_rate_hz": fs,
+        "tier2": bool(args.tier2),
+        "n_breaths": len(res.breaths),
+        "n_events": len(res.events),
+        "polarity": {
+            "polarity": res.polarity.polarity,
+            "status": res.polarity.status,
+            "confidence": res.polarity.confidence,
+            "evidence": res.polarity.evidence,
+        },
+        "scores": res.scores,
+        "summary": res.summary,
+    })
+    (out / "metadata.json").write_text(json.dumps(meta, indent=2) + "\n")
+    print(out)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="phrenic",
@@ -407,6 +520,34 @@ def main(argv: list[str] | None = None) -> int:
     p_rep.add_argument("--bold-tr-s", type=float, default=1.5, help="BOLD output sampling TR in seconds")
     p_rep.add_argument("--seed", type=int, default=0, help="Random seed")
 
+    p_det = sub.add_parser(
+        "detect",
+        help="Extract breath landmarks, infer belt polarity, and annotate respiratory and sensor events",
+        formatter_class=argparse.ArgumentDefaultsHelpFormatter,
+    )
+    p_det.add_argument("input", type=Path, help="Input CSV, TSV, BIDS _physio.tsv(.gz), or NPZ recording")
+    p_det.add_argument("--out", type=Path, required=True, help="Output directory for breaths.tsv, events.tsv, and HARP tables")
+    p_det.add_argument("--sensor", choices=tuple(sorted(_DETECT_SENSORS)), default="belt", help="Recorded respiratory sensor type")
+    p_det.add_argument("--fs", type=float, default=None, help="Sampling frequency in Hz (auto for BIDS physio and NPZ with stored rate)")
+    p_det.add_argument("--column", type=str, default=None, help="Signal column or NPZ key")
+    p_det.add_argument("--time-column", type=str, default=None, help="Optional explicit time column (seconds) in CSV/TSV input")
+    p_det.add_argument("--polarity", type=str, default="auto", help="Orientation: 'auto' (RSA/waveform), '1', or '-1'")
+    p_det.add_argument("--ecg", type=Path, default=None, help="Optional companion ECG file (CSV/TSV/BIDS/NPZ) for RSA polarity inference")
+    p_det.add_argument("--ecg-fs", type=float, default=None, help="ECG sampling frequency in Hz (auto for BIDS/NPZ)")
+    p_det.add_argument("--ecg-column", type=str, default=None, help="ECG column or NPZ key")
+    p_det.add_argument("--ppg", type=Path, default=None, help="Optional companion PPG file (CSV/TSV/BIDS/NPZ) for RSA polarity inference")
+    p_det.add_argument("--ppg-fs", type=float, default=None, help="PPG sampling frequency in Hz (auto for BIDS/NPZ)")
+    p_det.add_argument("--ppg-column", type=str, default=None, help="PPG column or NPZ key")
+    p_det.add_argument("--spo2", type=Path, default=None, help="Optional companion SpO2 file (CSV/TSV/BIDS/NPZ) for desaturation checks")
+    p_det.add_argument("--spo2-fs", type=float, default=None, help="SpO2 sampling frequency in Hz")
+    p_det.add_argument("--spo2-column", type=str, default=None, help="SpO2 column or NPZ key")
+    p_det.add_argument("--rip-chest", type=str, default=None, help="Optional chest-band column name in tabular input")
+    p_det.add_argument("--rip-abdomen", type=str, default=None, help="Optional abdomen-band column name in tabular input")
+    p_det.add_argument("--compensate-lag", action="store_true", help="Shift thermistor or capnogram landmarks back for sensor lag")
+    p_det.add_argument("--tier2", action="store_true", help="Run opt-in Tier 2 forward-model hypothesis refinement (AC belts only)")
+    p_det.add_argument("--ac-highpass-hz", type=float, default=0.05, help="Assumed AC-belt high-pass cutoff in Hz for --tier2")
+    p_det.add_argument("--run-id", type=str, default=None, help="Run identifier written into resp_events.tsv and sensor_events.tsv")
+
     args = parser.parse_args(argv)
     if args.command == "simulate":
         params = vars(args)
@@ -414,6 +555,11 @@ def main(argv: list[str] | None = None) -> int:
         return _run_simulate(params)
     if args.command == "presets":
         return _run_presets(args.json)
+    if args.command == "detect":
+        try:
+            return _run_detect(args)
+        except (ValueError, OSError) as exc:
+            p_det.error(str(exc))
     try:
         return _run_replay(args)
     except (ValueError, OSError) as exc:

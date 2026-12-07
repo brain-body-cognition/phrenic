@@ -16,7 +16,7 @@ Because `phrenic` provides a typed pipeline (`simulate()`), a convenience functi
 | `simulate_respiration()` | `analytic` unless `preset` or `model="mechanics"` is set | **5 built-ins** in `analytic` (`airway`, `rip`, `ac_belt`, `ecg`, `mri_b0`); **11 built-ins** in `mechanics` (adds `capnogram`, `thermistor`, `impedance`, `ppg`, `meg`, `bold`) | Pass explicit boolean flags: `fnirs=True`, `pupil=True`, `bp=True`, `spo2=True`, `imu=True`, `eda=True`, `resp_emg=True`, `eeg=True` |
 | `phrenic simulate` (CLI) | `analytic` unless `--preset` or `--model mechanics` is set | Same 5 (`analytic`) or 11 (`mechanics`) core sensors, written to CSV/BIDS/NPZ plus `metadata.json` | Pass `--fnirs`, `--pupil`, `--bp`, `--spo2`, `--imu`, `--eda`, `--resp-emg`, or `--eeg` |
 
-Shared `Hardware.noise_level` (default `0.01`) scales measurement noise across adapters. Every sensor adapter also supports direct re-rendering on an existing `sim["state"]` without regenerating the underlying breaths (see [Custom Sensors & Inference](sbi-and-extensibility.md)).
+Shared `Hardware.noise_level` (default `0.01`) scales measurement noise across adapters, and six opt-in recording-nuisance controls (`postural_drift_scale`, `pink_noise_scale`, `mri_head_drift_mm`, `polarity_flip`, `dual_rail_clip_quantile`, and `ppg_device_delay_s`) plus `Hardware.sample_stochastic(rng)` support realistic measurement-artefact sweeps and SBI domain randomisation. Every sensor adapter also supports direct re-rendering on an existing `sim["state"]` without regenerating the underlying breaths (see [Custom Sensors & Inference](sbi-and-extensibility.md)).
 
 ---
 
@@ -52,28 +52,28 @@ for name, info in sim["sensor_metadata"].items():
 
 | Sensor | `simulate()` default | Outputs and units | Evidence tier | Calibration setting and primary limit |
 | :--- | :--- | :--- | :--- | :--- |
-| `airway` | Yes | `flow_l_s` (L/s), `nasal_pressure` (a.u.) | `waveform_checked` | Quiet-rest spirometry (30 CPAP adults); expiratory recoil peak is sharper than CPAP, and nasal cannula deadband plus breath-to-breath variability remain uncalibrated |
-| `rip` | Yes | `lung_volume_l`, `rip_volume`, `rip_chest_volume`, `rip_abdomen_volume` (L) | `waveform_checked` | Quiet-rest dual-band RIP (30 CPAP adults, mean Konno-Mead phase); omits real strap baseline drift and postural noise |
-| `ac_belt` | Yes | `ac_belt` (a.u.), `belt_clip_mask` (bool), `belt_upper_rail` | `literature_mechanistic` | First-order high-pass filter, upper-rail clipping, and loose-strap freezes; real scanner-belt noise floor and drift spectra uncalibrated |
-| `capnogram` | Yes | `capnogram_mmhg` (mmHg) | `waveform_checked` | Spontaneous and controlled capnography (42 CapnoBase records; 10 to 90% expiratory upstroke); washout and tubing delay not separated without paired flow |
-| `thermistor` | Yes | `thermistor` (a.u.) | `literature_mechanistic` | Textbook 0.7 s first-order sleep-lab thermal lag; not yet checked against paired PSG airflow |
-| `impedance` | Yes | `thoracic_impedance` (ohm) | `summary_calibrated` | Bedside ICU thoracic impedance (18 BIDMC records; cardiac-to-respiratory ripple); relative ripple only, absolute ohm gain and awake resting spectrum uncalibrated |
+| `airway` | Yes | `flow_l_s` (L/s), `nasal_pressure` (a.u.) | `waveform_checked` | HARP airflow spectra and breath intervals across rest, sleep, and loading (including held-out CPAP and PEEP participants); Canterbury CPAP pressure omitted, cannula gain/deadband uncalibrated |
+| `rip` | Yes | `lung_volume_l`, `rip_volume`, `rip_chest_volume`, `rip_abdomen_volume` (L) | `waveform_checked` | HARP chest-wall RIP spectra and breath intervals across rest and sleep (including held-out participants and sealed BOAS site); BOAS overnight site shift (12.2 dB) and hardware-dependent strap drift |
+| `ac_belt` | Yes | `ac_belt` (a.u.), `belt_clip_mask` (bool), `belt_upper_rail` | `waveform_checked` | HARP belt spectra and breath intervals across resting and task acquisitions (including sealed participants and sites); absolute belt gain, clipping, and loose-strap rates remain device-specific |
+| `capnogram` | Yes | `capnogram_mmhg` (mmHg) | `waveform_checked` | CapnoBase upstroke checks plus HARP capnogram spectra and intervals across clinical and awake cohorts (including sealed GRIP site); washout and tubing delay cannot be separated without paired flow |
+| `thermistor` | Yes | `thermistor` (a.u.) | `literature_mechanistic` | First-order 0.7 s thermal lag with HARP spectral and interval checks in sleep and task cohorts (including sealed BOAS and Shafiq sites); interval variability low in pooled dev and lag lacks paired-flow calibration |
+| `impedance` | Yes | `thoracic_impedance` (ohm) | `waveform_checked` | HARP thoracic impedance spectra and cardiac ripple in Barcelona SICU and BIDMC (including held-out participants); simulated cardiac power fraction remains low, absolute ohm gain and awake rest uncalibrated |
 
 ### Cardiovascular
 
 | Sensor | `simulate()` default | Outputs and units | Evidence tier | Calibration setting and primary limit |
 | :--- | :--- | :--- | :--- | :--- |
-| `ecg` | Yes | `ecg_time_s` (s), `ecg` (a.u.), `ecg_fs` (Hz) | `literature_mechanistic` | QRS tilt, RSA, and Mayer-wave beat clock (rate recovery tested with `neuroresp`); age-stratified QRS depth and baseline wander uncalibrated |
-| `ppg` | Yes | `ppg` (a.u.) | `literature_mechanistic` | Systolic/dicrotic template with RSA, pulsus paradoxus, and dynamic PTT; pulse rise time, morphology, and resting PWA variance not yet waveform-calibrated |
-| `bp` | Opt-in (`--bp`) | `bp_time_s` (s), `bp_mmhg`, `bp_sbp_mmhg`, `bp_dbp_mmhg`, `bp_map_mmhg` (mmHg) | `summary_calibrated` | Perioperative VitalDB arterial lines (n = 29; SBP/DBP, Mayer RMS, inspiratory dip); perioperative cohort with unresolved ventilation mode, lacks slow wander and awake resting mmHg standard |
-| `spo2` | Opt-in (`--spo2`) | `spo2_time_s` (s), `spo2_pct` (%), `spo2_true_pct` (%), `pao2_mmhg` (mmHg) | `summary_calibrated` | Wake, ICU, and sleep-apnoea pulse oximetry across six HARP cohorts; baseline varies by setting (92.6 to 100%) and single lung store omits V/Q shunt |
+| `ecg` | Yes | `ecg_time_s` (s), `ecg` (a.u.), `ecg_fs` (Hz) | `waveform_checked` | HARP ECG spectra, broadband VLF/LF HRV continuum, and RSA across rest, sleep, and clinical cohorts (including sealed Shafiq site); between-person RSA spread narrow, age-specific QRS depth uncalibrated |
+| `ppg` | Yes | `ppg` (a.u.) | `waveform_checked` | HARP PPG spectra and pulse-height variability across rest, task, and clinical cohorts (including sealed participants and sites); stiffness-coupled O'Rourke pulse reflection, opt-in `ppg_device_delay_s`, between-person PWA IQR narrow |
+| `bp` | Opt-in (`--bp`) | `bp_time_s` (s), `bp_mmhg`, `bp_sbp_mmhg`, `bp_dbp_mmhg`, `bp_map_mmhg` (mmHg) | `waveform_checked` | HARP arterial pressure spectra (with `< 0.05` Hz slow vasomotor drift) and pulse rate in Barcelona SICU, BIDMC, and resting Fantasia participants; no whole-site BP holdout and absolute pressure varies by device |
+| `spo2` | Opt-in (`--spo2`) | `spo2_time_s` (s), `spo2_pct` (%), `spo2_true_pct` (%), `pao2_mmhg` (mmHg) | `waveform_checked` | HARP oximetry spectra (with 4 s probe smoothing) and slow-power fraction in CAP, UCDDB, and `ds000030` rest/task recordings; development cohorts only and single lung store omits V/Q shunt |
 
 ### Neuroimaging and head motion
 
 | Sensor | `simulate()` default | Outputs and units | Evidence tier | Calibration setting and primary limit |
 | :--- | :--- | :--- | :--- | :--- |
-| `meg` | Yes | `meg_chpi_ap_mm` (mm), `meg_chpi_pitch_deg` (deg) | `literature_mechanistic` | Volume-coupled AP shift, lagged pitch nodding, and micro-BCG; displacement-per-litre gains and fidget spectra not yet calibrated to Elekta cHPI or CTF HLC |
-| `mri_b0` | Yes | `mri_vol_time_s`, `mri_subtr_time_s` (s), `mri_vol_pe_mm`, `mri_subtr_pe_mm` (mm) | `illustrative` | Idealised signed B0 phase-encoding displacement on volume and sub-TR clocks; omits 3D registration noise, head-motion mixing, and scanner shim geometry |
+| `meg` | Yes | `meg_chpi_ap_mm` (mm), `meg_chpi_pitch_deg` (deg) | `literature_mechanistic` | Volume-coupled AP shift, lagged pitch nodding, and micro-BCG; gains, polarity, and fidget spectra await paired belt and head-coil validation |
+| `mri_b0` | Yes | `mri_vol_time_s`, `mri_subtr_time_s` (s), `mri_vol_pe_mm`, `mri_subtr_pe_mm` (mm) | `waveform_checked` | HARP phase-encoding displacement spectra and respiratory power fraction across MRI cohorts (including held-out participants and sealed site `ds003974`); omits 3D registration noise and scanner-specific shim geometry |
 | `bold` | Yes | `mri_vol_time_s` (s), `bold_rv_rrf` (%), `paco2_mmhg` (mmHg), `bold_co2_pct` (%) | `illustrative` | Idealised Birn et al. (2008) RRF and two-pool PaCO₂ trace; single global curve omitting regional CVR heterogeneity, thermal noise, and neural BOLD |
 | `fnirs` | Yes (opt-in in CLI / `simulate_respiration`) | `fnirs_time_s` (s), `*_hbo_um`, `*_hbr_um` (µM), `*_od_<wl>`, `*_raw_<wl>` | `summary_calibrated` | Multi-cohort continuous-wave fNIRS (MULPA n = 57, von Lühmann n = 12 to 14, DOMRIBrain n = 25); short-to-long HbR phase is montage-dependent and 6.5 s CO₂ lag is parameterised ([details](fnirs.md)) |
 | `imu` | Opt-in (`--imu`) | `imu_time_s` (s), `imu_acc_ap_m_s2`, `imu_acc_si_m_s2` (m/s²), `imu_gyro_pitch_deg_s` (deg/s) | `summary_calibrated` | Resting head-mounted IMU (40 MULPA adults; respiratory, ECG-locked BCG, and fidget bursts); head placement only (chest IMU uncalibrated), omits broadband MEMS background power |
@@ -83,8 +83,8 @@ for name, info in sim["sensor_metadata"].items():
 | Sensor | `simulate()` default | Outputs and units | Evidence tier | Calibration setting and primary limit |
 | :--- | :--- | :--- | :--- | :--- |
 | `pupil` | Yes (opt-in in CLI / `simulate_respiration`) | `pupil_time_s` (s), `pupil_diameter_mm`, `pupil_true_mm` (mm), `pupil_blink_mask` (bool) | `summary_calibrated` | Direct-belt eye tracking (Synchrony n = 27, BBBD n = 34) and Tobii `ds007537` (n = 29 baseline); omits light reflex, cognitive responses, and realistic 1/f wander ([details](pupil.md)) |
-| `eda` | Opt-in (`--eda`) | `eda_time_s` (s), `eda_us`, `eda_tonic_us`, `eda_phasic_us` (µS) | `literature_mechanistic` | Tonic level plus Bateman bi-exponential SCRs (1.5 s rise, 8.0 s decay); not empirically calibrated from HARP, omits site differences and spontaneous SCR bursts |
-| `resp_emg` | Opt-in (`--resp-emg`) | `emg_time_s` (s), `resp_emg_uv`, `resp_emg_env_uv` (µV) | `literature_mechanistic` | Effort envelope `6 * sqrt(max(P_mus, 0))` on a 20 to 100 Hz carrier plus QRS bleed; not calibrated from HARP, single scalar channel omits diaphragm vs intercostal timing |
+| `eda` | Opt-in (`--eda`) | `eda_time_s` (s), `eda_us`, `eda_tonic_us`, `eda_phasic_us` (µS) | `literature_mechanistic` | Tonic level plus Bateman bi-exponential SCRs compared against HARP NKI-Rockland rest and task recordings; simulated slow-power fraction too high, site effects and thermal drift uncalibrated |
+| `resp_emg` | Opt-in (`--resp-emg`) | `emg_time_s` (s), `resp_emg_uv`, `resp_emg_env_uv` (µV) | `literature_mechanistic` | Effort envelope `6 * sqrt(max(P_mus, 0))` on a 20 to 100 Hz carrier plus QRS bleed; multi-cohort paired EMG validation pending, single scalar channel omits diaphragm vs intercostal timing |
 | `eeg` | Opt-in (`--eeg`) | `eeg_time_s` (s), `eeg_uv`, `eog_uv`, `ieeg_uv` (µV), `eeg_alpha_hz_inst` (Hz) | `summary_calibrated` (scalp/EOG); `illustrative` (`ieeg_uv`) | Awake scalp EEG/EOG spectrum and blinks (BOAS, n = 40), QRS bleed (PSG-IPA, n = 20); single-channel spectral generator, EOG lacks slow drift, both scalp and limbic phase-amplitude coupling default to `0.0` |
 
 ---
@@ -112,7 +112,7 @@ Renders a continuous arterial pressure waveform (`bp_mmhg`) plus systolic (`bp_s
 
 ### Pulse oximetry (`"spo2"`, `spo2_from_state`)
 
-Integrates a well-mixed alveolar O₂ store replenished by realised fresh alveolar airflow beyond `dead_space_l`, converts arterial PO₂ (`pao2_mmhg`) to oxygen saturation through the Severinghaus (1979) dissociation curve, applies 0.8 s arterial mixing and 1.0 s probe averaging, shifts by `spo2_delay_s = 12.0` s onto `spo2_time_s` (`spo2_true_pct`), and applies measurement noise and `spo2_quantize_pct = 1.0` pp display rounding (`spo2_pct`).
+Integrates a well-mixed alveolar O₂ store replenished by realised fresh alveolar airflow beyond `dead_space_l`, converts arterial PO₂ (`pao2_mmhg`) to oxygen saturation through the Severinghaus (1979) dissociation curve, applies 0.8 s arterial mixing and 4.0 s oximeter probe averaging, shifts by `spo2_delay_s = 12.0` s onto `spo2_time_s` (`spo2_true_pct`), and applies measurement noise before `spo2_quantize_pct = 1.0` pp display rounding (`spo2_pct`).
 
 **Calibration basis and limits:** Anchored across six HARP cohorts covering awake rest (BOAS wake 97%, n = 21; MULPA), ICU bedside monitoring (BIDMC), and overnight polysomnography (PSG-IPA 1 pp step and 0.20 pp fluctuation, n = 20; UCDDB and PSG-IPA desaturation nadirs 11 to 12 s after event end; CAP). Baselines vary substantially by cohort (awake rest 97 to 100%, sleep cohorts 92.6 to 95.0%), and a single well-mixed lung store omits V/Q shunt and can over-deepen mild apnoea drops relative to trace medians.
 
@@ -150,6 +150,19 @@ Renders a single-channel spectral scalp EEG (`eeg_uv`), vertical EOG (`eog_uv`),
 ## Configurable `Hardware` parameters (opt-in adapters)
 
 Shared `Hardware.noise_level` (default `0.01`) scales measurement noise on `bp` (`10 * noise_level` mmHg SD), `spo2` (`20 * noise_level` pp SD), and `imu` (`0.1 * noise_level` m/s² on acceleration, `noise_level` deg/s on gyro). For `fnirs` and `pupil` parameters, see [Optical fNIRS](fnirs.md) and [Pupil Diameter](pupil.md).
+
+### Recording-level nuisance and domain-randomisation controls
+
+All six controls default to zero or off so deterministic unit-test traces stay clean, and `Hardware.sample_stochastic(rng, sensors=..., duration_s=...)` draws plausible joint combinations for simulation-based inference:
+
+| Parameter | Default | Allowed range | Role |
+| :--- | :--- | :--- | :--- |
+| `postural_drift_scale` | `0.0` | Finite, `>= 0` | Slow `< 0.05` Hz postural drift RMS (units of clean signal SD) on belts, RIP, thermistor, and impedance |
+| `pink_noise_scale` | `0.0` | Finite, `>= 0` | Broadband 1/f background noise RMS (units of clean signal SD) |
+| `mri_head_drift_mm` | `0.0` | Finite, `>= 0` | Slow head-drift amplitude in mm plus 10 µm shot registration jitter on `mri_b0` |
+| `polarity_flip` | `False` | `bool` | Invert sensor sign on belts, RIP, thermistor, and impedance |
+| `dual_rail_clip_quantile` | `None` | `(0.5, 1.0)` or `None` | Symmetric upper (`q`) and lower (`1 - q`) monitor rail clipping on thoracic `impedance` |
+| `ppg_device_delay_s` | `0.0` | Finite, `>= 0` | Extra optical device latency (s) added after physiological ECG-to-PPG transit |
 
 ### Cardiopulmonary and motion (`bp`, `spo2`, `imu`)
 

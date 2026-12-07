@@ -2,6 +2,24 @@
 
 All notable changes to `phrenic` are documented in this file.
 
+## [0.6.0] - 2026-12-07
+
+### Added
+
+- **Unified respiratory landmarking and event detection (`src/phrenic/landmarks.py`, `src/phrenic/detect.py`, `src/phrenic/hypotheses.py`):**
+  - Added Tier 1 physiology-informed within-breath landmarking (`extract_landmarks`, `LandmarkResult`, `LANDMARK_COLUMNS`) and cardiac-RSA polarity inference (`infer_polarity`, `PolarityEstimate`) across eight respiratory sensor types (`airflow`, `capnogram`, `rip`, `belt`, `ac_belt`, `thermistor`, `impedance`, `mri_b0`).
+  - Added Tier 1 5-family event annotation (`annotate_respiration`, `AnnotationResult`, `EVENT_COLUMNS`) and HARP table export (`to_harp_event_tables`), covering sighs/deep breaths, tapering bursts, peak/trough holds and pauses, periodic breathing, and motion/swallow transients.
+  - Added opt-in Tier 2 forward-model hypothesis scoring (`score_clipped_breath`, `score_flat_belt`, `score_burst_window`, `refine_with_forward_model`, `HypothesisTestResult`) for inspecting ambiguous AC-belt candidates.
+  - Added the `phrenic detect` CLI subcommand reading CSV, TSV, BIDS `_physio.tsv(.gz)`, and NPZ recordings (with optional `--ecg`, `--ppg`, `--spo2`, `--rip-chest`, `--rip-abdomen`, and `--tier2`) and writing `breaths.tsv`, `events.tsv`, `resp_events.tsv`, `sensor_events.tsv`, and `metadata.json`.
+- **Opt-in arterial baroreflex and sympathetic vasoconstriction loop:** Added `Physiology.baroreflex_gain_bpm_per_mmhg` and `Physiology.symp_vasoconstriction_gain` (both defaulting to `0.0`), coupling rising PaCO₂ and breath-holds through shared `vascular_tone`, `map_mmhg`, and `pulse_pressure_mmhg` trajectories across ECG, BP, and PPG.
+- **Hardware nuisance controls and stochastic sampling (`src/phrenic/types.py`, `src/phrenic/registry.py`):** Added opt-in `postural_drift_scale`, `pink_noise_scale`, `mri_head_drift_mm`, `polarity_flip`, `dual_rail_clip_quantile`, `ppg_device_delay_s`, and `Hardware.sample_stochastic()` for SBI domain randomisation.
+
+### Changed
+
+- **Core physiology and broadband sensor realism:** Implemented true causal breath-by-breath lung-CO₂ coupling in `drive.py`/`gas.py`, 4 s SpO₂ oximeter probe smoothing before 1% quantisation, a broadband VLF/LF autonomic HRV continuum, calibrated PPG Mayer baseline and stiffness-coupled pulse morphology, `< 0.05` Hz arterial BP slow vasomotor drift, and widened `quiet_rest` preset variability (`rate_sd_bpm = 2.0`, `vt_cv = 0.12`).
+- **Evidence tiers synced to multi-cohort HARP benchmarks:** Updated `SENSOR_SPECS` in `registry.py` and `docs/sensors.md` to reflect multi-cohort HARP Stage B and sealed holdout spectral benchmarks across airway, RIP, AC belt, capnogram, impedance, ECG, PPG, MRI B0, BP, and SpO₂.
+- **Documentation:** Added [Landmarks & Event Detection](docs/detection.md) and [Benchmarks & Status](docs/DETECTION_STATUS.md) under a new `Detection` section in `mkdocs.yml`, and updated `README.md`, `docs/index.md`, `docs/model.md`, `docs/sensors.md`, and `docs/sbi-and-extensibility.md` for `0.6.0`.
+
 ## [0.5.1] - 2026-12-06
 
 ### Added

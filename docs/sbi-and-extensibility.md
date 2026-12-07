@@ -98,7 +98,7 @@ def summarize_belt(sim: dict) -> dict:
 thetas, feats = simulate_batch(
     BlindPrior().sample_batch(250, seed=0),
     protocol=Protocol(duration_s=120.0, fs=40.0),
-    hardware=lambda rng: Hardware(sensors=("ac_belt",), noise_level=float(rng.uniform(0.005, 0.025))),
+    hardware=lambda rng: Hardware.sample_stochastic(rng, sensors=("ac_belt",), duration_s=120.0),
     summarize=summarize_belt,
     n_workers=4,
     seed=0,

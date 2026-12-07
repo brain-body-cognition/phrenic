@@ -484,3 +484,58 @@ def test_forward_refinement_is_independent_and_preserves_export_clock():
         assert refined.scores[key + "_rate_per_min"] == pytest.approx(60*count/refined.summary["observed_s"])
     with pytest.raises(ValueError, match="sample clock"):
         refine_with_forward_model(original, x, fs, time_s=t+1)
+
+
+def test_cli_detect_roundtrip_and_tier2(tmp_path):
+    import json
+
+    from phrenic.cli import main
+
+    sim_dir = tmp_path / "sim"
+    assert main([
+        "simulate", "--out", str(sim_dir), "--preset", "quiet_rest",
+        "--duration-s", "90", "--fs", "20", "--sigh-times", "25",
+        "--hold", "55:10", "--hold-phase", "peak", "--no-plot",
+    ]) == 0
+
+    det_dir = tmp_path / "detect_belt"
+    belt_path = sim_dir / "sub-sim_task-rest_desc-acbelt_physio.tsv.gz"
+    assert main([
+        "detect", str(belt_path), "--sensor", "ac_belt",
+        "--ecg", str(sim_dir / "ecg.npz"), "--out", str(det_dir),
+        "--run-id", "sim_acbelt",
+    ]) == 0
+    for name in ("breaths.tsv", "events.tsv", "resp_events.tsv", "sensor_events.tsv", "metadata.json"):
+        assert (det_dir / name).is_file()
+    meta = json.loads((det_dir / "metadata.json").read_text())
+    assert meta["phrenic_version"] == "0.6.0"
+    assert meta["run_id"] == "sim_acbelt"
+    assert meta["sensor"] == "ac_belt"
+    assert meta["tier2"] is False
+    assert meta["n_breaths"] >= 10
+    events = pd.read_csv(det_dir / "events.tsv", sep="\t")
+    assert "pause_or_hold" in set(events["event_type"])
+
+    t2_dir = tmp_path / "detect_tier2"
+    assert main([
+        "detect", str(belt_path), "--sensor", "ac_belt", "--tier2",
+        "--ac-highpass-hz", "0.05", "--out", str(t2_dir),
+    ]) == 0
+    t2_meta = json.loads((t2_dir / "metadata.json").read_text())
+    assert t2_meta["tier2"] is True
+    assert "tier2_hypotheses" in t2_meta["summary"]
+
+    flow_dir = tmp_path / "detect_flow"
+    assert main([
+        "detect", str(sim_dir / "flow.csv"), "--sensor", "airflow",
+        "--fs", "20", "--column", "flow_l_s", "--out", str(flow_dir),
+    ]) == 0
+    flow_breaths = pd.read_csv(flow_dir / "breaths.tsv", sep="\t")
+    assert len(flow_breaths) >= 10
+
+    with pytest.raises(SystemExit) as err:
+        main([
+            "detect", str(sim_dir / "flow.csv"), "--sensor", "airflow",
+            "--fs", "20", "--tier2", "--out", str(tmp_path / "bad"),
+        ])
+    assert err.value.code == 2

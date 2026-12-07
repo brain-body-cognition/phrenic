@@ -1,6 +1,6 @@
 """Mechanistic lung, chest-wall, and multi-sensor modelling of human breathing."""
 
-__version__ = "0.5.1"
+__version__ = "0.6.0"
 
 from .api import simulate_respiration, simulate_sensors_from_flow
 from .cardiopulm import bp_from_state, imu_from_state, spo2_from_state
