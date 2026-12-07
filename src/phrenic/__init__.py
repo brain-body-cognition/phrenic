@@ -4,10 +4,23 @@ __version__ = "0.5.1"
 
 from .api import simulate_respiration, simulate_sensors_from_flow
 from .cardiopulm import bp_from_state, imu_from_state, spo2_from_state
+from .detect import (
+    EVENT_COLUMNS,
+    AnnotationResult,
+    annotate_respiration,
+    to_harp_event_tables,
+)
 from .drive import simulate_mechanics_core
 from .fnirs import fnirs_from_state
 from .gas import simulate_two_pool_co2
 from .inverse import SimulationPosterior
+from .landmarks import (
+    LANDMARK_COLUMNS,
+    LandmarkResult,
+    PolarityEstimate,
+    extract_landmarks,
+    infer_polarity,
+)
 from .mechanics import solve_lung_mechanics
 from .neuro_autonomic import eda_from_state, eeg_from_state, resp_emg_from_state
 from .pipeline import simulate, simulate_batch
@@ -49,21 +62,27 @@ from .types import Hardware, PhysiologicalState, Physiology, Protocol
 
 __all__ = [
     "CLINICAL_DEVIANTS",
+    "EVENT_COLUMNS",
     "EVIDENCE_TIERS",
+    "LANDMARK_COLUMNS",
     "MECHANICS_PRESETS",
     "OPT_IN_SENSORS",
     "PRESET_SHARED_DEFAULTS",
     "SENSOR_REGISTRY",
     "SENSOR_SPECS",
+    "AnnotationResult",
     "BlindPrior",
     "Hardware",
+    "LandmarkResult",
     "NormativePrior",
     "PhysiologicalState",
     "Physiology",
+    "PolarityEstimate",
     "Protocol",
     "SensorSpec",
     "SimulationPosterior",
     "__version__",
+    "annotate_respiration",
     "apply_dc_rip_realism",
     "bold_rrf_from_volume",
     "bp_from_state",
@@ -72,8 +91,10 @@ __all__ = [
     "demographic_prior_params",
     "eda_from_state",
     "eeg_from_state",
+    "extract_landmarks",
     "fnirs_from_state",
     "imu_from_state",
+    "infer_polarity",
     "meg_head_coils_from_volume",
     "motion_artifact_wave",
     "pupil_from_state",
@@ -94,4 +115,5 @@ __all__ = [
     "spo2_from_state",
     "thermistor_from_flow",
     "thoracic_impedance_from_chest",
+    "to_harp_event_tables",
 ]

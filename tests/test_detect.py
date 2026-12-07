@@ -1,0 +1,291 @@
+"""Native respiratory annotation contracts and independent waveform plants."""
+
+import ast
+import sys
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from phrenic import (
+    EVENT_COLUMNS,
+    LANDMARK_COLUMNS,
+    annotate_respiration,
+    extract_landmarks,
+    infer_polarity,
+    simulate_respiration,
+    simulate_sensors_from_flow,
+    to_harp_event_tables,
+)
+
+
+def test_import_boundary():
+    for module in ("detect", "landmarks"):
+        tree = ast.parse((Path(__file__).parents[1] / "src" / "phrenic" / f"{module}.py").read_text())
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.level:
+                assert node.level == 1 and node.module in {None, "types", "landmarks"}
+                continue
+            names = (
+                [node.module]
+                if isinstance(node, ast.ImportFrom)
+                else [a.name for a in node.names]
+                if isinstance(node, ast.Import)
+                else []
+            )
+            assert all(
+                s.split(".")[0] in sys.stdlib_module_names | {"numpy", "scipy", "pandas", "phrenic"}
+                for s in names
+            )
+
+
+@pytest.mark.parametrize("offset", [0, 7])
+def test_flow_landmarks_and_volume(offset):
+    fs = 50
+    s = simulate_respiration(duration_s=100, fs=fs, seed=12)
+    t, q = s["time_s"], s["flow_l_s"]
+    r = extract_landmarks(q + offset + 0.035 * np.sin(t / 25), fs, sensor="airflow")
+    assert tuple(r.breaths) == LANDMARK_COLUMNS
+    assert abs(len(r.breaths) - len(s["truth"])) <= 2
+    pairs = pd.merge_asof(
+        r.breaths, s["truth"], on="start_s", direction="nearest", tolerance=0.4, suffixes=("", "_ref")
+    )
+    assert pairs.vt_l_ref.notna().all()
+    np.testing.assert_allclose(pairs.vt_l, pairs.vt_l_ref, atol=0.015)
+    for col in ("insp_end_s", "exp_start_s", "exp_end_s", "end_s"):
+        assert (pairs[col] - pairs[col + "_ref"]).abs().mean() < 0.22
+    for b in r.breaths.itertuples():
+        ref = s["truth"].iloc[np.argmin(abs(s["truth"].start_s - b.start_s))]
+        i, l, n = np.rint(fs * ref[["start_s", "exp_start_s", "end_s"]].to_numpy(float)).astype(int)
+        assert abs(b.start_s - ref.start_s) < 0.2
+        assert abs(b.insp_peak_s - t[i + np.argmax(q[i:l])]) < 0.09
+        assert abs(b.exp_peak_s - t[l + np.argmin(q[l:n])]) < 0.09
+
+
+def test_capno_transition_clock():
+    fs = 40
+    t = np.arange(4000) / fs
+    co2 = np.interp(t % 4, [0, 0.3, 1.6, 2, 3.975], [37, 0, 0, 37, 37])
+    raw = extract_landmarks(co2, fs, sensor="capnogram", time_s=t + 10)
+    comp = extract_landmarks(co2, fs, sensor="capnogram", time_s=t + 10, compensate_lag=True)
+    origin = 4 * np.round((raw.breaths.start_s - 10) / 4) + 10
+    assert len(origin) >= 22
+    assert abs(raw.breaths.insp_start_s - origin).max() < 0.13
+    assert abs(raw.breaths.exp_start_s - origin - 1.6).max() < 0.13
+    np.testing.assert_allclose(raw.breaths.start_s - comp.breaths.start_s, 2)
+    assert comp.breaths.vt_l.isna().all()
+
+
+@pytest.mark.parametrize("sign", [1, -1])
+def test_polarity_and_chest_wall_dwells(sign):
+    fs = 25
+    s = simulate_respiration(duration_s=100, fs=fs, duty_cycle=0.32, exp_pause_s=0.85, seed=5)
+    r = extract_landmarks(sign * s["rip_volume"], fs, sensor="rip")
+    assert (r.polarity.polarity, r.polarity.status) == (sign, "inferred")
+    assert set(r.states) == {1, -1, 0, 2, 999}
+    assert r.breaths.trough_dwell_s.median() > r.breaths.peak_dwell_s.median() + 0.35
+    assert r.breaths.polarity_known.eq("inferred").all()
+    assert r.breaths.vt_l.isna().all()
+
+
+@pytest.mark.parametrize("cue", ["ecg", "ppg"])
+def test_rsa_on_inverted_ac(cue):
+    fs = 25
+    s = simulate_respiration(duration_s=120, fs=fs, rate_bpm=13, seed=9)
+    replay = simulate_sensors_from_flow(s["flow_l_s"], fs, noise_level=0.002, ecg_fs=100, rsa_amp_bpm=8)
+    for sign in (-1, 1):
+        p = infer_polarity(
+            sign * replay["ac_belt"],
+            fs,
+            sensor="ac_belt",
+            **{cue: replay[cue], cue + "_fs": 100 if cue == "ecg" else fs},
+        )
+        assert p.status == "inferred" and p.polarity == sign
+    p = infer_polarity(np.cos(np.arange(3000) * 2 * np.pi / 100), fs, sensor="ac_belt")
+    assert p.status == "unknown" and p.polarity is None
+
+
+@pytest.mark.parametrize("phase,prefix", [("peak", "insp"), ("trough", "exp")])
+@pytest.mark.parametrize("seconds", [4, 8, 14])
+def test_planted_holds_and_short_pauses(phase, prefix, seconds):
+    s = simulate_respiration(
+        duration_s=100, fs=25, hold_intervals_s=((42, seconds),), hold_phase=phase, seed=9
+    )
+    for sensor, key in (("airflow", "flow_l_s"), ("rip", "rip_volume"), ("ac_belt", "ac_belt")):
+        r = annotate_respiration(s[key], 25, sensor=sensor, polarity=1)
+        holds = r.events.query("event_type=='pause_or_hold' and onset_s < 46 and end_s > 42")
+        sub = prefix + ("_pause" if seconds == 4 else "_hold")
+        if sensor == "ac_belt" and seconds >= 8:
+            sub = "flat_belt_" + sub
+        assert holds.subtype.tolist() == [sub], (sensor, holds)
+        assert not r.landmarks.loose_mask[43 * 25 : 45 * 25].any()
+
+
+def test_rail_timing_rescue_and_dropout():
+    fs = 25
+    t = np.arange(3000) / fs
+    phase = (t - (2.5 / 6.5) * np.clip(t - 40, 0, 6.5)) / 4
+    deep = (t >= 40) & (t < 46.5)
+    x = np.minimum((1 + deep) * (1 - np.cos(2 * np.pi * phase)) - 1, 0.75)
+    x[75 * fs : 84 * fs] = 0.12
+    r = annotate_respiration(x, fs, sensor="ac_belt", polarity=1)
+    event = r.events.query("event_type=='sigh' and onset_s < 46 and end_s>40")
+    assert event.evidence_tier.tolist() == ["clipped_timing_only"]
+    assert event.subtype.tolist() == ["clipped_deep_breath"]
+    assert r.scores["sigh_score"] > 0 and r.scores["depth_censored"]
+    assert r.landmarks.loose_mask[76 * fs : 83 * fs].all()
+    assert not r.events.eval("onset_s < 83 and end_s > 76").any()
+
+
+def test_taper_versus_symmetric_modulation():
+    fs = 25
+    t = np.arange(250 * fs) / fs
+    amp = np.ones(len(t))
+    for k, gain in enumerate([2.15, 1.8, 1.5, 1.28, 1.1]):
+        amp[(t >= 60 + 4 * k) & (t < 64 + 4 * k)] = gain
+    amp += 0.5 * np.sin(2 * np.pi * (t - 120) / 45) * (t >= 120)
+    r = annotate_respiration(amp * np.sin(2 * np.pi * t / 4), fs, sensor="airflow")
+    burst = r.events.query("event_type=='tapering_burst'")
+    assert len(burst) == 1 and abs(burst.onset_s.iloc[0] - 60) < 1
+    assert r.traces["burst_prob"][(t > 60) & (t < 75)].max() > 0.6
+    assert r.scores["burst_score"] > 0
+    assert r.events.query("event_type=='periodic_breathing' and end_s>200").shape[0] == 1
+
+
+@pytest.mark.parametrize("effort", ["central", "obstructive", "mixed"])
+def test_dual_rip_effort_and_delayed_desaturation(effort):
+    fs = 25
+    t = np.arange(240 * fs) / fs
+    low = (t >= 152) & (t < 168)
+    flow = np.sin(2 * np.pi * t / 4)
+    chest = np.cos(2 * np.pi * t / 4)
+    abdomen = chest.copy()
+    if effort == "central":
+        chest[low] = abdomen[low] = 0
+    else:
+        abdomen[low] = -chest[low]
+        if effort == "mixed":
+            chest[low & (t < 160)] = abdomen[low & (t < 160)] = 0
+    flow[low] = 0
+    sat = np.full(240, 97.0)
+    sat[177:185] = 93.0
+    r = annotate_respiration(
+        flow, fs, sensor="airflow", spo2=sat, spo2_fs=1, rip_chest=chest, rip_abdomen=abdomen
+    )
+    ap = r.events.query("event_type=='apnoea_hypopnoea' and onset_s<160 and end_s>160")
+    assert ap.subtype.tolist() == [effort + "_apnoea"]
+    assert ap.evidence_tier.tolist() == ["confirmed_spo2"]
+
+
+def test_pre_event_baseline_and_spo2_at_borderline_depth():
+    fs = 25
+    t = np.arange(440 * fs) / fs
+    gain = np.interp(t, [0, 80, 180, 440], [2, 2, 0.65, 0.65])
+    flow = gain * np.sin(2 * np.pi * t / 4)
+    flow[(t >= 360) & (t < 380)] *= 0.68
+    sat = np.full(440, 97.0)
+    sat[382:387] = 93.0
+    for kwargs, count in [({}, 0), ({"spo2": sat, "spo2_fs": 1}, 1)]:
+        r = annotate_respiration(flow, fs, sensor="airflow", **kwargs)
+        hit = r.events.query("event_type=='apnoea_hypopnoea' and onset_s<375 and end_s>365")
+        assert len(hit) == count
+        if count:
+            assert hit.evidence_tier.iloc[0] == "confirmed_spo2"
+
+
+def test_transients_and_harp_tables():
+    fs = 25
+    t = np.arange(120 * fs) / fs
+    x = np.sin(2 * np.pi * t / 4)
+    x[(t > 40.8) & (t < 41.2)] = 0
+    motion = (t >= 78) & (t < 79)
+    x[motion] += 4 * np.sin(2 * np.pi * 4 * t[motion])
+    r = annotate_respiration(x, fs, sensor="airflow", run_id="pilot", source_channel="q", motion=motion)
+    assert tuple(r.events) == EVENT_COLUMNS
+    assert "swallow" in set(r.resp_events.kind)
+    assert "motion_spike" in set(r.sensor_events.kind)
+    assert to_harp_event_tables(r, "pilot", source_channel="q")[0].equals(r.resp_events)
+    resp, sensor = to_harp_event_tables(
+        r,
+        "trial",
+        source_channel="flow",
+        evidence_channels=["flow", "sat"],
+        source_clock_id="clock",
+        time_reference_id="start",
+    )
+    assert tuple(resp) == (
+        "run_id",
+        "event_number",
+        "kind",
+        "onset_s",
+        "duration_s",
+        "onset_sd_s",
+        "score",
+        "evidence_channels",
+        "detector",
+        "detector_version",
+        "time_reference_id",
+        "details",
+    )
+    assert tuple(sensor) == (
+        "run_id",
+        "event_number",
+        "source_channel",
+        "kind",
+        "onset_s",
+        "duration_s",
+        "severity",
+        "detector",
+        "detector_version",
+        "source_clock_id",
+        "time_reference_id",
+        "details",
+    )
+    assert resp.evidence_channels.eq("flow,sat").all() and sensor.source_clock_id.eq("clock").all()
+    assert not r.breaths.query("event_censored").is_sigh.any()
+
+
+def test_faults_clock_gaps_and_empty_result():
+    fs = 25
+    t = np.arange(1500) / fs
+    x = np.sin(t)
+    x[300:400] = np.nan
+    t[700:] += 120
+    r = annotate_respiration(x, fs, time_s=t, sensor="belt")
+    assert (r.landmarks.states[300:400] == 999).all()
+    assert not r.breaths.eval("start_s < 28 and end_s > 147").any()
+    assert np.isnan(r.traces["pause_prob"][300:400]).all()
+    empty = annotate_respiration(np.full(100, np.nan), fs)
+    assert empty.events.empty and empty.breaths.empty
+    assert empty.scores["sigh_score"] is None
+    assert tuple(empty.events) == EVENT_COLUMNS
+
+
+def test_capno_hold_level_and_ac_abstention():
+    from phrenic import capnogram_from_flow
+
+    for phase, expected in (("peak", "insp_hold"), ("trough", "exp_hold")):
+        sim = simulate_respiration(
+            duration_s=100, fs=25, seed=3, hold_phase=phase, hold_intervals_s=((42, 12),)
+        )
+        gas = capnogram_from_flow(sim["flow_l_s"], 25, noise_level=0)
+        cap = annotate_respiration(gas, 25, sensor="capnogram", compensate_lag=True)
+        assert cap.events.query("event_type=='pause_or_hold'").subtype.tolist() == [expected]
+        belt = annotate_respiration(sim["ac_belt"], 25, sensor="ac_belt", polarity="unknown")
+        assert belt.events.query("event_type=='pause_or_hold'").subtype.tolist() == ["flat_belt_candidate"]
+
+
+def test_burst_score_is_stable_on_different_sample_clocks():
+    scores, peaks = [], []
+    for fs in (20, 80):
+        t = np.arange(180 * fs) / fs
+        gain = np.ones(len(t))
+        for k, amplitude in enumerate((2.15, 1.8, 1.5, 1.28, 1.1)):
+            gain[(t >= 60 + 4 * k) & (t < 64 + 4 * k)] = amplitude
+        r = annotate_respiration(gain * np.sin(2 * np.pi * t / 4), fs, sensor="airflow")
+        scores.append(r.scores["burst_score"])
+        peaks.append(r.traces["burst_prob"].max())
+        assert len(r.events.query("event_type=='tapering_burst'")) == 1
+    np.testing.assert_allclose(scores[0], scores[1], rtol=0.1)
+    np.testing.assert_allclose(peaks[0], peaks[1], rtol=0.1)
