@@ -11,8 +11,10 @@ import pytest
 from phrenic import (
     EVENT_COLUMNS,
     LANDMARK_COLUMNS,
+    FusionResult,
     annotate_respiration,
     extract_landmarks,
+    fuse_rip_straps,
     infer_polarity,
     simulate_respiration,
     simulate_sensors_from_flow,
@@ -21,11 +23,11 @@ from phrenic import (
 
 
 def test_import_boundary():
-    for module in ("detect", "landmarks"):
+    for module in ("detect", "landmarks", "fusion"):
         tree = ast.parse((Path(__file__).parents[1] / "src" / "phrenic" / f"{module}.py").read_text())
         for node in ast.walk(tree):
             if isinstance(node, ast.ImportFrom) and node.level:
-                assert node.level == 1 and node.module in {None, "types", "landmarks"}
+                assert module != "fusion" and node.level == 1 and node.module in {None, "types", "landmarks", "fusion"}
                 continue
             names = (
                 [node.module]
@@ -539,3 +541,106 @@ def test_cli_detect_roundtrip_and_tier2(tmp_path):
             "--fs", "20", "--tier2", "--out", str(tmp_path / "bad"),
         ])
     assert err.value.code == 2
+
+
+@pytest.mark.parametrize("bad", ["flat", "noise", "missing"])
+@pytest.mark.parametrize("live", ["chest", "abdomen"])
+def test_single_strap_fallback(live, bad):
+    fs = 25
+    t = 7 + np.arange(2000) / fs
+    wave = np.sin(2 * np.pi * t / 4)
+    fault = {
+        "flat": np.full_like(t, 300),
+        "noise": np.random.default_rng(9).normal(size=len(t)),
+        "missing": np.full_like(t, np.nan),
+    }[bad]
+    straps = (wave, fault) if live == "chest" else (fault, wave)
+    out = fuse_rip_straps(*straps, fs, time_s=t)
+    assert isinstance(out, FusionResult)
+    assert out.used_channels == (live,)
+    assert out.chest_weight == int(live == "chest")
+    np.testing.assert_array_equal(out.signal, wave)
+    np.testing.assert_array_equal(out.time_s, t)
+
+
+def test_konno_mead_clock_weight_and_gaps():
+    fs = 25
+    t = np.arange(2500) / fs
+    chest = np.sin(t * np.pi / 2)
+    abdomen = 8 + 2 * np.sin((t - 0.4) * np.pi / 2)
+    chest[700:800] = np.nan
+    abdomen[700:800] = np.nan
+    no_shift = fuse_rip_straps(chest, abdomen, fs, weight=0.3, calibrated=True, align_phase=False)
+    np.testing.assert_allclose(no_shift.signal, 0.3 * chest + 0.7 * abdomen)
+    shifted = fuse_rip_straps(chest, abdomen, fs)
+    assert shifted.phase_lag_s > 0
+    assert 0 <= shifted.coherence <= 1
+    assert shifted.used_channels == ("chest", "abdomen")
+    assert np.isnan(shifted.signal[700:800]).all()
+    direct = annotate_respiration(shifted, fs, sensor="rip", polarity=1)
+    automatic = annotate_respiration(
+        chest, fs, sensor="rip", polarity=1, rip_chest=chest, rip_abdomen=abdomen
+    )
+    pd.testing.assert_frame_equal(direct.landmarks.breaths, automatic.landmarks.breaths)
+    assert direct.summary["rip_fusion"] == automatic.summary["rip_fusion"]
+    dead = fuse_rip_straps(np.zeros_like(t), np.zeros_like(t), fs)
+    assert not dead.used_channels and np.isnan(dead.signal).all()
+
+
+def test_fused_rip_retains_raw_paradox():
+    fs = 25
+    t = np.arange(120 * fs) / fs
+    chest = np.sin(t * np.pi / 2)
+    abdomen = np.where((t >= 48) & (t < 68), -chest, chest)
+    fused = fuse_rip_straps(chest, abdomen, fs, calibrated=True, weight=0.5, align_phase=False)
+    result = annotate_respiration(fused, fs, sensor="rip", polarity=1)
+    assert any(
+        half["paradoxical_effort"] for halves in result.summary["effort_evidence"].values() for half in halves
+    )
+
+
+@pytest.mark.parametrize("sign", [-1, 1])
+def test_b0_rail_provenance_and_abstention(sign):
+    from phrenic.fusion import _rescue_b0
+
+    fs = 25
+    t = 11 + np.arange(120 * fs) / fs
+    phase = (t - t[0] - 2.5 / 6.5 * np.clip(t - 51, 0, 6.5)) / 4
+    donor = (1 + ((t >= 51) & (t < 57.5))) * (1 - np.cos(2 * np.pi * phase)) - 1
+    belt = np.minimum(donor, 1.2)
+    rail = belt != donor
+    aux = {"sensor": "ac_belt", "time_s": t, "clip_mask": rail, "polarity": 1}
+    base = annotate_respiration(belt, fs, **aux)
+    native = sign * donor[10::5] + 70
+    b0 = {"mri_b0": native, "b0_fs": fs / 5, "b0_start_s": t[10]}
+    fused = annotate_respiration(belt, fs, **aux, **b0)
+    wave, repaired = _rescue_b0(belt, t, fs, rail, ~base.landmarks.loose_mask, **b0)
+    assert repaired.any() and np.all(rail[repaired])
+    np.testing.assert_array_equal(wave[~repaired], belt[~repaired])
+    np.testing.assert_array_equal(fused.landmarks.clip_mask, base.landmarks.clip_mask)
+    sighs = fused.events.query("evidence_tier == 'mri_b0_rescued' and event_type == 'sigh'")
+    assert len(sighs) and sighs.peak_ratio.notna().all()
+    exported = fused.resp_events[fused.resp_events.onset_s.isin(sighs.onset_s)]
+    assert exported.evidence_channels.str.contains("mri_b0").all()
+    # A gap across the event or a different respiratory rhythm cannot rescue it.
+    gapped = donor.copy()
+    gapped[rail] = np.nan
+    for unrelated in (gapped, np.sin(2 * np.pi * t / 2.6), np.ones_like(t)):
+        rejected = annotate_respiration(belt, fs, **aux, mri_b0=unrelated)
+        assert rejected.summary["b0_rescued_samples"] == 0
+        pd.testing.assert_frame_equal(base.breaths, rejected.breaths)
+        pd.testing.assert_frame_equal(base.events, rejected.events)
+        assert base.scores == rejected.scores
+
+
+def test_rail_between_native_b0_samples_abstains():
+    from phrenic.fusion import _rescue_b0
+
+    fs = 20
+    t = np.arange(60 * fs) / fs
+    proxy = np.cos((t - 30.25) * np.pi / 2)
+    rail = (t >= 30.2) & (t <= 30.3)
+    belt = np.where(rail, proxy[rail].min(), proxy)
+    repaired, mask = _rescue_b0(belt, t, fs, rail, np.ones_like(rail), proxy[::10], 2)
+    assert not mask.any()
+    np.testing.assert_array_equal(repaired, belt)

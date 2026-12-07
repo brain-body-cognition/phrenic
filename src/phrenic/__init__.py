@@ -12,6 +12,7 @@ from .detect import (
 )
 from .drive import simulate_mechanics_core
 from .fnirs import fnirs_from_state
+from .fusion import FusionResult, fuse_rip_straps
 from .gas import simulate_two_pool_co2
 from .hypotheses import (
     HypothesisTestResult,
@@ -79,6 +80,7 @@ __all__ = [
     "SENSOR_SPECS",
     "AnnotationResult",
     "BlindPrior",
+    "FusionResult",
     "Hardware",
     "HypothesisTestResult",
     "LandmarkResult",
@@ -101,6 +103,7 @@ __all__ = [
     "eeg_from_state",
     "extract_landmarks",
     "fnirs_from_state",
+    "fuse_rip_straps",
     "imu_from_state",
     "infer_polarity",
     "meg_head_coils_from_volume",

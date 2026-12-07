@@ -26,6 +26,7 @@ from scipy.signal import (
 )
 
 from . import __version__
+from .fusion import FusionResult, _rescue_b0, fuse_rip_straps
 from .landmarks import (
     LandmarkResult,
     PolarityEstimate,
@@ -403,7 +404,7 @@ def _effort(chest, abdomen, a, b, fs):
     return ("mixed" if verdicts == ["central", "obstructive"] else None), evidence
 
 
-def _belt_deep_breaths(y, t, fs, usable, rail, breaths):
+def _belt_deep_breaths(y, t, fs, usable, rail, breaths, rescued=None):
     """Measure prolonged, prominent belt excursions independently of fine landmarks."""
     cycles = []
     width = _window(fs, 5) | 1
@@ -437,6 +438,20 @@ def _belt_deep_breaths(y, t, fs, usable, rail, breaths):
         centre = np.where(lower, right, peak)
         local_prominence = np.minimum(smooth[peak], smooth[peaks[2:]]) - smooth[right]
         left, right = np.where(lower, peak, left), np.where(lower, peaks[2:], right)
+        recovered = np.zeros(len(peak), bool)
+        ratio = np.full(len(peak), np.nan)
+        if rescued is not None:
+            # Use like-for-like excursions on this span even when the fine
+            # landmark extractor has no row for a prolonged coarse cycle.
+            excursion = np.array([np.ptp(x[i:j+1]) for i, j in zip(left, right)])
+            unresolved = np.r_[0, np.cumsum(rail[a:b] & ~rescued[a:b])]
+            repaired = np.r_[0, np.cumsum(rescued[a:b])]
+            complete = unresolved[right+1] == unresolved[left]
+            recovered = complete & (repaired[right+1] > repaired[left])
+            reference = pd.Series(np.where(complete, excursion, np.nan)).rolling(
+                21, center=True, min_periods=3
+            ).median().to_numpy()
+            np.divide(excursion, reference, out=ratio, where=reference > 0)
         cycles.append(
             pd.DataFrame(
                 {
@@ -449,6 +464,8 @@ def _belt_deep_breaths(y, t, fs, usable, rail, breaths):
                     "shoulder": shoulder,
                     "envelope": 2 * rms[centre],
                     "clipped": rail[a + centre],
+                    "rescued": recovered,
+                    "depth_ratio": ratio,
                 }
             )
         )
@@ -470,7 +487,8 @@ def _belt_deep_breaths(y, t, fs, usable, rail, breaths):
     c["strength"] = np.sqrt(np.maximum(0, (excess - 1.5) * c.prominence))
     # Rail saturation censors prominence, but a boosted envelope alone
     # cannot rescue a clipped cycle without measured duration excess.
-    c = c.loc[np.where(c.clipped, raw > 1.5, prominent) & (c.strength > 0)].copy()
+    timing_only = c.clipped & ~c.rescued
+    c = c.loc[np.where(timing_only, raw > 1.5, prominent) & (c.strength > 0)].copy()
     # A rippled crest may have several fine landmark rows. Assign the event
     # to the row containing the smoothed peak, retaining the full coarse cycle.
     c["row"] = -1
@@ -486,13 +504,17 @@ def _belt_deep_breaths(y, t, fs, usable, rail, breaths):
     return c.sort_values("peak")
 
 
-def _breath_events(land, t, invalid, sensor):
+def _breath_events(land, t, invalid, sensor, rescued_depth=None):
     b = land.breaths.copy()
     starts, ends = t.searchsorted(b.start_s), t.searchsorted(b.end_s)
     prefix = np.r_[0, np.cumsum(invalid)]
     reject = prefix[ends] > prefix[starts]
     clipped = b.clipped.to_numpy(bool)
     depth = b["vt_l" if sensor == "airflow" else "excursion"].astype(float).mask(reject | clipped)
+    if rescued_depth is not None:
+        recovered = np.isfinite(rescued_depth) & ~reject
+        depth.loc[recovered] = rescued_depth[recovered]
+        clipped = clipped & ~recovered
     duration = b.duration_s.astype(float).mask(reject)
     groups = (b.segment.ne(b.segment.shift()) | reject | np.r_[False, reject[:-1]][: len(b)]).cumsum()
 
@@ -659,7 +681,7 @@ def _hold_type(sensor, p, y, i, j, fs):
 
 
 def annotate_respiration(
-    signal: np.ndarray,
+    signal: np.ndarray | FusionResult,
     fs: float,
     *,
     sensor: str = "belt",
@@ -669,6 +691,9 @@ def annotate_respiration(
     loose_mask: np.ndarray | None = None,
     rip_chest: np.ndarray | None = None,
     rip_abdomen: np.ndarray | None = None,
+    mri_b0: np.ndarray | None = None,
+    b0_fs: float | None = None,
+    b0_start_s: float | None = None,
     spo2: np.ndarray | None = None,
     spo2_fs: float | None = None,
     ecg: np.ndarray | None = None,
@@ -689,8 +714,36 @@ def annotate_respiration(
 
     Auxiliary RIP and motion use the primary grid. Separate-rate cardiac and
     SpO2 channels start on the uncorrected primary clock. SpO2 is in percent.
+
+    Dual RIP uses a Konno–Mead sum for landmarks and the original straps for
+    effort. A precomputed FusionResult retains its chosen weight and clock.
+    MRI displacement can restore depth on belt rails. Its native clock starts
+    at the primary origin unless b0_start_s specifies a different origin.
     """
+    fusion = signal if isinstance(signal, FusionResult) else None
+    if fusion is not None:
+        if sensor != "rip" or fs != fusion.fs or (time_s is not None and not np.array_equal(time_s, fusion.time_s)):
+            raise ValueError("A fused RIP waveform requires its own RIP sampling grid")
+        signal, time_s = fusion.signal, fusion.time_s
+        if rip_chest is None and rip_abdomen is None and fusion.raw_straps is not None:
+            rip_chest, rip_abdomen = fusion.raw_straps
     x, t = _inputs(signal, fs, sensor, time_s)
+
+    def channel(values):
+        arr = np.asarray(values, float)
+        if arr.shape != x.shape:
+            raise ValueError("RIP and motion channels must match the primary grid")
+        return arr
+
+    if (rip_chest is None) != (rip_abdomen is None):
+        raise ValueError("Supply chest and abdomen together")
+    chest = None if rip_chest is None else channel(rip_chest)
+    abdomen = None if rip_abdomen is None else channel(rip_abdomen)
+    if sensor == "rip" and chest is not None and fusion is None:
+        fusion = fuse_rip_straps(chest, abdomen, fs, time_s=t)
+        x = fusion.signal
+    if fusion is not None and len(fusion.used_channels) < 2:
+        chest = abdomen = None
     land = extract_landmarks(
         x,
         fs,
@@ -706,16 +759,6 @@ def annotate_respiration(
         compensate_lag=compensate_lag,
     )
 
-    def channel(values):
-        arr = np.asarray(values, float)
-        if arr.shape != x.shape:
-            raise ValueError("RIP and motion channels must match the primary grid")
-        return arr
-
-    if (rip_chest is None) != (rip_abdomen is None):
-        raise ValueError("Supply chest and abdomen together")
-    chest = None if rip_chest is None else channel(rip_chest)
-    abdomen = None if rip_abdomen is None else channel(rip_abdomen)
     sat = None if spo2 is None else np.asarray(spo2, float)
     if sat is not None:
         if sat.ndim != 1 or (spo2_fs is None and sat.shape != x.shape):
@@ -747,11 +790,27 @@ def annotate_respiration(
                         moving[region] = False
                 swallow[a:b] &= ~cough[a:b]
     usable = observed & ~moving & ~swallow & ~cough
-    breaths = _breath_events(land, t, ~usable, sensor)
     belt = sensor in {"belt", "ac_belt", "rip"}
+    rescued = rescued_depth = None
+    if belt and mri_b0 is not None:
+        clean, rescue_mask = _rescue_b0(clean, native_t, fs, land.clip_mask, usable, mri_b0, b0_fs, b0_start_s)
+        if rescue_mask.any():
+            rescued = rescue_mask
+            rescued_depth = np.full(len(land.breaths), np.nan)
+            clipped_rows = land.breaths[land.breaths.clipped.astype(bool)]
+            for a, b in _segments(t, usable, fs):
+                if not rescued[a:b].any():
+                    continue
+                smooth = gaussian_filter1d(clean[a:b], max(0.5, fs * 0.09), mode="nearest")
+                candidates = clipped_rows[(clipped_rows.start_s >= t[a]) & (clipped_rows.end_s <= t[b-1])]
+                for row in candidates.itertuples():
+                    i, j = t.searchsorted([row.start_s, row.end_s])
+                    if rescued[i:j].any() and np.all(~land.clip_mask[i:j] | rescued[i:j]):
+                        rescued_depth[row.Index] = np.ptp(smooth[i-a:j-a])
+    breaths = _breath_events(land, t, ~usable, sensor, rescued_depth)
     belt_sighs = pd.DataFrame()
     if belt:
-        belt_sighs = _belt_deep_breaths(clean, t, fs, usable, land.clip_mask, breaths)
+        belt_sighs = _belt_deep_breaths(clean, t, fs, usable, land.clip_mask, breaths, rescued)
         if not belt_sighs.empty:
             owned = belt_sighs[belt_sighs.row >= 0].set_index("row")
             owned = owned.loc[~breaths.loc[owned.index, "in_burst"]]
@@ -975,6 +1034,8 @@ def annotate_respiration(
         tier = "breath_depth"
         if burst_id in envelope_bursts:
             sub, tier = "surge_and_taper", "respiratory_envelope"
+        if rescued_depth is not None and np.isfinite(rescued_depth[g.index]).any():
+            tier = "mri_b0_rescued"
         emit(
             start,
             end,
@@ -999,6 +1060,12 @@ def annotate_respiration(
             confidence = -np.expm1(-candidate.strength)
             clipped = candidate.clipped or (row >= 0 and breaths.clipped.iat[row])
             depth = breaths.depth_ratio.iat[row] if row >= 0 and not clipped else np.nan
+            recovered = candidate.rescued and np.isfinite(candidate.depth_ratio)
+            if recovered:
+                clipped = True
+                depth = candidate.depth_ratio
+                if row >= 0 and np.isfinite(rescued_depth[row]) and pd.notna(breaths.depth_ratio.iat[row]):
+                    depth = breaths.depth_ratio.iat[row]
             if row >= 0:
                 breaths.loc[row, ["is_sigh", "sigh_confidence", "sigh_strength"]] = [
                     True,
@@ -1012,7 +1079,7 @@ def annotate_respiration(
                 t[j],
                 "sigh",
                 "clipped_deep_breath" if clipped else "isolated_sigh",
-                "clipped_timing_only" if clipped else "breath_depth",
+                "mri_b0_rescued" if recovered else "clipped_timing_only" if clipped else "breath_depth",
                 confidence,
                 depth,
                 1,
@@ -1079,6 +1146,14 @@ def annotate_respiration(
         observed_s=float(span),
         depth_censored=scores["depth_censored"],
     )
+    if fusion is not None:
+        summary["rip_fusion"] = {
+            "chest_weight": fusion.chest_weight if fusion.used_channels else None,
+            "phase_lag_s": fusion.phase_lag_s, "coherence": fusion.coherence,
+            "used_channels": fusion.used_channels, "notes": fusion.notes,
+        }
+    if belt and mri_b0 is not None:
+        summary["b0_rescued_samples"] = int(rescue_mask.sum())
     result = AnnotationResult(
         land,
         breaths,
@@ -1187,6 +1262,10 @@ def to_harp_event_tables(
             if row.event_type == "periodic_breathing":
                 sources = result.summary.get("periodic_channels", {}).get(row.onset_s, ["primary"])
                 channels = list(dict.fromkeys(channel if name == "primary" else name for name in sources))
+            if fusion_info := result.summary.get("rip_fusion"):
+                channels.extend("rip_" + name for name in fusion_info["used_channels"])
+            if row.evidence_tier == "mri_b0_rescued":
+                channels.append("mri_b0")
             if row.evidence_tier == "confirmed_spo2":
                 channels.append("spo2")
             if row.evidence_tier == "dual_rip" or subtype.startswith(
@@ -1198,7 +1277,7 @@ def to_harp_event_tables(
                 **common,
                 "kind": kind,
                 "score": row.confidence,
-                "evidence_channels": ",".join(channels),
+                "evidence_channels": ",".join(dict.fromkeys(channels)),
             }
         )
 

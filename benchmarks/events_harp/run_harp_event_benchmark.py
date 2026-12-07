@@ -804,6 +804,85 @@ def transfer_pair(results, ds, label, unit, belt, other, sensor):
     results.transfer(ds, label, unit, *paired)
 
 
+def score_rip_landmarks(results, ds, label, unit, reference, predicted):
+    left, right = results.timings(ds, label, unit, reference.insp_start_s, predicted.insp_start_s)
+    for col in ("peak_dwell_s", "trough_dwell_s"):
+        diff = reference[col].to_numpy(float)[left] - predicted[col].to_numpy(float)[right]
+        valid = np.isfinite(diff)
+        results.add(ds, label, f"{col}_mae_ms", unit, 1000 * abs(diff[valid]).sum(), valid.sum())
+    return left, right
+
+
+def score_clipped_pair(
+    results, ds, unit, belt, proxy, *, capno=None, anchors=None, rating=None, rankings=None, ceiling=50
+):
+    """Compare methods on identical ADC samples from runs with a paired rail."""
+    factor = max(1, int(np.ceil(belt[1] / ceiling))) if ceiling else 1
+    wave = belt[0][::factor], belt[1] / factor, belt[2]
+    t = clock(wave)
+    p, rate, origin = proxy
+    if not len(p):
+        return
+    shared = np.isfinite(np.interp(t, clock(proxy), p, left=np.nan, right=np.nan))
+    reference = None
+    if capno is not None:
+        gas = np.interp(t, clock(capno), capno[0], left=np.nan, right=np.nan)
+        shared &= np.isfinite(gas) & np.isfinite(wave[0])
+        wave = np.where(shared, wave[0], np.nan), *wave[1:]
+    baseline = run_detector(wave, "belt")
+    eligible = baseline.landmarks.clip_mask & ~baseline.landmarks.loose_mask & shared
+    results.add(ds, "paired belt and MRI B0", "clipped_run_fraction", unit, int(eligible.any()), 1)
+    if not eligible.any():
+        return
+    fused = run_detector(wave, "belt", {"mri_b0": p, "b0_fs": rate, "b0_start_s": origin})
+    if capno is not None:
+        reference = run_detector((np.where(shared, gas, np.nan), *wave[1:]), "capnogram")
+    for name, result in (("belt", baseline), ("belt + MRI B0", fused)):
+        method = f"{name} (paired clipped runs)"
+        for pattern, (kind, tolerance) in KINDS.items():
+            pred = calls(result, kind)
+            label = f"{method} / {kind}"
+            results.add(ds, label, "calls_per_recording", unit, len(pred), 1)
+            if kind == "sigh":
+                # The numerator is the total rescued count across eligible runs.
+                results.add(
+                    ds,
+                    label,
+                    "rescued_sighs_per_recording",
+                    unit,
+                    pred.evidence_tier.eq("mri_b0_rescued").sum(),
+                    1,
+                )
+            if reference is not None:
+                results.compare(
+                    ds,
+                    label + " vs capnogram",
+                    unit,
+                    intervals(calls(reference, kind)),
+                    intervals(pred),
+                    tolerance=4 if kind == "sigh" else 15,
+                    min_iou=None if kind == "sigh" else 0.20,
+                )
+            if anchors is not None:
+                onsets = anchors.loc[anchors.event_class == pattern, "onset_s"].to_numpy()
+                hits, _ = match_events(np.column_stack((onsets, onsets)), intervals(pred), tolerance)
+                results.add(ds, label + " vs Table S1", "sensitivity", unit, len(hits), len(onsets))
+            if rating is not None:
+                prefix, key = ("deep", "sigh_score") if kind == "sigh" else ("burst", "burst_score")
+                for col, rater in (("rater1", "JDP"), ("rater2", "CJL"), ("consensus", "consensus")):
+                    rankings.append(
+                        (
+                            unit,
+                            pattern,
+                            method,
+                            rater,
+                            rating[f"{prefix}_{col}"],
+                            result.scores[key],
+                            bool(len(pred)),
+                        )
+                    )
+
+
 def reference_sign(row):
     evidence = str(getattr(row, "polarity_evidence", "")).lower()
     if "unverified" in evidence or "unknown" in evidence:
@@ -943,23 +1022,28 @@ def evaluate_run(root, run, channels, events, results, lookup, rankings, diag=No
             sheets.rsa_window(diag, belt, ecg, estimate)
         return
 
+    pe = None
+    if ds in GROUPS["transfer"]:
+        pe_names = ["pe_mm", "mri_subtr_pe_mm", "mri_vol_pe_mm", "mri_b0"]
+        if ds == "hcp":
+            pe_names.append("trans_x")  # REST LR/RL phase-encoding axis
+        pe = next((rows[k] for k in pe_names if k in rows), None)
+
     if ds in GROUPS["transfer"] and run.transfer:
         belt = get("belt")
         partners = []
         if ds == "wand":
             partners.append(("belt vs capnogram", channel("co2"), "capnogram"))
         if ds == "wand" or lookup[1] is not None:
-            pe_names = ["pe_mm", "mri_subtr_pe_mm", "mri_vol_pe_mm", "mri_b0"]
-            if ds == "hcp":
-                pe_names.append("trans_x")  # REST LR/RL phase-encoding axis
-            pe = next((rows[k] for k in pe_names if k in rows), None)
             partners.append(("belt vs MRI B0 proxy", pe, "mri_b0"))
         for label, row, sensor in partners:
             present = belt is not None and row is not None
             results.add(ds, label, "paired_channel_fraction", unit, int(present), 1)
             if present:
                 transfer_pair(results, ds, label, unit, belt, read_wave(root, row), sensor)
-        if ds == "wand" or not run.lynch_hcp:
+        if ds == "wand":
+            if belt is not None and pe is not None:
+                score_clipped_pair(results, ds, unit, belt, read_wave(root, pe), capno=get("co2"))
             return
 
     if ds == "hcp":
@@ -987,6 +1071,11 @@ def evaluate_run(root, run, channels, events, results, lookup, rankings, diag=No
                 len(group),
             )
         anchors = anchors.assign(onset_s=anchors.onset_s + origin) if origin is not None else anchors.iloc[:0]
+        if pe is not None:
+            score_clipped_pair(results, ds, unit, belt, read_wave(root, pe), anchors=anchors,
+                               rating=rating, rankings=rankings, ceiling=run.hcp_analysis_hz)
+        if not run.lynch_hcp:
+            return
         # Respiratory methods share a grid. Trigger edges always use native samples.
         native_clip = None
         ceiling = run.hcp_analysis_hz
@@ -1114,7 +1203,19 @@ def evaluate_run(root, run, channels, events, results, lookup, rankings, diag=No
                 1,
             )
         sites = {}
-        for site, displacement in [("chest", chest), ("abdomen", abdomen)]:
+        paired_sites = {}
+        rip_sites = {"chest": chest, "abdomen": abdomen}
+        if chest is not None and abdomen is not None:
+            from phrenic import fuse_rip_straps
+
+            straps = [np.interp(grid, clock(d), d[0], left=np.nan, right=np.nan)
+                      * (reference_sign(channel(site)) or 1) for site, d in rip_sites.items()]
+            calibrated = all(str(channel(site).unit).strip().lower() == "mm" for site in rip_sites)
+            fusion = fuse_rip_straps(*straps, flow[1], time_s=grid, calibrated=calibrated)
+            rip_sites["fused"] = (fusion.signal, *flow[1:])
+            results.add(ds, "fused RIP vs airflow", "dual_strap_used_fraction", unit,
+                        int(len(fusion.used_channels) == 2), 1)
+        for site, displacement in rip_sites.items():
             if displacement is None:
                 continue
             wave = np.interp(grid, clock(displacement), displacement[0], left=np.nan, right=np.nan)
@@ -1125,7 +1226,7 @@ def evaluate_run(root, run, channels, events, results, lookup, rankings, diag=No
             if not overlap.any():
                 continue
             dead = not common.any() or np.ptp(np.percentile(wave[common], [1, 99])) <= 1e-6
-            sign = reference_sign(channel(site)) or 1
+            sign = 1 if site == "fused" else reference_sign(channel(site)) or 1
             if not dead:
                 rip = (np.where(common, wave, np.nan), *flow[1:])
                 pred = run_detector(rip, "rip", {"polarity": sign})
@@ -1141,21 +1242,12 @@ def evaluate_run(root, run, channels, events, results, lookup, rankings, diag=No
             )
             from phrenic import infer_polarity
 
-            score_polarity(ds, site, unit, rip, "rip", sign, None, results, infer_polarity)
+            if site != "fused":
+                score_polarity(ds, site, unit, rip, "rip", sign, None, results, infer_polarity)
             rb, pb = pair_ref.landmarks.breaths, pred.landmarks.breaths
-            left, right = results.timings(ds, label, unit, rb.insp_start_s, pb.insp_start_s)
-            for col in ("peak_dwell_s", "trough_dwell_s"):
-                diff = rb[col].to_numpy(float)[left] - pb[col].to_numpy(float)[right]
-                valid = np.isfinite(diff)
-                results.add(
-                    ds,
-                    label,
-                    f"{col}_mae_ms",
-                    unit,
-                    1000 * abs(diff[valid]).sum(),
-                    valid.sum(),
-                )
-            if diag is not None:
+            left, right = score_rip_landmarks(results, ds, label, unit, rb, pb)
+            paired_sites[site] = common, pb
+            if diag is not None and site != "fused":
                 sites[site] = (
                     rb.insp_start_s,
                     pb.insp_start_s,
@@ -1170,6 +1262,21 @@ def evaluate_run(root, run, channels, events, results, lookup, rankings, diag=No
                 intervals(calls(pair_ref, "pause_or_hold")),
                 intervals(calls(pred, "pause_or_hold")),
             )
+        if len(paired_sites) == 3 and len(fusion.used_channels) == 2:
+            # A failed strap changes the population of the ordinary site rows.
+            # Also compare all three estimates against identical observable breaths.
+            shared = ~ref.landmarks.loose_mask & np.logical_and.reduce(
+                [mask for mask, _ in paired_sites.values()]
+            )
+            missing = np.r_[0, np.cumsum(~shared)]
+            def observable(breaths):
+                left = grid.searchsorted(breaths.start_s)
+                right = grid.searchsorted(breaths.end_s)
+                return breaths[missing[left] == missing[right]]
+            rb = observable(ref.breaths)
+            for site, (_, pb) in paired_sites.items():
+                score_rip_landmarks(results, ds, f"{site} RIP vs airflow (paired live straps)",
+                                    unit, rb, observable(pb))
         if diag is not None:
             sheets.rip_windows(diag, ds, flow, {"chest": chest, "abdomen": abdomen}, sites, ref)
         return
@@ -1510,6 +1617,10 @@ def synthetic(root, datasets):
                 "abdominal_effort": belt,
                 "oxygen_saturation": 97 + 0 * belt,
             }
+            if ds in GROUPS["transfer"]:
+                # Only the ADC saturates. The separately sampled scanner series
+                # below observes the original excursion.
+                physical["respiratory_belt"] = np.minimum(belt, 2.0)
             if ds in GROUPS["holds"]:
                 planted = np.cos(2 * np.pi * t / 4)
                 hold = (t >= 80) & (t < 100)
@@ -1659,6 +1770,10 @@ Interval matches maximise one-to-one matches with intersection/union ≥ 0.30. P
 counts. Cross-sensor sighs match within 4 s of onset. Tapering bursts match within 15 s or at IoU ≥ 0.20.
 Each event can match once. Cross-sensor F1 measures agreement. Spearman rho compares continuous scores across
 paired runs. WAND and rated HCP MRI comparisons use phase-encoding displacement on the common recording clock.
+Paired clipped-run comparisons use the same belt ADC point samples for both methods. HCP uses whole-run ratings
+and aligned positive anchors. WAND uses contemporaneous capnogram calls on shared finite time as a transfer reference.
+The rescued-sigh numerator counts calls with B0-supported depth. The fused RIP row includes single-strap fallback.
+The paired live-strap landmark rows compare all three methods on the same observable intervals.
 Frozen RIP channels (1st–99th percentile range ≤ 1e-6 or >80% loose) contribute to dead-channel fractions only.
 Airflow can call a sigh from a ≥1.75× local tidal volume with prominent flanks, without lengthening.
 RIP uses smoothed prominence and duration excess, with timing evidence on clipped excursions. This definition
