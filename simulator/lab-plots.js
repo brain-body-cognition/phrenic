@@ -15,6 +15,8 @@
     belt: { name: "AC scanner belt", unit: "a.u.", tone: "belt" },
     ecg: { name: "Chest ECG", unit: "mV", tone: "heart" },
     ppg: { name: "Finger pulse (PPG)", unit: "a.u.", tone: "heart" },
+    bp: { name: "Arterial BP", unit: "mmHg", tone: "heart" },
+    spo2: { name: "Pulse oximetry", unit: "%", tone: "co2" },
     capno: { name: "CO\u2082 capnogram", unit: "mmHg", tone: "co2" },
     imped: { name: "Thoracic impedance", unit: "\u03a9", tone: "belt" },
     effort: { name: "Phrenic muscle effort", unit: "P_mus, cmH\u2082O", tone: "drive" },
@@ -68,6 +70,14 @@
     } else if (k === "ppg") {
       out.main.push({ t: T_, y: sim.ppg, color: c });
       out.overlay.push(o(T_, inner(V, sim.ppg, 0.15), 0.5));
+    } else if (k === "bp") {
+      out.main.push({ t: T_, y: sim.bp, color: c, width: 1.25 });
+      if (sim.bpMap) out.main.push({ t: T_, y: sim.bpMap, color: T.ink, dash: [4, 3], width: 1.0, alpha: 0.65 });
+      out.overlay.push(o(T_, inner(V, sim.bp, 0.12), 0.45));
+    } else if (k === "spo2") {
+      out.main.push({ t: T_, y: sim.spo2, color: c, width: 1.5 });
+      if (sim.spo2True) out.main.push({ t: T_, y: sim.spo2True, color: c, dash: [3, 3], width: 1.0, alpha: 0.55 });
+      out.overlay.push(o(T_, inner(V, sim.spo2, 0.12), 0.4));
     } else if (k === "capno" || k === "imped" || k === "megAp" || k === "megPitch") {
       out.main.push({ t: T_, y: sim[k], color: c });
       out.overlay.push(o(T_, inner(k === "imped" ? sim.rc : V, sim[k], 0.1), 0.5));
@@ -94,6 +104,7 @@
     sim.holdWindows.forEach(function (w) { spans.push({ a: w[0], b: w[1], fill: "rgba(11,30,51,0.08)", label: "Breath hold", color: MUTED }); });
     (sim.obstructiveWindows || []).forEach(function (w) { spans.push({ a: w[0], b: w[1], fill: "rgba(11,30,51,0.10)", label: "Obstructive apnoea", color: T.ink }); });
     sim.swallowWindows.forEach(function (w) { spans.push({ a: w[0], b: w[1], fill: ev, label: "Swallow", color: MUTED }); });
+    (sim.co2Windows || []).forEach(function (w) { spans.push({ a: w[0], b: w[1], fill: T.rgba(T.co2[0], 0.13), label: "Inhaled CO₂", color: T.co2[0] }); });
     if (beltShown) {
       sim.looseWindows.forEach(function (w) { spans.push({ a: w[0], b: w[1], fill: T.rgba(alt, 0.12), label: "Loose strap", color: alt }); });
       var start = -1, labelled = false;

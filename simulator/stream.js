@@ -18,15 +18,7 @@
     return out;
   };
 
-  var MAYER_F = [], MAYER_W = [];
-  (function () {
-    var ss = 0, i;
-    for (i = 0; i < 9; i++) {
-      var f = 0.075 + i * 0.05 / 8, w = Math.exp(-0.5 * Math.pow((f - 0.10) / 0.014, 2));
-      MAYER_F.push(f); MAYER_W.push(w); ss += w * w;
-    }
-    for (i = 0; i < 9; i++) MAYER_W[i] /= Math.sqrt(0.5 * ss);
-  })();
+  var MAYER_F = I.MAYER_SPEC.freqs, MAYER_W = I.MAYER_SPEC.weights;
   var QRS = [[-0.17, 0.028, 0.12, 0], [-0.025, 0.009, -0.17, 1], [0, 0.012, 1, 1], [0.028, 0.012, -0.25, 1], [0.24, 0.06, 0.30, 0]];
 
   function LiveStream(p) { this.reset(p); }
@@ -34,7 +26,8 @@
 
   L.reset = function (p) {
     var fs = p.fs, i, names = ["flow", "vol", "pmus", "rc", "ab", "pres", "beltSrc", "beltRaw", "belt", "ppg", "g",
-      "capMix", "capno", "therm", "imp", "megAp", "megPitch"];
+      "capMix", "capno", "therm", "imp", "megAp", "megPitch",
+      "paco2", "boldSig", "pao2", "spo2", "spo2True", "bp", "bpSbp", "bpDbp", "bpMap", "vascTone", "hrBaro"];
     this.p = p; this.fs = fs; this.seed = p.seed;
     this.cap = Math.ceil(fs * KEEP_S);
     for (i = 0; i < names.length; i++) this[names[i]] = new Ring(this.cap);
@@ -43,12 +36,15 @@
     this.ecg = new Ring(Math.ceil(ECG_FS * KEEP_S));
     this.rng = I.makeRng(p.seed);
     this.mayerPh = [];
-    for (i = 0; i < 9; i++) this.mayerPh.push(this.rng.uniform() * 2 * Math.PI);
+    for (i = 0; i < MAYER_F.length; i++) this.mayerPh.push(this.rng.uniform() * 2 * Math.PI);
     this.zRate = this.rng.normal(); this.zAmp = this.rng.normal(); this.dRate = this.rng.normal(); this.dAmp = this.rng.normal();
     this.first = true; this.prevStartS = 0; this.prevSigh = false; this.plan = null; this.finish = null; this.basePmax = null;
-    this.pending = { sigh: false, hold: false, swallow: false, loose: false, obstruct: false };
+    this.pending = { sigh: false, hold: false, swallow: false, loose: false, obstruct: false, co2step: false };
     this.occ = null; this.occW = []; this.nextOcc = null; this.arousal = 0;
-    this.swallow = null; this.loose = null; this.lastRelease = -1;
+    this.swallow = null; this.loose = null; this.co2Step = null; this.co2W = []; this.lastRelease = -1;
+    this.gasEng = new I.GasAndO2(fs, p);
+    this.vascEng = new I.VascularLoop(fs, p);
+    this.sensedCo2 = p.etco2_mmhg || 38.0;
     this.u = 0; this.bx = 0; this.by = 0; this.rail = null; this.railQ = undefined; this.nextRail = 0;
     this.volMid = 0; this.volFloor = 0; this.nextMid = 0; this.uv = null;
     this.nextShotT = 0; this.shotInVol = 0; this.mri = [];
@@ -63,7 +59,7 @@
   L.advanceTo = function (t) { var lim = Math.floor(t * this.fs + 1e-9); while (this.n <= lim) this.step(); };
   L.mayer = function (t) {
     var s = 0;
-    for (var i = 0; i < 9; i++) s += MAYER_W[i] * Math.sin(2 * Math.PI * MAYER_F[i] * t + this.mayerPh[i]);
+    for (var i = 0; i < MAYER_F.length; i++) s += MAYER_W[i] * Math.sin(2 * Math.PI * MAYER_F[i] * t + this.mayerPh[i]);
     return I.clip(s, -2.5, 2.5);
   };
   L.interpRing = function (ring, t, k) {
@@ -115,6 +111,19 @@
     this.basePmax = base;
     var recovery = this.prevSigh && !sigh ? p.post_sigh_scale : 1;
     var scale = ampDrift * Math.exp(-0.5 * sigma * sigma + sigma * this.zAmp) * (sigh ? p.sigh_scale : recovery);
+    // Closed-loop CO2 chemoreflex (drive.py) when chemo_gain > 0.
+    if (p.chemo_gain > 0 && this.n > 0) {
+      var cDelay = p.chemo_delay_s !== undefined ? p.chemo_delay_s : 4.0;
+      var cTau = p.chemo_tau_s !== undefined ? p.chemo_tau_s : 18.0;
+      var qIdx = Math.max(0, Math.min(this.n - 1, Math.round(start - cDelay * fs)));
+      var paDelayed = this.paco2.get(qIdx);
+      var dtB = Math.max(0.5, period / fs);
+      var aCh = cTau > 0 ? Math.exp(-dtB / Math.max(0.5, cTau)) : 0;
+      this.sensedCo2 = aCh * this.sensedCo2 + (1 - aCh) * paDelayed;
+      scale *= Math.exp(I.clip(p.chemo_gain * (this.sensedCo2 - (p.etco2_mmhg || 38.0)), -0.65, 1.0));
+    } else {
+      this.sensedCo2 = p.etco2_mmhg || 38.0;
+    }
     if (p.periodic_cycle_s > 0) {
       var phi = (((start + 0.5 * period) / fs) % p.periodic_cycle_s) / p.periodic_cycle_s, active = Math.max(0.05, 1 - p.periodic_apnoea_frac);
       scale = phi >= active ? 0 : scale * 1.60 * Math.sin(Math.PI * phi / active);
@@ -154,13 +163,20 @@
     }
     var mz = p.mayer_amp_bpm > 0 ? this.mayer(tb) : 0;
     var eb = I.clip(2 * (vb - this.volMid) / vt, -1.5, 1.5), ef = I.clip(this.interpRing(this.pmus, tb, k) / 7.5, 0, 3);
-    var ptt = 0.20 + 0.010 * ef - 0.006 * mz, pa = I.clip(1 - (0.04 * eb + 0.14 * ef), 0.30, 1.45);
+    var stiff = p.arterial_stiffness || 1.0, stiffScale = 1 / Math.sqrt(Math.max(0.25, stiff));
+    var effPwa = (p.ppg_pwa_scale || 1.0) * stiffScale, basePtt = 0.20 * stiffScale;
+    var dicLag = 0.22 * stiffScale, refAmp = I.clip(0.38 * (1 + 0.25 * (stiff - 1)), 0.20, 0.65);
+    var sysW = I.clip(0.065 * (1 + 0.20 * (stiff - 1)), 0.045, 0.11);
+    var areaScale = (0.065 + 0.38 * 0.10) / (sysW + refAmp * 0.10);
+    var toneB = this.vascEng ? this.vascEng.tone : 0, resRatio = 1 + toneB;
+    var ptt = (basePtt + 0.010 * ef - 0.006 * mz) / Math.sqrt(resRatio);
+    var pa = I.clip(1 - effPwa * (0.020 * eb + 0.070 * ef) - 0.05 * (p.mayer_amp_bpm || 0) * mz, 0.30, 1.45) * areaScale / resRatio;
     this.pulses.push([1000 * ptt, pa]);
     var plo = Math.ceil((tb + 0.02) * fs), phi = Math.ceil((tb + 0.75) * fs);
     this.clearPulses(phi - 1);
     for (i = plo; i < phi; i++) {
       var tt = i / fs - tb;
-      this.ppg.add(i, pa * (I.gauss(tt, ptt, 0.065) + 0.38 * I.gauss(tt, ptt + 0.22, 0.10)));
+      this.ppg.add(i, pa * (I.gauss(tt, ptt, sysW) + refAmp * I.gauss(tt, ptt + dicLag, 0.10)));
     }
     // Cardiogenic dip in thoracic impedance and the small ballistocardiographic head pulse in MEG.
     for (i = Math.ceil((tb + 0.02) * fs); i < Math.ceil((tb + 0.42) * fs); i++) this.imp.add(i, -0.08 * I.gauss(i / fs - tb, 0.14, 0.06));
@@ -211,6 +227,11 @@
       this.pending.loose = false;
       var ll = I.pyRound(3 * fs);
       this.loose = [k, k + ll, k > 0 ? this.belt.get(k - 1) : 0]; this.looseW.push([k / fs, (k + ll) / fs]);
+    }
+    if (this.pending.co2step) {
+      this.pending.co2step = false;
+      var cl2 = I.pyRound(15 * fs);
+      this.co2Step = [k, k + cl2, 18.0]; this.co2W.push([k / fs, (k + cl2) / fs]);
     }
     var pl = this.plan, pm = this.pmusAt(k), swallowing = this.swallow && k >= this.swallow[0] && k < this.swallow[1];
     if (swallowing) pm = 0;
@@ -296,7 +317,21 @@
     }
     this.clearPulses(k);
     var mzk = p.mayer_amp_bpm > 0 ? this.mayer(tk) : 0;
-    this.ppg.add(k, -0.15 * I.clip(2 * (v - this.volMid) / vt, -1.5, 1.5) - 0.05 * p.mayer_amp_bpm * mzk + noise * rng.normal());
+    this.ppg.add(k, -0.08 * I.clip(2 * (v - this.volMid) / vt, -1.5, 1.5) + noise * rng.normal());
+
+    // Causal two-pool CO2 + cortical BOLD + alveolar O2/SpO2 + vascular/baroreflex loop.
+    var pInsp = (this.co2Step && k >= this.co2Step[0] && k < this.co2Step[1]) ? this.co2Step[2] : 0;
+    var gRes = this.gasEng.step(q, p.dead_space_l, pInsp, p.metabolic_scale || 1.0, rng, noise);
+    this.paco2.set(k, gRes.paco2); this.boldSig.set(k, gRes.bold);
+    this.pao2.set(k, gRes.pao2); this.spo2True.set(k, gRes.spo2True); this.spo2.set(k, gRes.spo2Pct);
+    var expNow = 2 * (v - this.volFloor) / Math.max(1e-6, vt) - 1;
+    var intrHrNow = p.heart_rate_bpm + p.rsa_amp_bpm * I.clip(expNow, -1, 1) + p.mayer_amp_bpm * mzk;
+    var vRes = this.vascEng.step(p, gRes.paco2, mzk, expNow, intrHrNow);
+    this.bpMap.set(k, vRes.map); this.bpSbp.set(k, vRes.sbp); this.bpDbp.set(k, vRes.dbp);
+    this.vascTone.set(k, vRes.tone); this.hrBaro.set(k, vRes.hrChange);
+    var rrEst = 60 / Math.max(25, (this.prevHr * 60) || p.heart_rate_bpm);
+    var bPhase = this.lastBeatT > -5 ? I.clip((tk - this.lastBeatT) / rrEst, 0, 0.999) : 0;
+    this.bp.set(k, vRes.dbp + (vRes.sbp - vRes.dbp) * I.arterialPulse(bPhase) + (noise > 0 ? 10 * noise * rng.normal() : 0));
 
     // Capnography: branched dead-space tree, rebuilt (keeping its gas) if its settings change.
     var het = p.ventilation_heterogeneity || 0, ck = p.dead_space_l + "|" + het;
@@ -306,7 +341,7 @@
       if (old) ["trach", "bf", "bs", "y", "cum"].forEach(function (f) { this.capEng[f] = old[f]; }, this);
       this.capKey = ck;
     }
-    this.capMix.set(k, this.capEng.step(this.qFast, this.qSlow));
+    this.capMix.set(k, this.capEng.step(this.qFast, this.qSlow, gRes.paco2, pInsp));
     var shift = Math.max(0, I.pyRound(p.capno_delay_s * fs));
     this.capno.set(k, Math.max(0, (k >= shift ? this.capMix.get(k - shift) : 0) + (noise > 0 ? noise * 0.4 * 38 * rng.normal() : 0)));
     // Thermistor: first-order thermal lag of airflow.
@@ -332,7 +367,7 @@
     while (this.ecgN / ECG_FS <= tk + 1e-12) {
       var e = this.ecgN, tau = e / ECG_FS, expn = 2 * (this.interpRing(this.vol, tau, k) - this.volFloor) / vt - 1;
       var mz = p.mayer_amp_bpm > 0 ? this.mayer(tau) : 0;
-      var hr = Math.max(25, p.heart_rate_bpm + p.rsa_amp_bpm * I.clip(expn, -1, 1) + p.mayer_amp_bpm * mz) / 60;
+      var hr = Math.max(25, p.heart_rate_bpm + p.rsa_amp_bpm * I.clip(expn, -1, 1) + p.mayer_amp_bpm * mz + vRes.hrChange) / 60;
       var prevC = this.cycles;
       if (e > 0) this.cycles += 0.5 * (this.prevHr + hr) / ECG_FS;
       this.prevHr = hr;
@@ -354,7 +389,7 @@
     var old = tk - KEEP_S + 5;
     while (this.mri.length && this.mri[0][0] < old) this.mri.shift();
     while (this.beats.length && this.beats[0] < old) { this.beats.shift(); this.pulses.shift(); }
-    ["sighW", "holdW", "swallowW", "looseW", "occW"].forEach(function (key) { this[key] = this[key].filter(function (w) { return w[1] >= old; }); }, this);
+    ["sighW", "holdW", "swallowW", "looseW", "occW", "co2W"].forEach(function (key) { this[key] = this[key].filter(function (w) { return w[1] >= old; }); }, this);
   };
 
   // A plain-array view of the last dur seconds, ending lag seconds before the newest sample.
@@ -373,13 +408,10 @@
     });
     var volume = sl(this.vol), scale = p.mri_pe_scale_mm_per_l * p.mri_polarity, pe = new Float64Array(n);
     for (i = 0; i < n; i++) pe[i] = volume[i] * scale;
-    // BOLD needs about 40 s of breathing before the window (the response function is 40 s long).
+    // Sample causal two-pool PaCO2-driven BOLD directly onto the MRI volume clock.
     var bold = new Float64Array(volT.length);
-    if (volT.length) {
-      var b0 = Math.max(0, iStart - Math.round(40 * fs), iEnd - this.cap + 2), es = b0 / fs, bv = this.vol.slice(b0, iEnd + 1), bt = new Float64Array(bv.length);
-      for (i = 0; i < bt.length; i++) bt[i] = i / fs;
-      var shiftT = ws - es, vt2 = Float64Array.from(volT, function (t) { return t + shiftT; });
-      if (bt.length > 2) bold = I.boldFromVolume(bv, bt, fs, vt2);
+    for (i = 0; i < volT.length; i++) {
+      bold[i] = this.interpRing(this.boldSig, ws + volT[i], iEnd);
     }
     function inView(list) {
       return list.filter(function (w) { return w[1] > ws && w[0] < tEnd; })
@@ -396,10 +428,13 @@
       flow: sl(this.flow), volume: volume, pmus: sl(this.pmus), rc: sl(this.rc), ab: sl(this.ab), beltSource: sl(this.beltSrc),
       pressure: sl(this.pres), belt: sl(this.belt), clipped: sl(this.clipped, Uint8Array), rail: this.rail, ppg: sl(this.ppg),
       capno: sl(this.capno), therm: sl(this.therm), imped: sl(this.imp), megAp: sl(this.megAp), megPitch: sl(this.megPitch), bold: bold,
+      paco2: sl(this.paco2), boldSig: sl(this.boldSig), pao2: sl(this.pao2), spo2: sl(this.spo2), spo2True: sl(this.spo2True),
+      bp: sl(this.bp), bpSbp: sl(this.bpSbp), bpDbp: sl(this.bpDbp), bpMap: sl(this.bpMap),
+      vascularTone: sl(this.vascTone), hrBaro: sl(this.hrBaro),
       beats: beatsIn, pulseTransit: pttIn, pulseAmp: paIn,
       ecgTime: ecgTime, ecg: this.ecg.slice(e0, e1 + 1), pe: pe,
       mriSubTime: Float64Array.from(subT), mriSub: Float64Array.from(subV), mriVolTime: Float64Array.from(volT), mriVol: Float64Array.from(volV),
-      sighWindows: inView(this.sighW), obstructiveWindows: inView(this.occW), holdWindows: inView(this.holdW), swallowWindows: inView(this.swallowW), looseWindows: inView(this.looseW),
+      sighWindows: inView(this.sighW), obstructiveWindows: inView(this.occW), holdWindows: inView(this.holdW), swallowWindows: inView(this.swallowW), looseWindows: inView(this.looseW), co2Windows: inView(this.co2W),
       breaths: this.breaths.filter(function (b) { return b.lo >= iStart && b.hi <= iEnd; })
         .map(function (b) { return Object.assign({}, b, { lo: b.lo - iStart, hi: b.hi - iStart }); }),
       basePmax: this.basePmax

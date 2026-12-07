@@ -302,8 +302,8 @@
     var has = {}; (keys || []).forEach(function (k) { has[k] = true; });
     return {
       flow: !!has.flow, nasal: !!has.pressure, therm: !!has.therm, capno: !!has.capno,
-      bands: !!(has.bands || has.bandsum), belt: !!has.belt, ecg: !!has.ecg, imped: !!has.imped,
-      ppg: !!has.ppg, mri: !!(has.mri || has.bold), meg: !!(has.megAp || has.megPitch), effort: !!has.effort
+      bands: !!(has.bands || has.bandsum), belt: !!has.belt, ecg: !!(has.ecg || has.bp), imped: !!has.imped,
+      ppg: !!(has.ppg || has.spo2), mri: !!(has.mri || has.bold), meg: !!(has.megAp || has.megPitch), effort: !!has.effort
     };
   }
 

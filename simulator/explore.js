@@ -13,7 +13,7 @@
       moderate: ["Moderate narrowing", "moderate_bronchoconstriction", "Air trapping increases as narrowed airways empty more slowly. Muscle effort and lung volume reveal what flow alone misses."],
       speech: ["Speech phrasing", "speech_breathing", "Short inspirations replenish air for prolonged, braked expirations resembling spoken phrases."]
     }},
-    sleep: { span: 60, note: "Stylised open-loop mechanical models of sleep breathing; sleep staging and blood-gas feedback are not simulated.", states: {
+    sleep: { span: 60, note: "Prescribed sleep-breathing patterns with causal two-pool CO₂ and alveolar O₂ / Severinghaus SpO₂ (12 s peripheral probe delay).", states: {
       nrem: ["NREM sleep", "nrem_sleep", "Compare the nonlinear nasal pressure signal, thermal airflow and chest/abdomen displacement during regular breathing."],
       rem: ["REM sleep", "rem_sleep", "Breathing varies more in REM; displacement and airflow need not change by equal amounts."],
       osa: ["Obstructive apnoea", "obstructive_apnoea", "During obstruction the airway is closed, but the chest and abdomen move in opposite directions as effort continues."],
@@ -25,18 +25,18 @@
       hold: ["6 s breath hold", "quiet_rest", "During a hold, the lung volume stays flat while the AC-coupled belt drifts back toward baseline."]
     }},
     bedside: { span: 16, states: {
-      quiet: ["Quiet rest", "quiet_rest", "Capnography, thoracic impedance and ECG provide different views of breathing and circulation."],
+      quiet: ["Quiet rest", "quiet_rest", "Capnography, arterial blood pressure, pulse oximetry and ECG show how each breath moves gas and blood pressure together."],
       narrowing: ["Airway narrowing", "moderate_bronchoconstriction", "The capnogram becomes sloped as the lung empties unevenly. Impedance follows chest displacement rather than airway flow."],
-      sedation: ["Sedation / Opioid", "sedation_opioid", "Depressed respiratory drive slows breathing and lengthens the low-flow interval after exhalation."]
+      sedation: ["Sedation / Opioid", "sedation_opioid", "Depressed respiratory drive slows breathing, raises arterial PaCO₂ and EtCO₂, and lowers oxygen saturation."]
     }},
     wearables: { span: 16, states: {
       young: ["Young adult rest", "quiet_rest", "Breathing modulates heart rate, ECG amplitude and the peripheral pulse. Neither waveform measures airflow directly."],
       ageing: ["Healthy ageing", "healthy_ageing", "A weaker respiratory heart-rate swing can make breathing harder to infer from a wearable even when air continues to move."],
       paced: ["Slow paced (0.1 Hz)", "paced_01hz", "Six breaths per minute and larger tidal volumes align respiration with slow cardiovascular oscillations and amplify RSA."]
     }},
-    exercise: { span: 16, note: "Illustrative exercise and hyperventilation mechanics; metabolic gas production and absolute blood-gas feedback are not modelled in the live stream.", states: {
-      cpet: ["Exercise / CPET", "exercise_cpet", "High tidal volumes and fast rates push turbulent airway resistance up and drive large minute ventilation."],
-      hypervent: ["Hyperventilation", "hyperventilation", "Rapid, elevated respiratory drive raises ventilation above resting demand."]
+    exercise: { span: 16, note: "Exercise scales metabolic CO₂ production alongside ventilation (isocapnic hyperpnoea); hyperventilation keeps resting metabolism so PaCO₂, EtCO₂ and BOLD fall.", states: {
+      cpet: ["Exercise / CPET", "exercise_cpet", "High tidal volumes and fast rates push turbulent airway resistance up and drive large minute ventilation while EtCO₂ stays near baseline."],
+      hypervent: ["Hyperventilation", "hyperventilation", "Ventilation above resting metabolic demand washes out arterial CO₂, lowering the capnogram plateau and cortical BOLD."]
     }}
   };
   var PHASE = {

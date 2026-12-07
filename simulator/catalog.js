@@ -31,12 +31,16 @@
     "volume_resistance_slope", "braking_tau_s", "ventilation_heterogeneity"];
   var PRESET_NARROWING = { quiet_rest: 0, seated_rest: 0, mild_bronchoconstriction: 0.5, moderate_bronchoconstriction: 1 };
   // Choosing a preset resets breathing and heart settings first, so presets don't inherit each other's values.
-  var DEFAULT_BREATH = { rate_bpm: 14, vt_l: 0.5, rate_sd_bpm: 1, vt_cv: 0.08, duty_cycle: 0.4, effort_mode: "vt",
-    heart_rate_bpm: 68, rsa_amp_bpm: 6, mayer_amp_bpm: 2.5, qrs_mod_depth: 0.2 };
+  var DEFAULT_BREATH = { rate_bpm: 14, vt_l: 0.5, rate_sd_bpm: 2.0, vt_cv: 0.12, duty_cycle: 0.4, effort_mode: "vt",
+    heart_rate_bpm: 68, rsa_amp_bpm: 3.0, mayer_amp_bpm: 2.5, qrs_mod_depth: 0.2,
+    ppg_pwa_scale: 1.0, arterial_stiffness: 1.0, baroreflex_gain_bpm_per_mmhg: 0.0, symp_vasoconstriction_gain: 0.0,
+    chemo_gain: 0.0, chemo_delay_s: 4.0, chemo_tau_s: 18.0, metabolic_scale: 1.0 };
   // Sensor settings for the live engine when a workspace does not expose them.
   var LIVE_BASE = { model: "mechanics", fs: 100, seed: 1, sigh_scale: 2.2, hold_len: 6, hold_phase: "peak",
     ac_highpass_hz: 0.05, belt_clip_quantile: null, mri_tr_s: 1.5, mri_shots_per_tr: 8, mri_pe_scale_mm_per_l: 1.2,
-    mri_polarity: 1, noise_level: 0.01, capno_delay_s: 2.0, dead_space_l: 0.15, thermistor_tau_s: 0.70, peak_pmus_cmh2o: null };
+    mri_polarity: 1, noise_level: 0.01, capno_delay_s: 2.0, dead_space_l: 0.15, thermistor_tau_s: 0.70, peak_pmus_cmh2o: null,
+    etco2_mmhg: 38.0, bp_sbp_mmhg: 119.0, bp_dbp_mmhg: 61.0, bp_mayer_mmhg: 0.67, bp_resp_dip_mmhg: 3.3,
+    spo2_baseline_pct: 97.0, spo2_delay_s: 12.0 };
 
   function label(id) { for (var i = 0; i < BREATHING.length; i++) if (BREATHING[i][0] === id) return BREATHING[i][1]; return id; }
   function isPreset(id) { return !!S.PRESETS[id]; }
@@ -143,6 +147,12 @@
     { k: "rsa_amp_bpm", g: "heart", label: "Heart rate swing with each breath", min: 0, max: 15, step: 0.5, fmt: function (v) { return fix(v, 1) + " /min"; } },
     { k: "mayer_amp_bpm", g: "heart", label: "Slow blood pressure waves (about 10 s)", min: 0, max: 6, step: 0.1, fmt: function (v) { return fix(v, 1) + " /min"; } },
     { k: "qrs_mod_depth", g: "heart", label: "Change in ECG beat height with breathing", min: 0, max: 0.5, step: 0.01, fmt: function (v) { return Math.round(v * 100) + "%"; } },
+    { k: "arterial_stiffness", g: "heart", label: "Arterial stiffness", min: 0.6, max: 2.2, step: 0.05, fmt: ratio,
+      tip: "Stiffer arteries widen arterial pulse pressure, shorten pulse transit time, and return the reflected PPG wave earlier." },
+    { k: "baroreflex_gain_bpm_per_mmhg", g: "heart", label: "Baroreflex gain (MAP to HR)", min: 0, max: 2.0, step: 0.1, fmt: function (v) { return v === 0 ? "off" : fix(v, 1) + " bpm/mmHg"; },
+      tip: "Closed-loop arterial baroreflex: raised mean arterial pressure slows heart rate after a 1.75 s reflex lag." },
+    { k: "symp_vasoconstriction_gain", g: "heart", label: "CO₂ vasoconstriction gain", min: 0, max: 0.10, step: 0.01, fmt: function (v) { return v === 0 ? "off" : fix(v, 2) + " /mmHg"; },
+      tip: "Hypercapnia recruits peripheral vascular tone over ~4 s, raising MAP and damping finger PPG pulse height." },
 
     { k: "periodic_cycle_s", g: "sleep", mechOnly: true, label: "Cheyne\u2013Stokes cycle length", min: 0, max: 90, step: 1,
       fmt: function (v) { return v === 0 ? "off" : v + " s"; }, tip: "Breathing waxes and wanes over this cycle, with a pause in each. A prescribed pattern, not a model of blood-gas control." },
@@ -154,6 +164,10 @@
       tip: "Time for gas to travel down a sidestream sampling line; 0 for a mainstream sensor at the mouth." },
     { k: "dead_space_l", g: "gas", label: "Airway dead space", min: 0.05, max: 0.3, step: 0.005, fmt: function (v) { return fix(v, 3) + " L"; } },
     { k: "thermistor_tau_s", g: "gas", label: "Thermistor response time", min: 0, max: 2, step: 0.05, fmt: function (v) { return fix(v, 2) + " s"; } },
+    { k: "chemo_gain", g: "gas", mechOnly: true, label: "CO₂ chemoreflex gain", min: 0, max: 0.15, step: 0.01, fmt: function (v) { return v === 0 ? "off" : fix(v, 2) + " /mmHg"; },
+      tip: "Closed-loop chemoreflex: delayed arterial PaCO₂ rises feed back to increase inspiratory muscle drive." },
+    { k: "chemo_delay_s", g: "gas", mechOnly: true, label: "Chemoreflex transport delay", min: 2, max: 14, step: 0.5, fmt: function (v) { return fix(v, 1) + " s"; },
+      show: function (s) { return s.chemo_gain > 0; } },
     { k: "mri_shots_per_tr", g: "mri", label: "Samples within each volume", min: 1, max: 16, step: 1, fmt: function (v) { return String(v); } },
     { k: "mri_pe_scale_mm_per_l", g: "mri", label: "Head shift per litre of air", min: 0.2, max: 3, step: 0.05, fmt: function (v) { return fix(v, 2) + " mm/L"; } },
     { k: "mri_polarity", g: "mri", kind: "radio", label: "Sign of the shift", options: [[1, "positive"], [-1, "negative"]] },
@@ -165,10 +179,10 @@
   // Real-world recording sets, used unchanged by Explore and Lab.
   var MONTAGES = {
     pulmonary: { label: "Pulmonary / Asthma", short: "Pulmonary", keys: ["flow", "capno"], hidden: ["volume", "effort"] },
-    sleep: { label: "Sleep lab (PSG)", short: "Sleep PSG", keys: ["pressure", "therm", "bands"], hidden: ["flow", "volume"] },
+    sleep: { label: "Sleep lab (PSG)", short: "Sleep PSG", keys: ["pressure", "therm", "bands", "spo2"], hidden: ["flow", "volume"] },
     mri: { label: "MRI scanner", short: "MRI scanner", keys: ["belt", "mri", "bold"], hidden: ["flow", "volume"] },
-    bedside: { label: "Bedside / Anaesthesia", short: "Bedside", keys: ["capno", "imped", "ecg"], hidden: ["flow", "volume"] },
-    wearables: { label: "Wearables / Ageing", short: "Wearables", keys: ["ecg", "ppg"], hidden: ["flow", "volume"] },
+    bedside: { label: "Bedside / Anaesthesia", short: "Bedside", keys: ["capno", "bp", "spo2", "ecg"], hidden: ["flow", "volume"] },
+    wearables: { label: "Wearables / Ageing", short: "Wearables", keys: ["ecg", "ppg", "spo2"], hidden: ["flow", "volume"] },
     exercise: { label: "Exercise / CPET", short: "Exercise", keys: ["flow", "capno", "ecg"], hidden: ["volume", "effort"] }
   };
 

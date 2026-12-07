@@ -37,11 +37,11 @@
   var SHARED_DEFAULTS = {
     exercise_cpet: {
       rate_bpm: 32, vt_l: 1.70, rate_sd_bpm: 1.0, vt_cv: 0.06,
-      duty_cycle: 0.48, heart_rate_bpm: 135, rsa_amp_bpm: 3.0
+      duty_cycle: 0.48, heart_rate_bpm: 135, rsa_amp_bpm: 3.0, metabolic_scale: 2.8
     },
     hyperventilation: {
       rate_bpm: 25, vt_l: 0.72, rate_sd_bpm: 2.5, vt_cv: 0.12,
-      duty_cycle: 0.40, heart_rate_bpm: 92, rsa_amp_bpm: 4.5
+      duty_cycle: 0.40, heart_rate_bpm: 92, rsa_amp_bpm: 4.5, metabolic_scale: 1.0
     },
     paced_01hz: {
       rate_bpm: 6.0, rate_sd_bpm: 0.2, vt_l: 0.95, vt_cv: 0.04,
@@ -81,7 +81,7 @@
     breathlessness: {
       span: 30,
       montage: { label: "Breathlessness / Hyperventilation", short: "Breathlessness", keys: ["flow", "capno", "bold"], hidden: ["volume", "effort"] },
-      note: "In real hyperventilation, ventilation in excess of metabolic demand lowers arterial CO₂. The current capnogram uses fixed alveolar CO₂, and BOLD models respiratory variation rather than absolute PaCO₂.",
+      note: "Ventilation above resting metabolic CO₂ production lowers arterial PaCO₂, drops the capnogram plateau, and drives a delayed vasoconstrictive BOLD dip.",
       states: {
         rest: ["Quiet rest", "quiet_rest", "Compare the resting airflow and breath depth."],
         hyperventilation: ["Hyperventilation", "hyperventilation", "Faster, deeper breathing raises ventilation; hypocapnia and a delayed vascular BOLD decrease are expected physiologically."]
@@ -90,7 +90,7 @@
     paced: {
       span: 60,
       montage: { label: "Slow paced breathing", short: "Paced breathing", keys: ["ecg", "ppg", "bands"], hidden: ["flow", "volume"] },
-      note: "Breathing is prescribed near 0.1 Hz; the independent Mayer-wave oscillator shares this frequency range, but closed-loop baroreflex phase locking is not simulated.",
+      note: "Breathing near 0.1 Hz aligns with slow cardiovascular oscillations and amplifies RSA; enable baroreflex gain in Lab or Architecture to couple MAP directly to HR.",
       states: {
         rest: ["Quiet rest", "quiet_rest", "Compare spontaneous resting breathing and heart-rate variation."],
         paced: ["Slow paced (0.1 Hz)", "paced_01hz", "Six breaths per minute and stronger RSA bring respiratory and slow cardiovascular oscillations into the same frequency range."]

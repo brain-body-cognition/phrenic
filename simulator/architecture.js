@@ -1,128 +1,34 @@
 /*
- * Architecture workspace: live five-layer signal flow driven directly by Lab settings.
- * Runs BreathLive + stateful two-pool CO2/BOLD in real time so every slider change,
- * preset switch, sigh, breath hold, or apnoea cascades visibly down all five layers.
+ * Architecture workspace: interactive mechanistic explainer of phrenic 0.6.0.
+ * Drives BreathLive (synced two-way with Lab) across all five layers, highlighting
+ * closed-loop CO2 chemoreflex, arterial baroreflex, sympathetic vasoconstriction,
+ * alveolar O2/SpO2 kinetics, and Tier 2 AC-belt hypothesis scoring.
  */
 (function (root) {
   "use strict";
   var App = root.Phrenic, S = root.BreathSim, Live = root.BreathLive, C = root.PhrenicCatalog;
-  var T = root.PhrenicTheme, PL = root.PhrenicPlot;
+  var T = root.PhrenicTheme, PL = root.PhrenicPlot, I = S._internal;
   function $(id) { return document.getElementById(id); }
   function clamp(x, lo, hi) { return Math.max(lo, Math.min(hi, x)); }
   function f1(x, d) { return isFinite(x) ? Number(x).toFixed(d).replace("-", "\u2212") : "\u2013"; }
 
-  // Stateful two-pool CO2 + delayed cortical BOLD (mirrors phrenic/gas.py)
-  function LiveGas(fs, keepS) {
-    this.fs = fs; this.dt = 1 / fs; this.cap = Math.ceil(fs * keepS);
-    this.paco2 = new Float64Array(this.cap); this.bold = new Float64Array(this.cap);
-    this.n = 0; this.inspVol = 0; this.pa = 40.0; this.pv = 46.0; this.vco2 = 0.0046;
-    this.yArt = 40.0; this.z1 = 0; this.z2 = 0; this.basePa = 40.0;
-    this.shift = Math.max(1, Math.round(5.0 * fs)); this.vaEma = 0.082; this.calibrated = false;
-  }
-  LiveGas.prototype.stepSample = function (q, deadSpaceL) {
-    var dt = this.dt, pbDry = 713.0, beta = 0.0040, vAlv = 2.8, vStore = 18.0;
-    var gBlood = (5.0 / 60.0) * beta, qf = 0;
-    if (q > 0) {
-      var next = this.inspVol + q * dt;
-      if (next > deadSpaceL) qf = Math.min(q, (next - Math.max(this.inspVol, deadSpaceL)) / dt);
-      this.inspVol = next;
-    } else if (q < -1e-4) { this.inspVol = 0; }
-    var aVa = Math.exp(-dt / 45);
-    this.vaEma = aVa * this.vaEma + (1 - aVa) * qf;
-    if (!this.calibrated && this.n === Math.round(25 * this.fs)) {
-      var va0 = Math.max(0.02, this.vaEma);
-      this.vco2 = va0 * (40.0 / pbDry); this.pa = 40.0; this.pv = this.pa + this.vco2 / gBlood;
-      this.yArt = 40.0; this.calibrated = true;
-    }
-    var invVa = pbDry / vAlv, invVs = 1 / (vStore * beta);
-    var sub = Math.max(1, Math.ceil(dt / 0.02)), h = dt / sub;
-    for (var s = 0; s < sub; s++) {
-      var flux = gBlood * (this.pv - this.pa);
-      this.pa = Math.max(12, this.pa + h * invVa * (flux - qf * (this.pa / pbDry)));
-      this.pv = Math.max(18, this.pv + h * invVs * (this.vco2 - flux));
-    }
-    var aArt = Math.exp(-dt / 1.5);
-    this.yArt = aArt * this.yArt + (1 - aArt) * this.pa;
-    var k = this.n % this.cap;
-    this.paco2[k] = this.yArt;
-    var prevIdx = this.n >= this.shift ? (this.n - this.shift) % this.cap : k;
-    var dPa = this.paco2[prevIdx] - this.basePa;
-    var aB = Math.exp(-dt / 3.5);
-    this.z1 = aB * this.z1 + (1 - aB) * dPa;
-    this.z2 = aB * this.z2 + (1 - aB) * this.z1;
-    this.bold[k] = 0.45 * this.z2;
-    this.n++;
-  };
-  LiveGas.prototype.catchUp = function (stream) {
-    var ds = stream.p.dead_space_l || 0.15;
-    while (this.n < stream.n) this.stepSample(stream.flow.get(this.n), ds);
-  };
-  LiveGas.prototype.slice = function (iStart, iEnd) {
-    var n = Math.max(0, iEnd - iStart + 1), pa = new Float64Array(n), bo = new Float64Array(n);
-    for (var i = 0; i < n; i++) { var idx = (iStart + i) % this.cap; pa[i] = this.paco2[idx]; bo[i] = this.bold[idx]; }
-    return { paco2: pa, bold: bo };
-  };
-
   function cardiacSeries(win) {
     var beats = win.beats || [], n = win.n, fs = win.fs;
-    var hr = new Float64Array(n), pwa = new Float64Array(n);
-    var tMid = [], hrPts = [], pwaT = [], pwaY = [], i, k;
+    var hr = new Float64Array(n), tMid = [], hrPts = [], i;
     for (i = 1; i < beats.length; i++) {
       var rr = beats[i] - beats[i - 1];
       if (rr > 0.3 && rr < 2.2) { tMid.push(0.5 * (beats[i] + beats[i - 1])); hrPts.push(60 / rr); }
     }
-    var ppg = win.ppg;
-    for (i = 0; i < beats.length; i++) {
-      var c = Math.round(beats[i] * fs);
-      if (c < 0 || c >= n) continue;
-      var lo = Math.max(0, c - Math.round(0.15 * fs)), hi = Math.min(n - 1, c + Math.round(0.45 * fs));
-      var mn = Infinity, mx = -Infinity;
-      for (k = lo; k <= hi; k++) { if (ppg[k] < mn) mn = ppg[k]; if (ppg[k] > mx) mx = ppg[k]; }
-      if (isFinite(mn) && isFinite(mx)) { pwaT.push(beats[i]); pwaY.push(mx - mn); }
+    if (!tMid.length) { hr.fill(win.params.heart_rate_bpm || 68); return hr; }
+    var j = 0;
+    for (var m = 0; m < n; m++) {
+      var t = m / fs;
+      while (j + 1 < tMid.length && tMid[j + 1] < t) j++;
+      if (t <= tMid[0]) hr[m] = hrPts[0];
+      else if (j + 1 >= tMid.length) hr[m] = hrPts[hrPts.length - 1];
+      else { var u = (t - tMid[j]) / Math.max(1e-6, tMid[j + 1] - tMid[j]); hr[m] = hrPts[j] + u * (hrPts[j + 1] - hrPts[j]); }
     }
-    function interp(ptsT, ptsY, out, fallback) {
-      if (!ptsT.length) { out.fill(fallback); return; }
-      var j = 0;
-      for (var m = 0; m < n; m++) {
-        var t = m / fs;
-        while (j + 1 < ptsT.length && ptsT[j + 1] < t) j++;
-        if (t <= ptsT[0]) out[m] = ptsY[0];
-        else if (j + 1 >= ptsT.length) out[m] = ptsY[ptsY.length - 1];
-        else { var u = (t - ptsT[j]) / Math.max(1e-6, ptsT[j + 1] - ptsT[j]); out[m] = ptsY[j] + u * (ptsY[j + 1] - ptsY[j]); }
-      }
-    }
-    interp(tMid, hrPts, hr, win.params.heart_rate_bpm || 68);
-    interp(pwaT, pwaY, pwa, 1.0);
-    return { hr: hr, pwa: pwa };
-  }
-
-  var REPLAY_DRAWS = (function () {
-    var rng = S._internal.makeRng(17), out = [];
-    for (var d = 0; d < 24; d++) {
-      out.push({ scale: Math.exp(rng.normal() * 0.15), lagS: rng.normal() * 0.12, offFrac: rng.normal() * 0.03,
-        ph: rng.uniform() * 6.283, nf: 0.18 + rng.uniform() * 0.24, clipGain: 0.18 * rng.normal() });
-    }
-    return out;
-  })();
-
-  function liveReplayBand(win, t0, t1) {
-    var fs = win.fs, i0 = Math.max(0, Math.floor(t0 * fs)), i1 = Math.min(win.n - 1, Math.ceil(t1 * fs));
-    var len = Math.max(2, i1 - i0 + 1), tAbs0 = (win.labelOffset || 0) + i0 / fs;
-    var times = new Float64Array(len), truth = new Float64Array(len);
-    var med = new Float64Array(len), p05 = new Float64Array(len), p95 = new Float64Array(len);
-    var vmin = Infinity, vmax = -Infinity, i, d;
-    for (i = 0; i < len; i++) { var v = win.volume[i0 + i]; times[i] = i0 / fs + i / fs; truth[i] = v; if (v < vmin) vmin = v; if (v > vmax) vmax = v; }
-    var vRange = Math.max(0.15, vmax - vmin), nD = REPLAY_DRAWS.length, col = new Float64Array(nD);
-    for (i = 0; i < len; i++) {
-      var tAbs = tAbs0 + i / fs;
-      for (d = 0; d < nD; d++) {
-        var dr = REPLAY_DRAWS[d], src = clamp(i0 + i + Math.round(dr.lagS * fs), 0, win.n - 1);
-        var cl = win.clipped && win.clipped[src] ? dr.clipGain * vRange : 0;
-        col[d] = Math.max(0, win.volume[src] * dr.scale + dr.offFrac * vRange + 0.04 * vRange * Math.sin(6.283 * dr.nf * tAbs + dr.ph) + cl);
-      }
-      col.sort(); p05[i] = col[1]; med[i] = 0.5 * (col[11] + col[12]); p95[i] = col[22];
-    }
-    return { t: times, truth: truth, med: med, p05: p05, p95: p95 };
+    return hr;
   }
 
   function drawChart(cv, o, steadyStore) {
@@ -176,8 +82,7 @@
       if (twoLineHead) {
         for (var lf = 0; lf < o.legend.length; lf++) {
           var lgf = o.legend[lf];
-          if (lgf.band) { ctx.fillStyle = lgf.color; ctx.globalAlpha = 0.25; ctx.fillRect(rx, ly - 8, 12, 8); ctx.globalAlpha = 1; }
-          else if (lgf.dots) { ctx.fillStyle = lgf.color; ctx.beginPath(); ctx.arc(rx + 6, ly - 4, 2.6, 0, 6.283); ctx.fill(); }
+          if (lgf.dots) { ctx.fillStyle = lgf.color; ctx.beginPath(); ctx.arc(rx + 6, ly - 4, 2.6, 0, 6.283); ctx.fill(); }
           else { ctx.strokeStyle = lgf.color; ctx.lineWidth = 1.6; ctx.setLineDash(lgf.dash || []); ctx.beginPath(); ctx.moveTo(rx, ly - 4); ctx.lineTo(rx + 12, ly - 4); ctx.stroke(); ctx.setLineDash([]); }
           rx += 16; ctx.fillStyle = T.muted; ctx.textAlign = "left"; ctx.fillText(lgf.label, rx, ly);
           rx += ctx.measureText(lgf.label).width + 10;
@@ -186,8 +91,7 @@
         for (var li = o.legend.length - 1; li >= 0; li--) {
           var lg = o.legend[li], tw = ctx.measureText(lg.label).width;
           rx -= tw; ctx.fillStyle = T.muted; ctx.textAlign = "left"; ctx.fillText(lg.label, rx, 13); rx -= 18;
-          if (lg.band) { ctx.fillStyle = lg.color; ctx.globalAlpha = 0.25; ctx.fillRect(rx, 5, 14, 8); ctx.globalAlpha = 1; }
-          else if (lg.dots) { ctx.fillStyle = lg.color; ctx.beginPath(); ctx.arc(rx + 7, 9, 2.8, 0, 6.283); ctx.fill(); }
+          if (lg.dots) { ctx.fillStyle = lg.color; ctx.beginPath(); ctx.arc(rx + 7, 9, 2.8, 0, 6.283); ctx.fill(); }
           else { ctx.strokeStyle = lg.color; ctx.lineWidth = 1.6; ctx.setLineDash(lg.dash || []); ctx.beginPath(); ctx.moveTo(rx, 9); ctx.lineTo(rx + 14, 9); ctx.stroke(); ctx.setLineDash([]); }
           rx -= 10;
         }
@@ -221,143 +125,96 @@
 
     ctx.save(); ctx.beginPath(); ctx.rect(box.l, box.t, box.r - box.l, box.b - box.t); ctx.clip();
     if (o.spans) {
+      var lastLblX = -Infinity;
       o.spans.forEach(function (sp) {
         if (sp[1] < t0 || sp[0] > t1) return;
         var sx0 = X(Math.max(t0, sp[0])), sx1 = X(Math.min(t1, sp[1]));
         ctx.fillStyle = sp[2] || T.alt[0]; ctx.globalAlpha = 0.13;
         ctx.fillRect(sx0, box.t, Math.max(2, sx1 - sx0), box.b - box.t); ctx.globalAlpha = 1;
-        if (sp[3] && sx1 - sx0 > 18) { ctx.font = "600 10px " + T.sans; ctx.fillStyle = sp[2] || T.muted; ctx.textAlign = "left"; ctx.fillText(sp[3], sx0 + 3, box.t + 11); }
+        if (sp[3] && sx1 - sx0 > 18 && sx0 + 3 >= lastLblX + 34) {
+          ctx.font = "600 10px " + T.sans; ctx.fillStyle = sp[2] || T.muted; ctx.textAlign = "left";
+          ctx.fillText(sp[3], sx0 + 3, box.t + 11);
+          lastLblX = sx0 + 3 + ctx.measureText(sp[3]).width;
+        }
       });
-    }
-    if (o.band) {
-      var b = o.band, Yb = b.right ? YR : YL;
-      ctx.beginPath();
-      for (var bi = 0; bi < b.t.length; bi++) { if (bi === 0) ctx.moveTo(X(b.t[bi]), Yb(b.hi[bi])); else ctx.lineTo(X(b.t[bi]), Yb(b.hi[bi])); }
-      for (var bj = b.t.length - 1; bj >= 0; bj--) ctx.lineTo(X(b.t[bj]), Yb(b.lo[bj]));
-      ctx.closePath(); ctx.fillStyle = b.color; ctx.globalAlpha = 0.22; ctx.fill(); ctx.globalAlpha = 1;
     }
     o.series.forEach(function (s) {
       var Yf = s.right ? YR : YL;
       if (s.dots) {
         ctx.fillStyle = s.color;
-        for (var i = 0; i < s.y.length; i++) { var tx = s.t ? s.t[i] : (i / s.fs); if (tx < t0 || tx > t1) continue; ctx.beginPath(); ctx.arc(X(tx), Yf(s.y[i]), 2.6, 0, 6.283); ctx.fill(); }
+        for (var i = 0; i < s.y.length; i++) {
+          var tx = s.t ? s.t[i] : (i / s.fs);
+          if (tx < t0 || tx > t1 || !isFinite(s.y[i])) continue;
+          ctx.beginPath(); ctx.arc(X(tx), Yf(s.y[i]), s.r || 2.8, 0, 6.283); ctx.fill();
+        }
         return;
       }
-      var iStart = s.t ? Math.max(0, PL.firstAt(s.t, t0) - 1) : Math.max(0, Math.floor(t0 * s.fs));
-      var iEnd = s.t ? Math.min(s.t.length - 1, PL.firstAt(s.t, t1) + 1) : Math.min(s.y.length - 1, Math.ceil(t1 * s.fs));
-      var visN = Math.max(1, iEnd - iStart);
-      var step = s.noDecimate ? 1 : Math.max(1, Math.floor(visN / Math.max(600, (box.r - box.l) * 2.5)));
-      ctx.beginPath(); var started = false;
-      for (var i = iStart; i <= iEnd; i += step) {
-        var tx = s.t ? s.t[i] : (i / s.fs); if (tx < t0 - 0.5 || tx > t1 + 0.5) continue;
-        var v = s.y[i]; if (!isFinite(v)) { started = false; continue; }
-        if (!started) { ctx.moveTo(X(tx), Yf(v)); started = true; } else ctx.lineTo(X(tx), Yf(v));
+      ctx.strokeStyle = s.color; ctx.lineWidth = s.width || 1.6; ctx.globalAlpha = s.alpha !== undefined ? s.alpha : 1;
+      ctx.setLineDash(s.dash || []); ctx.beginPath();
+      var started = false;
+      for (var k = 0; k < s.y.length; k++) {
+        var tk = s.t ? s.t[k] : (k / s.fs);
+        if (tk < t0 - 0.5 || tk > t1 + 0.5) continue;
+        if (!isFinite(s.y[k])) { started = false; continue; }
+        var px2 = X(tk), py2 = Yf(s.y[k]);
+        if (!started) { ctx.moveTo(px2, py2); started = true; } else ctx.lineTo(px2, py2);
       }
-      ctx.strokeStyle = s.color; ctx.lineWidth = s.width || 1.5; ctx.setLineDash(s.dash || []); ctx.stroke(); ctx.setLineDash([]);
+      ctx.stroke(); ctx.setLineDash([]); ctx.globalAlpha = 1;
     });
+    if (o.badge) {
+      ctx.font = "600 10.5px " + T.sans;
+      var bw = ctx.measureText(o.badge.text).width + 12;
+      ctx.fillStyle = o.badge.bg || "rgba(11,30,51,0.08)";
+      ctx.fillRect(box.r - bw - 4, box.t + 4, bw, 18);
+      ctx.fillStyle = o.badge.color || T.ink; ctx.textAlign = "right";
+      ctx.fillText(o.badge.text, box.r - 10, box.t + 16);
+    }
     ctx.restore();
   }
 
-  var SVG_DRIVE =
-    '<svg class="arch-svg" viewBox="0 0 320 108" role="img" aria-label="Neural pacemaker, AR(1) and OU drift, and glottic gate">' +
-      '<defs><marker id="ar-gold" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,1 L7,4 L0,7 Z" fill="#c98a18"/></marker></defs>' +
-      '<rect x="6" y="16" width="98" height="44" fill="#fffdf7" stroke="#c98a18" stroke-width="1.2"/>' +
-      '<text x="55" y="34" text-anchor="middle" font-size="10" font-weight="600" fill="#0b1e33">AR(1) + OU drift</text>' +
-      '<text x="55" y="48" text-anchor="middle" font-size="9" fill="#586577">\u03c6_t, \u03c6_d, \u03c4 = 50 s</text>' +
-      '<circle cx="132" cy="38" r="10" fill="#fff" stroke="#c98a18" stroke-width="1.2"/>' +
-      '<text x="132" y="42" text-anchor="middle" font-size="12" fill="#0b1e33">+</text>' +
-      '<line x1="104" y1="38" x2="121" y2="38" stroke="#c98a18" stroke-width="1.2" marker-end="url(#ar-gold)"/>' +
-      '<rect x="160" y="16" width="102" height="44" fill="#fffdf7" stroke="#c98a18" stroke-width="1.2"/>' +
-      '<text x="211" y="34" text-anchor="middle" font-size="10" font-weight="600" fill="#0b1e33">Glottic gate g(t)</text>' +
-      '<text x="211" y="48" text-anchor="middle" font-size="9" fill="#586577">holds \u00b7 swallows \u00b7 OSA</text>' +
-      '<line x1="142" y1="38" x2="159" y2="38" stroke="#c98a18" stroke-width="1.2" marker-end="url(#ar-gold)"/>' +
-      '<line x1="262" y1="38" x2="310" y2="38" stroke="#c98a18" stroke-width="1.4" marker-end="url(#ar-gold)"/>' +
-      '<text x="288" y="30" text-anchor="middle" font-size="10" font-weight="600" fill="#c98a18">P_mus</text>' +
-      '<path d="M211,60 L211,86 L55,86 L55,61" fill="none" stroke="#c98a18" stroke-width="1" stroke-dasharray="3,2" marker-end="url(#ar-gold)"/>' +
-      '<text x="133" y="100" text-anchor="middle" font-size="9.5" fill="#586577">Post-sigh recovery &amp; breath-to-breath persistence</text>' +
-    '</svg>';
-
-  var SVG_MECH =
-    '<svg class="arch-svg" viewBox="0 0 320 122" role="img" aria-label="Two-unit Rohrer-RC lung and Konno-Mead chest wall">' +
-      '<defs><marker id="ar-air" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,1 L7,4 L0,7 Z" fill="#007a70"/></marker></defs>' +
-      '<text x="18" y="50" text-anchor="middle" font-size="10" font-weight="600" fill="#c98a18">P_mus</text>' +
-      '<line x1="38" y1="46" x2="62" y2="46" stroke="#0b1e33" stroke-width="1.2"/>' +
-      '<line x1="62" y1="20" x2="62" y2="72" stroke="#0b1e33" stroke-width="1.2"/>' +
-      '<line x1="62" y1="20" x2="84" y2="20" stroke="#007a70" stroke-width="1.2"/>' +
-      '<rect x="84" y="10" width="52" height="20" fill="#f0faf8" stroke="#007a70" stroke-width="1.1"/>' +
-      '<text x="110" y="24" text-anchor="middle" font-size="9.5" fill="#0b1e33">R_fast</text>' +
-      '<line x1="136" y1="20" x2="162" y2="20" stroke="#007a70" stroke-width="1.2"/>' +
-      '<line x1="162" y1="10" x2="162" y2="30" stroke="#007a70" stroke-width="1.6"/>' +
-      '<line x1="169" y1="10" x2="169" y2="30" stroke="#007a70" stroke-width="1.6"/>' +
-      '<text x="166" y="8" text-anchor="middle" font-size="8.5" fill="#586577">C/2</text>' +
-      '<line x1="169" y1="20" x2="210" y2="20" stroke="#007a70" stroke-width="1.2" marker-end="url(#ar-air)"/>' +
-      '<text x="246" y="24" text-anchor="middle" font-size="10" font-weight="600" fill="#007a70">V_fast, Q_f</text>' +
-      '<line x1="62" y1="72" x2="84" y2="72" stroke="#c8501c" stroke-width="1.2"/>' +
-      '<rect x="84" y="62" width="52" height="20" fill="#fff5f0" stroke="#c8501c" stroke-width="1.1"/>' +
-      '<text x="110" y="76" text-anchor="middle" font-size="9.5" fill="#0b1e33">R_slow</text>' +
-      '<line x1="136" y1="72" x2="162" y2="72" stroke="#c8501c" stroke-width="1.2"/>' +
-      '<line x1="162" y1="62" x2="162" y2="82" stroke="#c8501c" stroke-width="1.6"/>' +
-      '<line x1="169" y1="62" x2="169" y2="82" stroke="#c8501c" stroke-width="1.6"/>' +
-      '<text x="166" y="58" text-anchor="middle" font-size="8.5" fill="#586577">C/2</text>' +
-      '<line x1="169" y1="72" x2="210" y2="72" stroke="#c8501c" stroke-width="1.2"/>' +
-      '<text x="246" y="76" text-anchor="middle" font-size="10" font-weight="600" fill="#c8501c">V_slow, Q_s</text>' +
-      '<rect x="62" y="94" width="218" height="22" fill="#f4f8fc" stroke="#2b5d8a" stroke-width="1.1"/>' +
-      '<text x="171" y="108" text-anchor="middle" font-size="9.5" font-weight="600" fill="#2b5d8a">Konno\u2013Mead chest wall: V_rc + V_ab = V</text>' +
-    '</svg>';
-
-  var SVG_GAS =
-    '<svg class="arch-svg" viewBox="0 0 320 92" role="img" aria-label="Two-pool alveolar and blood CO2 driving cortical BOLD">' +
-      '<defs><marker id="ar-co2" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,1 L7,4 L0,7 Z" fill="#6d4c9f"/></marker></defs>' +
-      '<rect x="8" y="14" width="88" height="50" fill="#f8f5fc" stroke="#6d4c9f" stroke-width="1.2"/>' +
-      '<text x="52" y="34" text-anchor="middle" font-size="10.5" font-weight="600" fill="#0b1e33">Alveolar</text>' +
-      '<text x="52" y="49" text-anchor="middle" font-size="9.5" fill="#6d4c9f">P_A CO\u2082 (2.8 L)</text>' +
-      '<line x1="96" y1="30" x2="128" y2="30" stroke="#6d4c9f" stroke-width="1.2" marker-end="url(#ar-co2)"/>' +
-      '<line x1="128" y1="48" x2="96" y2="48" stroke="#6d4c9f" stroke-width="1.2" marker-end="url(#ar-co2)"/>' +
-      '<rect x="129" y="14" width="88" height="50" fill="#f8f5fc" stroke="#6d4c9f" stroke-width="1.2"/>' +
-      '<text x="173" y="34" text-anchor="middle" font-size="10.5" font-weight="600" fill="#0b1e33">Blood / tissue</text>' +
-      '<text x="173" y="49" text-anchor="middle" font-size="9.5" fill="#6d4c9f">P_a CO\u2082 (18 L)</text>' +
-      '<line x1="217" y1="39" x2="244" y2="39" stroke="#6d4c9f" stroke-width="1.2" stroke-dasharray="3,2" marker-end="url(#ar-co2)"/>' +
-      '<rect x="246" y="14" width="66" height="50" fill="#ede6f7" stroke="#6d4c9f" stroke-width="1.2"/>' +
-      '<text x="279" y="35" text-anchor="middle" font-size="10.5" font-weight="600" fill="#6d4c9f">BOLD</text>' +
-      '<text x="279" y="49" text-anchor="middle" font-size="9" fill="#586577">\u0394 5\u201315 s</text>' +
-      '<text x="160" y="82" text-anchor="middle" font-size="9.5" fill="#586577">Fresh alveolar flow beyond V_D \u2192 PaCO\u2082 \u2192 CVR</text>' +
-    '</svg>';
-
-  var SVG_CARD =
-    '<svg class="arch-svg" viewBox="0 0 320 92" role="img" aria-label="Shared cardiac beat clock combining RSA and Mayer waves">' +
-      '<defs><marker id="ar-hr" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,1 L7,4 L0,7 Z" fill="#b8322c"/></marker></defs>' +
-      '<text x="8" y="28" font-size="9.5" fill="#007a70">V(t) \u00b7 RSA</text>' +
-      '<text x="8" y="60" font-size="9.5" fill="#586577">Mayer (~0.1 Hz)</text>' +
-      '<line x1="82" y1="25" x2="112" y2="38" stroke="#b8322c" stroke-width="1.2" marker-end="url(#ar-hr)"/>' +
-      '<line x1="82" y1="57" x2="112" y2="44" stroke="#b8322c" stroke-width="1.2" marker-end="url(#ar-hr)"/>' +
-      '<circle cx="122" cy="41" r="10" fill="#fff5f5" stroke="#b8322c" stroke-width="1.2"/>' +
-      '<text x="122" y="45" text-anchor="middle" font-size="12" font-weight="600" fill="#b8322c">\u03a3</text>' +
-      '<line x1="132" y1="41" x2="154" y2="41" stroke="#b8322c" stroke-width="1.2" marker-end="url(#ar-hr)"/>' +
-      '<rect x="156" y="25" width="60" height="32" fill="#fff5f5" stroke="#b8322c" stroke-width="1.2"/>' +
-      '<text x="186" y="45" text-anchor="middle" font-size="10.5" font-weight="600" fill="#0b1e33">f_HR(t)</text>' +
-      '<path d="M216,35 L236,35 L236,22 L252,22" fill="none" stroke="#b8322c" stroke-width="1.2" marker-end="url(#ar-hr)"/>' +
-      '<path d="M216,47 L236,47 L236,60 L252,60" fill="none" stroke="#b8322c" stroke-width="1.2" marker-end="url(#ar-hr)"/>' +
-      '<rect x="254" y="10" width="56" height="24" fill="#fff" stroke="#b8322c" stroke-width="1.1"/>' +
-      '<text x="282" y="25" text-anchor="middle" font-size="10" font-weight="600" fill="#b8322c">ECG(t)</text>' +
-      '<rect x="254" y="48" width="56" height="24" fill="#fff" stroke="#b8322c" stroke-width="1.1"/>' +
-      '<text x="282" y="63" text-anchor="middle" font-size="10" font-weight="600" fill="#b8322c">PPG(t)</text>' +
-      '<text x="160" y="84" text-anchor="middle" font-size="9.5" fill="#586577">Shared beat train with QRS tilt, pulsus paradoxus &amp; dynamic PTT</text>' +
+  // Horizontal closed-loop topology overview with live feedback-arc illumination.
+  var SVG_TOPOLOGY =
+    '<svg class="arch-topo-svg" viewBox="0 0 980 128" role="img" aria-label="Five-layer forward cascade with CO2 chemoreflex, sympathetic vasoconstriction, and baroreflex feedback loops">' +
+      '<defs>' +
+        '<marker id="tp-ink" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,1 L7,4 L0,7 Z" fill="#475569"/></marker>' +
+        '<marker id="tp-co2" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,1 L7,4 L0,7 Z" fill="#6d4c9f"/></marker>' +
+        '<marker id="tp-hr" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,1 L7,4 L0,7 Z" fill="#b8322c"/></marker>' +
+        '<marker id="tp-muted" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,1 L7,4 L0,7 Z" fill="#94a3b8"/></marker>' +
+      '</defs>' +
+      '<g class="tp-node"><rect x="10" y="42" width="164" height="46" rx="3" fill="#fffdf7" stroke="#c98a18" stroke-width="1.5"/><text x="92" y="61" text-anchor="middle" font-size="11.5" font-weight="600" fill="#0b1e33">1. Neural drive</text><text x="92" y="77" text-anchor="middle" font-size="9.5" fill="#586577">P_mus(t), g(t), AR(1)</text></g>' +
+      '<line x1="174" y1="65" x2="206" y2="65" stroke="#475569" stroke-width="1.4" marker-end="url(#tp-ink)"/>' +
+      '<g class="tp-node"><rect x="208" y="42" width="164" height="46" rx="3" fill="#f0faf8" stroke="#007a70" stroke-width="1.5"/><text x="290" y="61" text-anchor="middle" font-size="11.5" font-weight="600" fill="#0b1e33">2. Lung &amp; chest wall</text><text x="290" y="77" text-anchor="middle" font-size="9.5" fill="#586577">2-unit RC, Q(t), V(t)</text></g>' +
+      '<line x1="372" y1="65" x2="404" y2="65" stroke="#475569" stroke-width="1.4" marker-end="url(#tp-ink)"/>' +
+      '<g class="tp-node"><rect x="406" y="42" width="164" height="46" rx="3" fill="#f8f5fc" stroke="#6d4c9f" stroke-width="1.5"/><text x="488" y="61" text-anchor="middle" font-size="11.5" font-weight="600" fill="#0b1e33">3. Gas &amp; BOLD</text><text x="488" y="77" text-anchor="middle" font-size="9.5" fill="#586577">PaCO\u2082, PaO\u2082/SpO\u2082, BOLD</text></g>' +
+      '<line x1="570" y1="65" x2="602" y2="65" stroke="#475569" stroke-width="1.4" marker-end="url(#tp-ink)"/>' +
+      '<g class="tp-node"><rect x="604" y="42" width="164" height="46" rx="3" fill="#fff5f5" stroke="#b8322c" stroke-width="1.5"/><text x="686" y="61" text-anchor="middle" font-size="11.5" font-weight="600" fill="#0b1e33">4. Autonomic &amp; BP</text><text x="686" y="77" text-anchor="middle" font-size="9.5" fill="#586577">RSA, MAP, tone, ECG/PPG</text></g>' +
+      '<line x1="768" y1="65" x2="800" y2="65" stroke="#475569" stroke-width="1.4" marker-end="url(#tp-ink)"/>' +
+      '<g class="tp-node"><rect x="802" y="42" width="168" height="46" rx="3" fill="#fff7f2" stroke="#c8501c" stroke-width="1.5"/><text x="886" y="61" text-anchor="middle" font-size="11.5" font-weight="600" fill="#0b1e33">5. Sensors &amp; inference</text><text x="886" y="77" text-anchor="middle" font-size="9.5" fill="#586577">Belt, Capno, B\u2080, Tier 2</text></g>' +
+      '<path id="tpArcChemo" d="M488,42 L488,16 L92,16 L92,40" fill="none" stroke="#94a3b8" stroke-width="1.4" stroke-dasharray="4,3" marker-end="url(#tp-muted)"/>' +
+      '<text id="tpLblChemo" x="290" y="12" text-anchor="middle" font-size="10" font-weight="600" fill="#64748b">CO\u2082 chemoreflex: PaCO\u2082(t \u2212 \u0394) \u2192 drive (off)</text>' +
+      '<path id="tpArcVasc" d="M518,88 L518,112 L650,112 L650,90" fill="none" stroke="#94a3b8" stroke-width="1.4" stroke-dasharray="4,3" marker-end="url(#tp-muted)"/>' +
+      '<text id="tpLblVasc" x="584" y="124" text-anchor="middle" font-size="9.5" font-weight="600" fill="#64748b">CO\u2082 vasoconstriction (off)</text>' +
+      '<path id="tpArcBaro" d="M732,88 L732,112 L790,112 L790,65 L770,65" fill="none" stroke="#94a3b8" stroke-width="1.4" stroke-dasharray="4,3" marker-end="url(#tp-muted)"/>' +
+      '<text id="tpLblBaro" x="760" y="124" text-anchor="middle" font-size="9.5" font-weight="600" fill="#64748b">Baroreflex MAP\u2194HR (off)</text>' +
     '</svg>';
 
   var OBS_MATRIX =
     '<div class="arch-obs">' +
-      '<div class="arch-obs-title">Sensor observability</div>' +
-      '<table><thead><tr><th>Sensor</th><th>P_mus</th><th>V / Q</th><th>PaCO\u2082</th><th>BOLD</th><th>HR</th><th>Artefact</th></tr></thead>' +
+      '<div class="arch-obs-title">Sensor observability &amp; HARP 0.6.0 tier</div>' +
+      '<table><thead><tr><th>Sensor</th><th>Tier</th><th>P_mus</th><th>V/Q</th><th>Gas</th><th>BP/HR</th><th>Trap</th></tr></thead>' +
       '<tbody>' +
-        '<tr><th>RIP / belt</th><td class="no">\u2014</td><td class="ok">\u2713</td><td class="no">\u2014</td><td class="no">\u2014</td><td class="no">\u2014</td><td class="ok">\u2713</td></tr>' +
-        '<tr><th>Capnograph</th><td class="no">\u2014</td><td class="part">~</td><td class="ok">\u2713</td><td class="no">\u2014</td><td class="no">\u2014</td><td class="ok">\u2713</td></tr>' +
-        '<tr><th>ECG</th><td class="no">\u2014</td><td class="part">~</td><td class="no">\u2014</td><td class="no">\u2014</td><td class="ok">\u2713</td><td class="ok">\u2713</td></tr>' +
-        '<tr><th>PPG</th><td class="part">~</td><td class="part">~</td><td class="no">\u2014</td><td class="no">\u2014</td><td class="ok">\u2713</td><td class="ok">\u2713</td></tr>' +
-        '<tr><th>MRI B\u2080</th><td class="no">\u2014</td><td class="ok">\u2713</td><td class="part">~</td><td class="ok">\u2713</td><td class="no">\u2014</td><td class="ok">\u2713</td></tr>' +
+        '<tr><th>Airway</th><td class="tier-w" title="waveform_checked">W</td><td class="no">\u2014</td><td class="ok">\u2713</td><td class="no">\u2014</td><td class="no">\u2014</td><td class="ok">\u2713</td></tr>' +
+        '<tr><th>RIP / belt</th><td class="tier-w" title="waveform_checked">W</td><td class="no">\u2014</td><td class="ok">\u2713</td><td class="no">\u2014</td><td class="no">\u2014</td><td class="ok">\u2713</td></tr>' +
+        '<tr><th>Capnograph</th><td class="tier-w" title="waveform_checked">W</td><td class="no">\u2014</td><td class="part">~</td><td class="ok">\u2713</td><td class="no">\u2014</td><td class="ok">\u2713</td></tr>' +
+        '<tr><th>SpO\u2082</th><td class="tier-w" title="waveform_checked (2.07 dB)">W</td><td class="no">\u2014</td><td class="no">\u2014</td><td class="ok">\u2713</td><td class="no">\u2014</td><td class="ok">\u2713</td></tr>' +
+        '<tr><th>Arterial BP</th><td class="tier-w" title="waveform_checked">W</td><td class="part">~</td><td class="part">~</td><td class="part">~</td><td class="ok">\u2713</td><td class="part">~</td></tr>' +
+        '<tr><th>ECG / PPG</th><td class="tier-w" title="waveform_checked">W</td><td class="part">~</td><td class="part">~</td><td class="part">~</td><td class="ok">\u2713</td><td class="ok">\u2713</td></tr>' +
+        '<tr><th>MRI B\u2080</th><td class="tier-w" title="waveform_checked">W</td><td class="no">\u2014</td><td class="ok">\u2713</td><td class="no">\u2014</td><td class="no">\u2014</td><td class="ok">\u2713</td></tr>' +
       '</tbody></table>' +
+      '<div class="arch-obs-key"><span><b>W</b> = waveform_checked in HARP</span><span>\u2713 direct \u00b7 ~ indirect</span></div>' +
     '</div>';
 
-  var active = false, paused = false, speed = 1, stream = null, gas = null;
+  var active = false, paused = false, speed = 1, stream = null;
   var liveClock = 0, lastTs = null, lastDraw = 0, dirty = true, ranges = {};
 
   function getLabParams() {
@@ -365,52 +222,115 @@
     return Object.assign({}, base, { fs: 50 });
   }
   function startStream() {
-    var p = getLabParams();
-    stream = new Live(p);
-    gas = new LiveGas(p.fs, 150);
-    liveClock = 115; stream.advanceTo(liveClock); gas.catchUp(stream);
-    lastTs = null; lastDraw = 0; dirty = true; ranges = {};
+    stream = new Live(getLabParams());
+    liveClock = 91; stream.advanceTo(liveClock);
+    lastTs = null; ranges = {}; dirty = true;
+  }
+  function pushParam(updates) {
+    if (root.PhrenicLab && root.PhrenicLab.setParams) root.PhrenicLab.setParams(updates);
+    if (stream) Object.assign(stream.p, updates);
+    syncLevers();
+    dirty = true;
   }
   function syncFromLab() {
     var p = getLabParams();
-    if (!stream || stream.seed !== p.seed) startStream(); else stream.p = p;
-    if ($("archPreset") && root.PhrenicLab) {
-      var m = root.PhrenicLab.meta();
-      $("archPreset").value = m.activePreset;
-      $("archLabBadge").textContent = "Synced to Lab: " + m.label;
-    }
-    updateParamPanels(p, null); dirty = true;
+    if (!stream || stream.seed !== p.seed) startStream();
+    else stream.p = p;
+    var meta = root.PhrenicLab ? root.PhrenicLab.meta() : { activePreset: "quiet_rest", label: "Lying at rest" };
+    var sel = $("archPreset");
+    if (sel) sel.value = C.isPreset(meta.activePreset) ? meta.activePreset : "custom";
+    var badge = $("archLabBadge");
+    if (badge) badge.textContent = "Synced to Lab: " + meta.label;
+    syncLevers();
+    updateParamPanels(p, null);
+    dirty = true;
   }
   function setText(id, val) { var el = $(id); if (el) el.textContent = val; }
 
-  function updateParamPanels(p, snap) {
-    setText("apRate", f1(p.rate_bpm, 1) + " /min");
-    setText("apVt", p.peak_pmus_cmh2o !== null && p.peak_pmus_cmh2o !== undefined ? f1(p.peak_pmus_cmh2o, 1) + " cmH\u2082O" : f1(p.vt_l, 2) + " L");
-    setText("apDuty", f1(p.duty_cycle, 2));
-    setText("apAr1", f1(p.ar1_phi || 0, 2));
-    setText("apR1", f1(p.resistance_cmh2o_s_l, 1) + " cmH\u2082O\u00b7s/L");
-    setText("apC", f1(p.compliance_l_cmh2o, 2) + " L/cmH\u2082O");
-    setText("apHet", f1(p.ventilation_heterogeneity || 0, 2));
-    setText("apRc", Math.round((p.rc_fraction || 0.4) * 100) + "% / " + f1(p.rc_ab_lag_s || 0, 2) + " s");
-    setText("apVd", f1(p.dead_space_l || 0.15, 2) + " L");
-    setText("apHr0", f1(p.heart_rate_bpm, 0) + " bpm");
-    setText("apRsa", f1(p.rsa_amp_bpm, 1) + " bpm");
-    setText("apMayer", f1(p.mayer_amp_bpm, 1) + " bpm");
-    setText("apQrs", Math.round((p.qrs_mod_depth || 0) * 100) + "%");
-    setText("apHp", f1(p.ac_highpass_hz, 3) + " Hz");
-    setText("apClip", p.belt_clip_quantile ? "top " + Math.round((1 - p.belt_clip_quantile) * 100) + "%" : "off");
-    setText("apTr", f1(p.mri_tr_s, 2) + " s (" + (p.mri_shots_per_tr || 8) + " shots)");
-    setText("apCapD", f1(p.capno_delay_s || 0, 1) + " s");
-    if (snap) {
-      setText("alPmus", f1(snap.pmus, 1) + " cmH\u2082O");
-      setText("alFlow", (snap.flow >= 0 ? "+" : "") + f1(snap.flow, 2) + " L/s");
-      setText("alVol", f1(snap.vol, 2) + " L");
-      setText("alPaco2", f1(snap.paco2, 1) + " mmHg");
-      setText("alBold", (snap.bold >= 0 ? "+" : "") + f1(snap.bold, 2) + "%");
-      setText("alHr", f1(snap.hr, 1) + " bpm");
-      setText("alClipNow", snap.clipped ? "CLIPPING" : "within rail");
-      var clEl = $("alClipNow"); if (clEl) clEl.classList.toggle("warn", !!snap.clipped);
+  function syncLevers() {
+    if (!stream) return;
+    var p = stream.p;
+    function setL(id, val, txt) {
+      var el = $(id); if (el) el.value = String(val);
+      setText(id + "V", txt);
     }
+    setL("alChemo", p.chemo_gain || 0, (p.chemo_gain || 0) === 0 ? "off" : f1(p.chemo_gain, 2) + " /mmHg");
+    setL("alAr1", p.ar1_phi || 0, f1(p.ar1_phi || 0, 2));
+    setL("alR1", p.resistance_cmh2o_s_l || 4, f1(p.resistance_cmh2o_s_l || 4, 1) + " cmH\u2082O\u00b7s/L");
+    setL("alHet", p.ventilation_heterogeneity || 0, f1(p.ventilation_heterogeneity || 0, 2));
+    setL("alVd", p.dead_space_l || 0.15, f1(p.dead_space_l || 0.15, 2) + " L");
+    setL("alChemoD", p.chemo_delay_s || 4, f1(p.chemo_delay_s || 4, 1) + " s");
+    setL("alBaro", p.baroreflex_gain_bpm_per_mmhg || 0, (p.baroreflex_gain_bpm_per_mmhg || 0) === 0 ? "off" : f1(p.baroreflex_gain_bpm_per_mmhg, 1) + " bpm/mmHg");
+    setL("alVasc", p.symp_vasoconstriction_gain || 0, (p.symp_vasoconstriction_gain || 0) === 0 ? "off" : f1(p.symp_vasoconstriction_gain, 2) + " /mmHg");
+    setL("alStiff", p.arterial_stiffness || 1, "\u00d7" + f1(p.arterial_stiffness || 1, 2));
+    var clipV = p.belt_clip_quantile === null || p.belt_clip_quantile === undefined ? 1 : p.belt_clip_quantile;
+    setL("alClip", clipV, clipV >= 0.999 ? "off" : "top " + Math.round((1 - clipV) * 100) + "%");
+    setL("alTr", p.mri_tr_s || 1.5, f1(p.mri_tr_s || 1.5, 2) + " s");
+    updateTopologyArcs(p);
+  }
+
+  function updateTopologyArcs(p) {
+    function styleArc(arcId, lblId, on, col, marker, txt) {
+      var a = $(arcId), l = $(lblId);
+      if (a) {
+        a.setAttribute("stroke", on ? col : "#94a3b8");
+        a.setAttribute("stroke-width", on ? "2.1" : "1.3");
+        a.setAttribute("stroke-dasharray", on ? "" : "4,3");
+        a.setAttribute("marker-end", "url(#" + (on ? marker : "tp-muted") + ")");
+      }
+      if (l) { l.setAttribute("fill", on ? col : "#64748b"); l.textContent = txt; }
+    }
+    var cg = p.chemo_gain || 0, vg = p.symp_vasoconstriction_gain || 0, bg = p.baroreflex_gain_bpm_per_mmhg || 0;
+    styleArc("tpArcChemo", "tpLblChemo", cg > 0, "#6d4c9f", "tp-co2",
+      cg > 0 ? "CO\u2082 chemoreflex ACTIVE (gain " + f1(cg, 2) + ", delay " + f1(p.chemo_delay_s || 4, 1) + " s)" : "CO\u2082 chemoreflex: PaCO\u2082(t \u2212 \u0394) \u2192 drive (off)");
+    styleArc("tpArcVasc", "tpLblVasc", vg > 0, "#6d4c9f", "tp-co2",
+      vg > 0 ? "CO\u2082 vasoconstriction ON (" + f1(vg, 2) + ")" : "CO\u2082 vasoconstriction (off)");
+    styleArc("tpArcBaro", "tpLblBaro", bg > 0, "#b8322c", "tp-hr",
+      bg > 0 ? "Baroreflex ON (" + f1(bg, 1) + " bpm/mmHg)" : "Baroreflex MAP\u2194HR (off)");
+  }
+
+  function updateParamPanels(p, snap) {
+    if (!snap) return;
+    setText("alPmus", f1(snap.pmus, 1) + " cmH\u2082O");
+    setText("alFlow", (snap.flow >= 0 ? "+" : "") + f1(snap.flow, 2) + " L/s");
+    setText("alVol", f1(snap.vol, 2) + " L");
+    setText("alPaco2", f1(snap.paco2, 1) + " mmHg");
+    setText("alSpo2", Math.round(snap.spo2) + "% (" + Math.round(snap.pao2) + " mmHg)");
+    setText("alBold", (snap.bold >= 0 ? "+" : "") + f1(snap.bold, 2) + "%");
+    setText("alHr", f1(snap.hr, 1) + " bpm");
+    setText("alMap", Math.round(snap.sbp) + "/" + Math.round(snap.dbp) + " (" + Math.round(snap.map) + ")");
+    setText("alTone", "+" + Math.round(snap.tone * 100) + "%");
+    setText("alClipNow", snap.clipped ? "CLIPPING" : "within rail");
+    var clEl = $("alClipNow"); if (clEl) clEl.classList.toggle("warn", !!snap.clipped);
+  }
+
+  function runExperiment(id) {
+    if (root.PhrenicLab && root.PhrenicLab.choosePreset) root.PhrenicLab.choosePreset(id === "narrow" ? "moderate_bronchoconstriction" : "quiet_rest");
+    var updates = { chemo_gain: 0, chemo_delay_s: 4.0, baroreflex_gain_bpm_per_mmhg: 0, symp_vasoconstriction_gain: 0, arterial_stiffness: 1.0, belt_clip_quantile: null, mri_tr_s: 1.5, rate_bpm: 14 };
+    var trig = null;
+    if (id === "chemo") { updates.chemo_gain = 0.09; updates.chemo_delay_s = 4.0; trig = "co2step"; }
+    else if (id === "narrow") { updates = { chemo_gain: 0, baroreflex_gain_bpm_per_mmhg: 0, symp_vasoconstriction_gain: 0 }; }
+    else if (id === "autonomic") { updates.baroreflex_gain_bpm_per_mmhg = 1.2; updates.symp_vasoconstriction_gain = 0.06; updates.arterial_stiffness = 1.25; trig = "co2step"; }
+    else if (id === "traps") { updates.belt_clip_quantile = 0.96; updates.mri_tr_s = 2.0; updates.rate_bpm = 22; trig = "hold"; }
+    pushParam(updates);
+    startStream();
+    if (trig) {
+      if (id === "traps") {
+        stream.trigger("sigh"); liveClock += 7; stream.advanceTo(liveClock);
+        stream.trigger("hold"); liveClock += 10; stream.advanceTo(liveClock);
+      } else {
+        stream.trigger(trig); liveClock += 12; stream.advanceTo(liveClock);
+      }
+    }
+    var host = $("wsArchitecture");
+    if (host) host.querySelectorAll("[data-aexp]").forEach(function (b) { b.setAttribute("aria-pressed", String(b.dataset.aexp === id)); });
+    if (paused) { paused = false; lastTs = null; $("archPause").textContent = "Pause"; }
+    dirty = true;
+  }
+
+  function lever(id, label, min, max, step) {
+    return '<div class="arch-lever"><div class="arch-lever-h"><label for="' + id + '">' + label + '</label><span id="' + id + 'V">\u2013</span></div>' +
+      '<input id="' + id + '" type="range" min="' + min + '" max="' + max + '" step="' + step + '"></div>';
   }
 
   function buildMarkup() {
@@ -419,71 +339,85 @@
     host.dataset.built = "1";
     host.innerHTML =
       '<div class="arch-head">' +
-        '<div class="arch-title"><h1>Model architecture</h1><p class="arch-sub">Live five-layer cascade fed directly from your Lab settings. Edit sliders in Lab or inject an event to watch it travel downstream.</p></div>' +
+        '<div class="arch-title"><h1>Mechanistic model architecture</h1><p class="arch-sub">Live five-layer closed-loop physiology from phrenic 0.6.0. Adjust any lever inline or run a mechanism demo to watch perturbations propagate and feed back.</p></div>' +
         '<div class="arch-controls">' +
           '<label class="arch-sel"><span>Preset</span><select id="archPreset">' + C.presetOptions() + '<option value="custom" disabled>Custom (from Lab)</option></select></label>' +
-          '<button type="button" class="btn sm" id="archEditLab">Edit in Lab \u2192</button>' +
+          '<button type="button" class="btn sm" id="archEditLab">Open in Lab \u2192</button>' +
           '<button type="button" class="btn sm" id="archPause">Pause</button>' +
           '<select id="archSpeed" aria-label="Playback speed"><option value="0.5">0.5\u00d7</option><option value="1" selected>1\u00d7</option><option value="2">2\u00d7</option></select>' +
         '</div>' +
       '</div>' +
       '<div class="arch-bar">' +
-        '<span class="arch-badge" id="archLabBadge">Synced to Lab</span>' +
+        '<div class="arch-exps" role="group" aria-label="Mechanism demos">' +
+          '<span class="arch-trig-lbl">Mechanism demo:</span>' +
+          '<button type="button" class="chip-btn" data-aexp="quiet" aria-pressed="true">Quiet rest</button>' +
+          '<button type="button" class="chip-btn" data-aexp="chemo">CO\u2082 chemoreflex</button>' +
+          '<button type="button" class="chip-btn" data-aexp="narrow">Airway narrowing</button>' +
+          '<button type="button" class="chip-btn" data-aexp="autonomic">Baroreflex + tone</button>' +
+          '<button type="button" class="chip-btn" data-aexp="traps">Belt &amp; MRI traps</button>' +
+        '</div>' +
         '<div class="arch-triggers" role="group" aria-label="Inject live event">' +
-          '<span class="arch-trig-lbl">Inject live event:</span>' +
+          '<span class="arch-trig-lbl">Inject:</span>' +
           '<button type="button" class="chip-btn" data-aev="sigh">Sigh</button>' +
           '<button type="button" class="chip-btn" data-aev="hold">6 s hold</button>' +
-          '<button type="button" class="chip-btn" data-aev="obstruct">Obstructive apnoea</button>' +
+          '<button type="button" class="chip-btn" data-aev="co2step">Inhaled CO\u2082</button>' +
+          '<button type="button" class="chip-btn" data-aev="obstruct">OSA</button>' +
           '<button type="button" class="chip-btn" data-aev="loose">Loose strap</button>' +
         '</div>' +
       '</div>' +
+      '<div class="arch-topo"><div class="arch-topo-inner">' + SVG_TOPOLOGY + '<div class="arch-topo-foot"><span class="arch-badge" id="archLabBadge">Synced to Lab</span><span>Solid return arcs light up whenever closed-loop feedback is active.</span></div></div></div>' +
       '<div class="arch-flow">' +
         '<section class="arch-layer tone-drive" aria-label="Layer 1: Neural drive and rhythm">' +
           '<div class="arch-spec">' +
-            '<div class="arch-lhead"><h2>1. Neural drive &amp; rhythm</h2><div class="arch-tags"><code class="arch-mod">drive.py</code><span class="arch-win tone-drive">90 s live</span></div></div>' +
-            '<div class="arch-eq"><div>P<sub>mus</sub>(t), &nbsp;g(t) \u2208 [0, 1]</div><div>T<sub>k</sub> = \u03bc + \u03c6<sub>t</sub>(T<sub>k\u22121</sub> \u2212 \u03bc) + \u03b5<sub>t</sub> &nbsp;\u00b7&nbsp; OU drift (\u03c4 = 50 s)</div></div>' +
-            '<dl class="arch-kv"><div><dt>Rate</dt><dd id="apRate">\u2013</dd></div><div><dt>Target Vt / P</dt><dd id="apVt">\u2013</dd></div><div><dt>Duty Ti/Ttot</dt><dd id="apDuty">\u2013</dd></div><div><dt>AR(1) \u03c6</dt><dd id="apAr1">\u2013</dd></div><div class="live-val full"><dt>Live P_mus</dt><dd id="alPmus">\u2013</dd></div></dl>' +
-            '<div class="arch-diag">' + SVG_DRIVE + '</div>' +
+            '<div class="arch-lhead"><h2>1. Neural drive &amp; chemoreflex</h2><div class="arch-tags"><code class="arch-mod">drive.py</code><span class="arch-win tone-drive">90 s live</span></div></div>' +
+            '<p class="arch-why">Generates inspiratory muscle pressure P_mus(t) with breath-to-breath persistence, slow drift, glottic closures, and optional closed-loop CO\u2082 drive rebound.</p>' +
+            '<div class="arch-eq"><div>P<sub>mus</sub>(t), &nbsp;g(t) \u2208 [0, 1]</div><div>scale \u221d exp(k<sub>ch</sub>\u00b7[PaCO<sub>2</sub>(t\u2212\u0394) \u2212 set])</div></div>' +
+            '<div class="arch-levers">' + lever("alChemo", "CO\u2082 chemoreflex gain", 0, 0.15, 0.01) + lever("alAr1", "Breath persistence AR(1) \u03c6", 0, 0.85, 0.05) + '</div>' +
+            '<dl class="arch-kv"><div class="live-val full"><dt>Live P_mus</dt><dd id="alPmus">\u2013</dd></div></dl>' +
           '</div>' +
           '<div class="arch-stage"><canvas id="archC1"></canvas></div>' +
         '</section>' +
-        '<div class="arch-arrow" aria-hidden="true"><i class="arr">\u2193</i><span>Phrenic pressure P<sub>mus</sub>(t) &amp; glottic gate g(t)</span></div>' +
+        '<div class="arch-arrow" aria-hidden="true"><i class="arr">\u2193</i><span>Phrenic effort P<sub>mus</sub>(t) &amp; glottic gate g(t) drive the lung units</span></div>' +
         '<section class="arch-layer tone-air" aria-label="Layer 2: Lung and chest-wall mechanics">' +
           '<div class="arch-spec">' +
             '<div class="arch-lhead"><h2>2. Lung &amp; chest-wall mechanics</h2><div class="arch-tags"><code class="arch-mod">mechanics.py</code><span class="arch-win tone-air">12 s live</span></div></div>' +
+            '<p class="arch-why">Solves nonlinear Rohrer-RC lung mechanics across fast and slow airway units, splitting total volume into ribcage and abdominal bands.</p>' +
             '<div class="arch-eq"><div>P<sub>mus</sub> = R<sub>eff</sub>(V, Q)\u00b7Q + R<sub>2</sub>|Q|Q + V/C</div><div>V<sub>rc</sub> + V<sub>ab</sub> = V<sub>fast</sub> + V<sub>slow</sub> = V</div></div>' +
-            '<dl class="arch-kv"><div><dt>Resistance R\u2081</dt><dd id="apR1">\u2013</dd></div><div><dt>Compliance C</dt><dd id="apC">\u2013</dd></div><div><dt>Heterogeneity</dt><dd id="apHet">\u2013</dd></div><div><dt>RC share / lag</dt><dd id="apRc">\u2013</dd></div><div class="live-val"><dt>Live airflow Q</dt><dd id="alFlow">\u2013</dd></div><div class="live-val"><dt>Live volume V</dt><dd id="alVol">\u2013</dd></div></dl>' +
-            '<div class="arch-diag">' + SVG_MECH + '</div>' +
+            '<div class="arch-levers">' + lever("alR1", "Airway resistance R\u2081", 2, 14, 0.2) + lever("alHet", "2-unit heterogeneity", 0, 0.8, 0.05) + '</div>' +
+            '<dl class="arch-kv"><div class="live-val"><dt>Live airflow Q</dt><dd id="alFlow">\u2013</dd></div><div class="live-val"><dt>Live volume V</dt><dd id="alVol">\u2013</dd></div></dl>' +
           '</div>' +
           '<div class="arch-stage arch-stage-b2"><div class="arch-cell"><canvas id="archC2Wave"></canvas></div><div class="arch-loops-pair"><div class="arch-cell"><canvas id="archC2FV"></canvas></div><div class="arch-cell"><canvas id="archC2KM"></canvas></div></div></div>' +
         '</section>' +
-        '<div class="arch-arrow" aria-hidden="true"><i class="arr">\u2193</i><span>Airflow Q(t), fresh alveolar ventilation &amp; lung volume V(t)</span></div>' +
-        '<section class="arch-layer tone-co2" aria-label="Layer 3: Two-pool CO2 and cortical BOLD">' +
+        '<div class="arch-arrow" aria-hidden="true"><i class="arr">\u2193</i><span>Fresh alveolar flow beyond dead space V<sub>D</sub> updates CO\u2082 and O\u2082 stores</span></div>' +
+        '<section class="arch-layer tone-co2" aria-label="Layer 3: Gas exchange, SpO2 and cortical BOLD">' +
           '<div class="arch-spec">' +
-            '<div class="arch-lhead"><h2>3. Two-pool CO\u2082 &amp; BOLD</h2><div class="arch-tags"><code class="arch-mod">gas.py</code><span class="arch-win tone-co2">90 s live</span></div></div>' +
-            '<div class="arch-eq"><div>V<sub>A</sub>\u00b7dP<sub>A</sub>/dt = P<sub>B</sub>[g<sub>b</sub>(P<sub>v</sub>\u2212P<sub>A</sub>) \u2212 Q\u0307<sub>f</sub>P<sub>A</sub>/P<sub>B</sub>]</div><div>BOLD(t) = CVR \u00b7 h<sub>2</sub>(\u03c4<sub>B</sub>) * \u0394PaCO<sub>2</sub>(t \u2212 \u0394)</div></div>' +
-            '<dl class="arch-kv"><div><dt>Dead space V_D</dt><dd id="apVd">\u2013</dd></div><div><dt>Pools (V_A / V_S)</dt><dd>2.8 / 18 L</dd></div><div class="live-val"><dt>Live PaCO\u2082</dt><dd id="alPaco2">\u2013</dd></div><div class="live-val"><dt>Live BOLD</dt><dd id="alBold">\u2013</dd></div></dl>' +
-            '<div class="arch-diag">' + SVG_GAS + '</div>' +
+            '<div class="arch-lhead"><h2>3. Gas exchange, SpO\u2082 &amp; BOLD</h2><div class="arch-tags"><code class="arch-mod">gas.py / cardiopulm.py</code><span class="arch-win tone-co2">90 s live</span></div></div>' +
+            '<p class="arch-why">Tracks two-pool alveolar/tissue CO\u2082 driving delayed cerebrovascular BOLD, alongside an alveolar O\u2082 store and 12 s delayed Severinghaus SpO\u2082.</p>' +
+            '<div class="arch-eq"><div>V<sub>A</sub>\u00b7dP<sub>A</sub>/dt = P<sub>B</sub>[g<sub>b</sub>(P<sub>v</sub>\u2212P<sub>A</sub>) \u2212 Q\u0307<sub>f</sub>(P<sub>A</sub>\u2212P<sub>in</sub>)/P<sub>B</sub>]</div><div>SpO<sub>2</sub> = Severinghaus(PaO<sub>2</sub>, \u0394 = 12 s)</div></div>' +
+            '<div class="arch-levers">' + lever("alVd", "Anatomical dead space V_D", 0.05, 0.30, 0.01) + lever("alChemoD", "Chemoreflex delay \u0394", 2, 14, 0.5) + '</div>' +
+            '<dl class="arch-kv"><div class="live-val"><dt>Live PaCO\u2082</dt><dd id="alPaco2">\u2013</dd></div><div class="live-val"><dt>Live BOLD</dt><dd id="alBold">\u2013</dd></div><div class="live-val full"><dt>Live SpO\u2082 (PaO\u2082)</dt><dd id="alSpo2">\u2013</dd></div></dl>' +
           '</div>' +
-          '<div class="arch-stage"><canvas id="archC3"></canvas></div>' +
+          '<div class="arch-stage arch-grid-b4"><div class="arch-cell"><canvas id="archC3Co2"></canvas></div><div class="arch-cell"><canvas id="archC3O2"></canvas></div></div>' +
         '</section>' +
-        '<div class="arch-arrow" aria-hidden="true"><i class="arr">\u2193</i><span>Lung volume V(t) &amp; intrathoracic effort modulate autonomic beat clock</span></div>' +
-        '<section class="arch-layer tone-heart" aria-label="Layer 4: Cardiorespiratory coupling">' +
+        '<div class="arch-arrow" aria-hidden="true"><i class="arr">\u2193</i><span>Volume V(t), effort P<sub>mus</sub>, and PaCO\u2082 couple into arterial pressure, vascular tone, and heart rate</span></div>' +
+        '<section class="arch-layer tone-heart" aria-label="Layer 4: Autonomic vascular loop and cardiac coupling">' +
           '<div class="arch-spec">' +
-            '<div class="arch-lhead"><h2>4. Cardiorespiratory coupling</h2><div class="arch-tags"><code class="arch-mod">sensors.py</code><span class="arch-win tone-heart">60 s + 5 s</span></div></div>' +
-            '<div class="arch-eq"><div>f<sub>HR</sub>(t) = f<sub>0</sub> + k<sub>RSA</sub>\u00b7V\u0303(t) + k<sub>M</sub>\u00b7m(0.1 Hz)</div><div>ECG: QRS tilt &nbsp;\u00b7&nbsp; PPG: pulsus paradoxus + PTT</div></div>' +
-            '<dl class="arch-kv"><div><dt>Baseline f\u2080</dt><dd id="apHr0">\u2013</dd></div><div><dt>RSA swing</dt><dd id="apRsa">\u2013</dd></div><div><dt>Mayer wave</dt><dd id="apMayer">\u2013</dd></div><div><dt>QRS tilt</dt><dd id="apQrs">\u2013</dd></div><div class="live-val full"><dt>Live HR</dt><dd id="alHr">\u2013</dd></div></dl>' +
-            '<div class="arch-diag">' + SVG_CARD + '</div>' +
+            '<div class="arch-lhead"><h2>4. Autonomic vascular &amp; cardiac</h2><div class="arch-tags"><code class="arch-mod">cardiopulm.py / sensors.py</code><span class="arch-win tone-heart">60 s + 5 s</span></div></div>' +
+            '<p class="arch-why">Combines RSA, broadband VLF/LF Mayer waves, CO\u2082 sympathetic vasoconstriction, and an arterial baroreflex loop sharing one beat clock across ECG, BP, and PPG.</p>' +
+            '<div class="arch-eq"><div>MAP = MAP<sub>0</sub>(1 + tone) + Windkessel(HR)</div><div>\u0394HR<sub>baro</sub> = \u2212G<sub>b</sub>\u00b7(MAP(t\u22121.75 s) \u2212 MAP<sub>0</sub>)</div></div>' +
+            '<div class="arch-levers">' + lever("alBaro", "Baroreflex gain (MAP \u2192 HR)", 0, 2.0, 0.1) + lever("alVasc", "CO\u2082 vasoconstriction", 0, 0.10, 0.01) + lever("alStiff", "Arterial stiffness", 0.6, 2.2, 0.05) + '</div>' +
+            '<dl class="arch-kv"><div class="live-val"><dt>Live HR</dt><dd id="alHr">\u2013</dd></div><div class="live-val"><dt>Vasc. tone</dt><dd id="alTone">\u2013</dd></div><div class="live-val full"><dt>Arterial BP (MAP)</dt><dd id="alMap">\u2013</dd></div></dl>' +
           '</div>' +
-          '<div class="arch-stage arch-grid-b4"><div class="arch-cell"><canvas id="archC4HR"></canvas></div><div class="arch-cell"><canvas id="archC4ECG"></canvas></div></div>' +
+          '<div class="arch-stage arch-grid-b4"><div class="arch-cell"><canvas id="archC4HR"></canvas></div><div class="arch-cell"><canvas id="archC4BP"></canvas></div></div>' +
         '</section>' +
-        '<div class="arch-arrow" aria-hidden="true"><i class="arr">\u2193</i><span>Shared physiological state x(t) \u2192 forward sensor operators H[x] &amp; inverse replay</span></div>' +
-        '<section class="arch-layer tone-alt" aria-label="Layer 5: Forward sensors and inverse replay">' +
+        '<div class="arch-arrow" aria-hidden="true"><i class="arr">\u2193</i><span>Shared physiological state x(t) \u2192 forward hardware operators H[x] &amp; Tier 2 hypothesis scoring</span></div>' +
+        '<section class="arch-layer tone-alt" aria-label="Layer 5: Forward sensors, traps and hypothesis testing">' +
           '<div class="arch-spec">' +
-            '<div class="arch-lhead"><h2>5. Forward sensors &amp; replay</h2><div class="arch-tags"><code class="arch-mod">sensors.py / replay.py</code><span class="arch-win tone-alt">Native fs</span></div></div>' +
-            '<div class="arch-eq"><div>y\u0302(t) = H[x(t)] + \u03b7(t) &nbsp;(forward hardware)</div><div>x\u0302(t), [p<sub>05</sub>, p<sub>95</sub>] &nbsp;(90% credible replay)</div></div>' +
-            '<dl class="arch-kv"><div><dt>AC high-pass</dt><dd id="apHp">\u2013</dd></div><div><dt>Belt clip</dt><dd id="apClip">\u2013</dd></div><div><dt>MRI TR</dt><dd id="apTr">\u2013</dd></div><div><dt>Capno delay</dt><dd id="apCapD">\u2013</dd></div><div class="live-val full"><dt>Belt status</dt><dd id="alClipNow">\u2013</dd></div></dl>' +
-            '<div class="arch-diag">' + OBS_MATRIX + '</div>' +
+            '<div class="arch-lhead"><h2>5. Forward sensors &amp; inference</h2><div class="arch-tags"><code class="arch-mod">sensors.py / hypotheses.py</code><span class="arch-win tone-alt">Native fs</span></div></div>' +
+            '<p class="arch-why">Each instrument distorts the same latent breath differently. Forward equations let Tier 2 scoring test competing physical explanations on ambiguous flat segments.</p>' +
+            '<div class="arch-levers">' + lever("alClip", "AC belt rail clip", 0.85, 1.0, 0.01) + lever("alTr", "MRI TR (volume spacing)", 0.6, 2.5, 0.05) + '</div>' +
+            '<dl class="arch-kv"><div class="live-val full"><dt>AC belt status</dt><dd id="alClipNow">\u2013</dd></div></dl>' +
+            OBS_MATRIX +
           '</div>' +
           '<div class="arch-stage arch-grid-b5"><div class="arch-cell"><canvas id="archC5a"></canvas></div><div class="arch-cell"><canvas id="archC5b"></canvas></div><div class="arch-cell"><canvas id="archC5c"></canvas></div><div class="arch-cell"><canvas id="archC5d"></canvas></div></div>' +
         '</section>' +
@@ -495,6 +429,9 @@
     $("archEditLab").addEventListener("click", function () { location.hash = "#mode=lab"; });
     $("archPause").addEventListener("click", function () { paused = !paused; lastTs = null; $("archPause").textContent = paused ? "Resume" : "Pause"; });
     $("archSpeed").addEventListener("change", function (e) { speed = Number(e.target.value) || 1; });
+    host.querySelectorAll("[data-aexp]").forEach(function (b) {
+      b.addEventListener("click", function () { runExperiment(b.dataset.aexp); });
+    });
     host.querySelectorAll("[data-aev]").forEach(function (b) {
       b.addEventListener("click", function () {
         if (!stream) return;
@@ -503,15 +440,40 @@
         dirty = true;
       });
     });
+
+    function bindLever(id, key, transform) {
+      var el = $(id);
+      if (!el) return;
+      el.addEventListener("input", function () {
+        var v = Number(el.value);
+        var u = {}; u[key] = transform ? transform(v) : v;
+        pushParam(u);
+      });
+    }
+    bindLever("alChemo", "chemo_gain");
+    bindLever("alAr1", "ar1_phi");
+    bindLever("alR1", "resistance_cmh2o_s_l");
+    bindLever("alHet", "ventilation_heterogeneity");
+    bindLever("alVd", "dead_space_l");
+    bindLever("alChemoD", "chemo_delay_s");
+    bindLever("alBaro", "baroreflex_gain_bpm_per_mmhg");
+    bindLever("alVasc", "symp_vasoconstriction_gain");
+    bindLever("alStiff", "arterial_stiffness");
+    bindLever("alClip", "belt_clip_quantile", function (v) { return v >= 0.999 ? null : v; });
+    bindLever("alTr", "mri_tr_s");
   }
 
   function drawAll() {
-    if (!active || !stream || !gas) return;
+    if (!active || !stream) return;
     var dur = 90, win = stream.window(dur, 0.02), fs = win.fs, p = win.params;
-    var iEnd = Math.max(0, Math.floor((stream.time() - 0.02) * fs)), iStart = Math.max(0, iEnd - win.n + 1);
-    var gWin = gas.slice(iStart, iEnd), card = cardiacSeries(win), off = win.labelOffset || 0;
+    var hr = cardiacSeries(win), off = win.labelOffset || 0;
     var lastK = Math.max(0, win.n - 1);
-    updateParamPanels(p, { pmus: win.pmus[lastK], flow: win.flow[lastK], vol: win.volume[lastK], paco2: gWin.paco2[lastK], bold: gWin.bold[lastK], hr: card.hr[lastK], clipped: win.clipped && win.clipped[lastK] });
+    updateParamPanels(p, {
+      pmus: win.pmus[lastK], flow: win.flow[lastK], vol: win.volume[lastK],
+      paco2: win.paco2[lastK], bold: win.boldSig[lastK], spo2: win.spo2[lastK], pao2: win.pao2[lastK],
+      hr: hr[lastK], sbp: win.bpSbp[lastK], dbp: win.bpDbp[lastK], map: win.bpMap[lastK],
+      tone: win.vascularTone[lastK], clipped: win.clipped && win.clipped[lastK]
+    });
 
     var envT = [], envV = [];
     (win.breaths || []).forEach(function (b) { envT.push(0.5 * (b.lo + b.hi) / fs); envV.push(b.pmus || 0); });
@@ -519,111 +481,175 @@
     (win.sighWindows || []).forEach(function (w) { spans1.push([w[0], w[1], T.alt[0], "Sigh"]); });
     (win.holdWindows || []).forEach(function (w) { spans1.push([w[0], w[1], T.ink, "Hold"]); });
     (win.obstructiveWindows || []).forEach(function (w) { spans1.push([w[0], w[1], T.alt[0], "OSA"]); });
+    (win.co2Windows || []).forEach(function (w) { spans1.push([w[0], w[1], T.co2[0], "CO\u2082"]); });
     drawChart($("archC1"), {
-      h: 260, t0: 0, t1: dur, labelOffset: off, includeZero: true, steadyKey: "b1",
-      title: "Rhythm & slow-wave phrenic drive (90 s live)", xLabel: "Time (s)", yLabel: "P_mus (cmH\u2082O)", leftColor: T.drive[0],
-      legend: [{ label: "P_mus(t)", color: T.drive[0] }, { label: "Breath peaks", color: T.alt[0], dash: [4, 3] }],
-      spans: spans1, series: [{ y: win.pmus, fs: fs, color: T.drive[0], width: 1.3 }, { t: envT, y: envV, color: T.alt[0], width: 1.5, dash: [4, 3] }]
+      h: 196, t0: 0, t1: dur, labelOffset: off, steadyKey: "c1", includeZero: true,
+      title: "Rhythm, slow drift & chemoreflex drive (90 s live)", xLabel: "Time (s)", yLabel: "P_mus (cmH\u2082O)", leftColor: T.drive[0],
+      spans: spans1,
+      series: [{ t: win.time, y: win.pmus, color: T.drive[0], width: 1.2 }, { t: envT, y: envV, color: T.ink, width: 1.5, dash: [4, 3] }],
+      legend: [{ color: T.drive[0], label: "P_mus(t)" }, { color: T.ink, label: "Breath peak envelope", dash: [4, 3] }]
     }, ranges);
 
     drawChart($("archC2Wave"), {
-      h: 170, t0: dur - 12, t1: dur, labelOffset: off, rightAxis: true, includeZero: true, steadyKey: "b2",
+      h: 162, t0: dur - 12, t1: dur, labelOffset: off, steadyKey: "c2w", rightAxis: true, includeZero: true,
       title: "Airflow Q(t) & phrenic effort P_mus(t) (12 s live)", xLabel: "Time (s)", yLabel: "Q (L/s)", yLabelR: "P_mus",
-      leftColor: T.air[0], rightColor: T.drive[0], legend: [{ label: "Airflow Q", color: T.air[0] }, { label: "P_mus", color: T.drive[0] }],
-      series: [{ y: win.flow, fs: fs, color: T.air[0], width: 1.65 }, { y: win.pmus, fs: fs, color: T.drive[0], width: 1.35, right: true }]
+      leftColor: T.air[0], rightColor: T.drive[0],
+      series: [{ t: win.time, y: win.flow, color: T.air[0], width: 1.7 }, { t: win.time, y: win.pmus, color: T.drive[0], width: 1.35, right: true }],
+      legend: [{ color: T.air[0], label: "Airflow Q(t)" }, { color: T.drive[0], label: "Effort P_mus(t)" }]
     }, ranges);
-    var done = win.breaths.slice(-4), curLo = done.length ? done[done.length - 1].hi : Math.max(0, win.n - 5 * fs);
+    var done = (win.breaths || []).filter(function (b) { return b.hi > b.lo + 4; }).slice(-6);
     function makeLoopSegs(xs, ys, col) {
-      var segs = done.map(function (b) { return { xs: xs, ys: ys, lo: b.lo, hi: b.hi, color: col, alpha: b.sigh ? 0.55 : 0.28, width: 1.1, dash: b.sigh ? [4, 3] : null }; });
-      if (win.n - 1 > curLo) segs.push({ xs: xs, ys: ys, lo: curLo, hi: win.n - 1, color: col, alpha: 1, width: 1.85, dot: true });
+      var segs = done.map(function (b) { return { xs: xs, ys: ys, lo: b.lo, hi: b.hi, color: col, alpha: b.sigh ? 0.55 : 0.28, width: 1.1 }; });
+      if (done.length) { var last = done[done.length - 1]; segs.push({ xs: xs, ys: ys, lo: last.lo, hi: last.hi, color: col, alpha: 1, width: 2.0 }); }
       return segs;
     }
-    var fvCv = $("archC2FV"), kmCv = $("archC2KM");
-    if (fvCv) { PL.loop(fvCv, { height: 192, segments: makeLoopSegs(win.volume, win.flow, T.air[0]), xLabel: "Volume above rest (L)", yLabel: "Flow (L/s)", xFromZero: true, steady: [ranges, "fv"] }); var cFv = fvCv.getContext("2d"); cFv.save(); cFv.scale(root.devicePixelRatio || 1, root.devicePixelRatio || 1); cFv.font = "600 11.5px " + T.sans; cFv.fillStyle = T.ink; cFv.fillText("Flow\u2013Volume loop", 52, 15); cFv.restore(); }
-    if (kmCv) { PL.loop(kmCv, { height: 192, segments: makeLoopSegs(win.ab, win.rc, T.belt[0]), xLabel: "Abdomen band (L)", yLabel: "Chest band (L)", steady: [ranges, "km"] }); var cKm = kmCv.getContext("2d"); cKm.save(); cKm.scale(root.devicePixelRatio || 1, root.devicePixelRatio || 1); cKm.font = "600 11.5px " + T.sans; cKm.fillStyle = T.ink; cKm.fillText("Konno\u2013Mead loop", 52, 15); cKm.restore(); }
+    PL.loop($("archC2FV"), { height: 156, segments: makeLoopSegs(win.volume, win.flow, T.air[0]), xLabel: "Volume (L)", yLabel: "Flow (L/s)", xFromZero: true, zeroY: true, steady: [ranges, "a2fv_"] });
+    PL.loop($("archC2KM"), { height: 156, segments: makeLoopSegs(win.ab, win.rc, T.belt[0]), xLabel: "Abdomen (L)", yLabel: "Ribcage (L)", xFromZero: true, yFromZero: true, steady: [ranges, "a2km_"] });
 
-    drawChart($("archC3"), {
-      h: 260, t0: 0, t1: dur, labelOffset: off, rightAxis: true, steadyKey: "b3",
-      title: "Arterial PaCO\u2082 & delayed cortical BOLD (90 s live)", xLabel: "Time (s)",
-      yLabel: "PaCO\u2082 (mmHg)", yLabelR: "BOLD (\u0394%)", leftColor: T.co2[0], rightColor: "#8b6cc1",
-      legend: [{ label: "PaCO\u2082 (arterial)", color: T.co2[0] }, { label: "Cortical BOLD", color: T.co2[0], dash: [5, 3] }],
-      spans: spans1, series: [{ y: gWin.paco2, fs: fs, color: T.co2[0], width: 1.7 }, { y: gWin.bold, fs: fs, color: T.co2[0], width: 1.5, dash: [5, 3], right: true }]
+    drawChart($("archC3Co2"), {
+      h: 196, t0: 0, t1: dur, labelOffset: off, steadyKey: "c3co2", rightAxis: true,
+      title: "(a) Arterial PaCO\u2082 & delayed cortical BOLD (90 s)", xLabel: "Time (s)",
+      yLabel: "PaCO\u2082 (mmHg)", yLabelR: "BOLD (%)", leftColor: T.co2[0], rightColor: T.air[0], spans: spans1,
+      series: [{ t: win.time, y: win.paco2, color: T.co2[0], width: 1.7 }, { t: win.time, y: win.boldSig, color: T.air[0], width: 1.6, dash: [4, 2], right: true }],
+      legend: [{ color: T.co2[0], label: "PaCO\u2082 (mmHg)" }, { color: T.air[0], label: "BOLD (%)", dash: [4, 2] }]
+    }, ranges);
+    drawChart($("archC3O2"), {
+      h: 196, t0: 0, t1: dur, labelOffset: off, steadyKey: "c3o2", rightAxis: true, yLim: [88, 100.5],
+      title: "(b) Delayed SpO\u2082 (12 s lag) & PaO\u2082", xLabel: "Time (s)",
+      yLabel: "SpO\u2082 (%)", yLabelR: "PaO\u2082", leftColor: T.belt[0], rightColor: T.muted, spans: spans1,
+      series: [
+        { t: win.time, y: win.spo2True, color: T.belt[0], width: 1.7 },
+        { t: win.time, y: win.spo2, color: T.belt[0], width: 1.1, dash: [2, 2], alpha: 0.7 },
+        { t: win.time, y: win.pao2, color: T.muted, width: 1.2, right: true }
+      ],
+      legend: [{ color: T.belt[0], label: "SpO\u2082 (%)" }, { color: T.muted, label: "PaO\u2082 (mmHg)" }]
     }, ranges);
 
     drawChart($("archC4HR"), {
-      h: 215, t0: dur - 60, t1: dur, labelOffset: off, rightAxis: true, steadyKey: "b4hr",
-      title: "Heart rate & PPG envelope (60 s live)", xLabel: "Time (s)",
-      yLabel: "HR (bpm)", yLabelR: "PPG amp", leftColor: T.heart[0], rightColor: "#d96b66",
-      legend: [{ label: "HR (bpm)", color: T.heart[0] }, { label: "PPG envelope", color: T.heart[0], dash: [4, 3] }],
-      series: [{ y: card.hr, fs: fs, color: T.heart[0], width: 1.6 }, { y: card.pwa, fs: fs, color: T.heart[0], width: 1.35, dash: [4, 3], right: true }]
+      h: 196, t0: dur - 60, t1: dur, labelOffset: off, steadyKey: "c4hr", rightAxis: true,
+      title: "(a) Heart rate & Mean Arterial Pressure (60 s)", xLabel: "Time (s)",
+      yLabel: "HR (bpm)", yLabelR: "MAP (mmHg)", leftColor: T.heart[0], rightColor: T.belt[0], spans: spans1,
+      series: [{ t: win.time, y: hr, color: T.heart[0], width: 1.6 }, { t: win.time, y: win.bpMap, color: T.belt[0], width: 1.5, dash: [4, 2], right: true }],
+      legend: [{ color: T.heart[0], label: "HR (bpm)" }, { color: T.belt[0], label: "MAP (mmHg)", dash: [4, 2] }]
     }, ranges);
-    drawChart($("archC4ECG"), {
-      h: 215, t0: dur - 5, t1: dur, labelOffset: off, padL: 36, steadyKey: "b4ecg",
-      title: "ECG QRS detail (5 s live)", xLabel: "Time (s)", yLabel: "ECG", leftColor: T.heart[0],
-      series: [{ t: win.ecgTime, y: win.ecg, color: T.heart[0], width: 1.25, noDecimate: true }]
+    drawChart($("archC4BP"), {
+      h: 196, t0: dur - 5, t1: dur, labelOffset: off, steadyKey: "c4bp", rightAxis: true,
+      title: "(b) Beat-level Arterial BP & Finger PPG (5 s)", xLabel: "Time (s)",
+      yLabel: "BP (mmHg)", yLabelR: "PPG (a.u.)", leftColor: T.heart[0], rightColor: T.air[0],
+      series: [{ t: win.time, y: win.bp, color: T.heart[0], width: 1.5 }, { t: win.time, y: win.ppg, color: T.air[0], width: 1.4, right: true }],
+      legend: [{ color: T.heart[0], label: "BP (mmHg)" }, { color: T.air[0], label: "PPG" }]
     }, ranges);
 
-    var t5a0 = dur - 18, t5a1 = dur, i5a = Math.round(t5a0 * fs);
-    var vNorm = new Float64Array(win.n), bNorm = new Float64Array(win.n), vHi = 0.01, bMid = 0, bHi = 0.01, cnt = Math.max(1, win.n - i5a), i;
-    for (i = i5a; i < win.n; i++) { if (win.volume[i] > vHi) vHi = win.volume[i]; bMid += win.belt[i]; }
-    bMid /= cnt;
-    for (i = i5a; i < win.n; i++) { var d = Math.abs(win.belt[i] - bMid); if (d > bHi) bHi = d; }
-    for (i = 0; i < win.n; i++) { vNorm[i] = win.volume[i] / vHi; bNorm[i] = 0.5 + 0.5 * (win.belt[i] - bMid) / bHi; }
-    var clipSpans = [];
-    if (win.clipped) {
-      var inC = false, cs = 0;
-      for (i = i5a; i < win.n; i++) { if (win.clipped[i] && !inC) { inC = true; cs = i / fs; } else if (!win.clipped[i] && inC) { inC = false; clipSpans.push([cs, i / fs, T.alt[0], "Clipped"]); } }
-      if (inC) clipSpans.push([cs, (win.n - 1) / fs, T.alt[0], "Clipped"]);
+    var t5a = dur - 24;
+    var bNorm = new Float64Array(win.n), vNorm = new Float64Array(win.n);
+    var bMin = Infinity, bMax = -Infinity, vMin = Infinity, vMax = -Infinity, i;
+    for (i = Math.floor(t5a * fs); i < win.n; i++) {
+      if (win.belt[i] < bMin) bMin = win.belt[i]; if (win.belt[i] > bMax) bMax = win.belt[i];
+      if (win.volume[i] < vMin) vMin = win.volume[i]; if (win.volume[i] > vMax) vMax = win.volume[i];
+    }
+    var bR = Math.max(1e-4, bMax - bMin), vR = Math.max(1e-4, vMax - vMin);
+    for (i = 0; i < win.n; i++) { bNorm[i] = (win.belt[i] - bMin) / bR; vNorm[i] = (win.volume[i] - vMin) / vR; }
+    var clipSpans = [], cStart = -1;
+    for (i = 0; i <= win.n; i++) {
+      var cl = i < win.n && win.clipped && win.clipped[i];
+      if (cl && cStart < 0) cStart = i;
+      if (!cl && cStart >= 0) { clipSpans.push([cStart / fs, i / fs, T.alt[0], "Clip"]); cStart = -1; }
     }
     (win.looseWindows || []).forEach(function (w) { clipSpans.push([w[0], w[1], T.alt[0], "Loose"]); });
+    (win.holdWindows || []).forEach(function (w) { clipSpans.push([w[0], w[1], T.ink, "Hold"]); });
     drawChart($("archC5a"), {
-      h: 180, t0: t5a0, t1: t5a1, labelOffset: off, padL: 36, steadyKey: "b5a",
+      h: 162, t0: t5a, t1: dur, labelOffset: off, steadyKey: "c5a",
       title: "(a) AC scanner belt vs true volume", xLabel: "Time (s)", yLabel: "Norm.",
-      legend: [{ label: "True V", color: T.ink }, { label: "AC belt", color: T.belt[0] }], spans: clipSpans,
-      series: [{ y: vNorm, fs: fs, color: T.ink, width: 1.2 }, { y: bNorm, fs: fs, color: T.belt[0], width: 1.6 }]
+      leftColor: T.belt[0], spans: clipSpans, yLim: [-0.08, 1.12],
+      series: [{ t: win.time, y: vNorm, color: "#94a3b8", width: 1.2, dash: [3, 2] }, { t: win.time, y: bNorm, color: T.belt[0], width: 1.6 }],
+      legend: [{ color: T.belt[0], label: "AC belt" }, { color: "#94a3b8", label: "True V(t)", dash: [3, 2] }]
     }, ranges);
     drawChart($("archC5b"), {
-      h: 180, t0: t5a0, t1: t5a1, labelOffset: off, padL: 38, includeZero: true, steadyKey: "b5b",
-      title: "(b) CO\u2082 capnogram (Phase III)", xLabel: "Time (s)", yLabel: "mmHg", leftColor: T.co2[0],
-      series: [{ y: win.capno, fs: fs, color: T.co2[0], width: 1.6 }]
+      h: 162, t0: dur - 18, t1: dur, labelOffset: off, steadyKey: "c5b", includeZero: true,
+      title: "(b) Dynamic CO\u2082 capnogram (tracks PaCO\u2082)", xLabel: "Time (s)", yLabel: "mmHg", leftColor: T.co2[0],
+      series: [{ t: win.time, y: win.capno, color: T.co2[0], width: 1.6 }],
+      legend: [{ color: T.co2[0], label: "Capnogram" }]
     }, ranges);
+    var nyqBpm = 30 / Math.max(0.1, p.mri_tr_s || 1.5);
+    var aliased = (p.rate_bpm || 14) > nyqBpm;
     drawChart($("archC5c"), {
-      h: 180, t0: dur - 24, t1: dur, labelOffset: off, padL: 38, steadyKey: "b5c",
-      title: "(c) MRI B\u2080 shift (TR = " + f1(p.mri_tr_s, 2) + " s)", xLabel: "Time (s)", yLabel: "PE (mm)", leftColor: T.air[0],
-      legend: [{ label: "Sub-TR", color: T.air[0] }, { label: "Volume TR", color: T.alt[0], dots: true }],
-      series: [{ t: win.mriSubTime, y: win.mriSub, color: T.air[0], width: 1.4 }, { t: win.mriVolTime, y: win.mriVol, color: T.alt[0], dots: true }]
+      h: 162, t0: dur - 24, t1: dur, labelOffset: off, steadyKey: "c5c",
+      title: "(c) MRI \u0394B\u2080 (TR = " + f1(p.mri_tr_s, 2) + " s)", xLabel: "Time (s)", yLabel: "PE (mm)", leftColor: T.air[0],
+      badge: { text: aliased ? "ALIASED (> " + f1(nyqBpm, 0) + " /min)" : "Nyquist OK (" + f1(nyqBpm, 0) + " /min)",
+        color: aliased ? T.alt[0] : T.air[0], bg: aliased ? "rgba(200,80,28,0.12)" : "rgba(0,122,112,0.10)" },
+      series: [
+        { t: win.mriSubTime, y: win.mriSub, color: T.air[0], width: 1.4 },
+        { t: win.mriVolTime, y: win.mriVol, color: T.alt[0], width: 1.2, dash: [3, 2] },
+        { t: win.mriVolTime, y: win.mriVol, color: T.alt[0], dots: true, r: 3.1 }
+      ],
+      legend: [{ color: T.air[0], label: "Sub-TR" }, { color: T.alt[0], label: "Volume TR", dots: true }]
     }, ranges);
-    var rep = liveReplayBand(win, dur - 20, dur);
-    drawChart($("archC5d"), {
-      h: 180, t0: dur - 20, t1: dur, labelOffset: off, padL: 38, includeZero: true, steadyKey: "b5d",
-      title: "(d) Inverse replay (90% credible band)", xLabel: "Time (s)", yLabel: "V (L)",
-      legend: [{ label: "True V", color: T.ink }, { label: "90% band", color: T.alt[0], band: true }],
-      band: { t: rep.t, lo: rep.p05, hi: rep.p95, color: T.alt[0] },
-      series: [{ t: rep.t, y: rep.med, color: T.alt[0], width: 1.4 }, { t: rep.t, y: rep.truth, color: T.ink, width: 1.2 }]
-    }, ranges);
+
+    var flatEv = null, evKind = null;
+    if (win.holdWindows && win.holdWindows.length) { flatEv = win.holdWindows[win.holdWindows.length - 1]; evKind = "hold"; }
+    if (win.looseWindows && win.looseWindows.length) {
+      var lw = win.looseWindows[win.looseWindows.length - 1];
+      if (!flatEv || lw[0] > flatEv[0]) { flatEv = lw; evKind = "loose"; }
+    }
+    var segT, segY, hypTitle, badgeObj;
+    if (flatEv && flatEv[1] - flatEv[0] >= 1.0) {
+      var i0 = clamp(Math.floor(flatEv[0] * fs), 0, win.n - 2), i1 = clamp(Math.ceil(flatEv[1] * fs), i0 + 6, win.n - 1);
+      segY = win.belt.subarray(i0, i1 + 1);
+      segT = new Float64Array(segY.length);
+      for (i = 0; i < segY.length; i++) segT[i] = i / fs;
+      var sc = I.scoreAcFlatHypotheses(segY, fs, p.ac_highpass_hz || 0.05);
+      var wName = sc.winner === "peak_hold" ? "Peak hold" : sc.winner === "trough_hold" ? "Trough hold" : "Loose strap";
+      var pWin = Math.round(sc.posterior[sc.winner] * 100);
+      hypTitle = "(d) Tier 2 AC-belt test (" + (evKind === "hold" ? "live hold" : "live loose strap") + ")";
+      badgeObj = { text: wName + " (" + pWin + "%)", color: sc.winner === "loose_strap" ? T.alt[0] : T.air[0], bg: sc.winner === "loose_strap" ? "rgba(200,80,28,0.12)" : "rgba(0,122,112,0.12)" };
+      drawChart($("archC5d"), {
+        h: 162, t0: 0, t1: segT[segT.length - 1], title: hypTitle, xLabel: "Seconds into flat segment", yLabel: "AC belt",
+        leftColor: T.belt[0], badge: badgeObj,
+        series: [
+          { t: segT, y: segY, color: T.ink, width: 2.0 },
+          { t: segT, y: sc.peakPred, color: T.air[0], width: 1.3, dash: [4, 2] },
+          { t: segT, y: sc.constPred, color: T.alt[0], width: 1.3, dash: [2, 2] }
+        ],
+        legend: [{ color: T.ink, label: "Observed" }, { color: T.air[0], label: "Hold decay", dash: [4, 2] }, { color: T.alt[0], label: "Loose freeze", dash: [2, 2] }]
+      });
+    } else {
+      var nRef = 60, tauRef = 1 / (2 * Math.PI * Math.max(0.005, p.ac_highpass_hz || 0.05));
+      segT = new Float64Array(nRef);
+      var holdC = new Float64Array(nRef), looseC = new Float64Array(nRef);
+      for (i = 0; i < nRef; i++) { segT[i] = i * 0.1; holdC[i] = Math.exp(-segT[i] / tauRef); looseC[i] = 1.0; }
+      drawChart($("archC5d"), {
+        h: 162, t0: 0, t1: 6, yLim: [-0.08, 1.18],
+        title: "(d) Tier 2 AC-belt model (inject Hold or Loose)", xLabel: "Flat duration (s)", yLabel: "Norm. belt",
+        leftColor: T.belt[0],
+        badge: { text: "\u03c4 = " + f1(tauRef, 1) + " s (HP " + f1(p.ac_highpass_hz || 0.05, 2) + " Hz)", color: T.muted, bg: "rgba(11,30,51,0.06)" },
+        series: [
+          { t: segT, y: holdC, color: T.air[0], width: 1.8 },
+          { t: segT, y: looseC, color: T.alt[0], width: 1.6, dash: [4, 3] }
+        ],
+        legend: [{ color: T.air[0], label: "True hold (exp decay)" }, { color: T.alt[0], label: "Loose strap (flat)", dash: [4, 3] }]
+      });
+    }
   }
 
   function frame(ts) {
-    if (!active || !stream || !gas) return;
-    var dt = lastTs === null ? 0 : Math.min(0.1, (ts - lastTs) / 1000);
-    lastTs = ts;
-    if (!paused) { liveClock += dt * speed; stream.advanceTo(liveClock); gas.catchUp(stream); dirty = true; }
-    if (dirty && (ts - lastDraw >= 55 || lastDraw === 0)) { dirty = false; lastDraw = ts; drawAll(); }
+    if (!active) return;
+    if (!paused && stream) {
+      if (lastTs !== null) { liveClock += Math.min(0.1, (ts - lastTs) / 1000) * speed; stream.advanceTo(liveClock); dirty = true; }
+      lastTs = ts;
+    }
+    if (dirty && ts - lastDraw >= 32) { dirty = false; lastDraw = ts; drawAll(); }
   }
 
   App.register("architecture", {
     title: "Architecture",
     activate: function (params) {
-      buildMarkup(); active = true;
-      if (params.preset && C.isPreset(params.preset) && root.PhrenicLab) root.PhrenicLab.choosePreset(params.preset);
-      syncFromLab(); drawAll();
+      active = true; buildMarkup(); syncFromLab();
+      if (params && params.exp) runExperiment(params.exp);
+      dirty = true; drawAll();
     },
     deactivate: function () { active = false; lastTs = null; },
     frame: frame,
     resize: function () { ranges = {}; dirty = true; drawAll(); },
-    hash: function () {
-      var m = root.PhrenicLab ? root.PhrenicLab.meta() : null;
-      return m && m.activePreset && m.activePreset !== "quiet_rest" && m.activePreset !== "custom" ? { preset: m.activePreset } : {};
-    }
+    hash: function () { return {}; }
   });
 })(window);

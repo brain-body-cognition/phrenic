@@ -13,17 +13,21 @@
     view: "live", disp: "standard", rtab: "loops", paused: false, mode: "simple", names: "plain", model: "mechanics", preset: "quiet_rest", activePreset: "quiet_rest", problem: "",
     asthma: false, narrowing: 0, narrowingPos: 0, effort_mode: "vt", peak_pmus_cmh2o: 6,
     duration_s: 30, fs: 100, seed: 1,
-    rate_bpm: 14, rate_sd_bpm: 1, duty_cycle: 0.4, inh_pause_s: 0.15, exp_pause_s: 0.4, vt_l: 0.5, vt_cv: 0.08,
+    rate_bpm: 14, rate_sd_bpm: 2.0, duty_cycle: 0.4, inh_pause_s: 0.15, exp_pause_s: 0.4, vt_l: 0.5, vt_cv: 0.12,
     sighs: [6.6], holds: [], swallows: [], looses: [], obstructions: [], tool: "sigh",
     sigh_scale: 2.2, hold_len: 6, hold_phase: "peak",
     ac_highpass_hz: 0.05, belt_clip: 1, noise_level: 0.01,
     capno_delay_s: 2.0, dead_space_l: 0.15, thermistor_tau_s: 0.70,
+    etco2_mmhg: 38.0, chemo_gain: 0.0, chemo_delay_s: 4.0, chemo_tau_s: 18.0, metabolic_scale: 1.0,
     speed: 1, span: 30, viewStart: 0,
     mri_tr_s: 1.5, mri_shots_per_tr: 8, mri_pe_scale_mm_per_l: 1.2, mri_polarity: 1,
-    heart_rate_bpm: 68, rsa_amp_bpm: 6, mayer_amp_bpm: 2.5, qrs_mod_depth: 0.2,
+    heart_rate_bpm: 68, rsa_amp_bpm: 3.0, mayer_amp_bpm: 2.5, qrs_mod_depth: 0.2,
+    ppg_pwa_scale: 1.0, arterial_stiffness: 1.0, baroreflex_gain_bpm_per_mmhg: 0.0, symp_vasoconstriction_gain: 0.0,
+    bp_sbp_mmhg: 119.0, bp_dbp_mmhg: 61.0, bp_mayer_mmhg: 0.67, bp_resp_dip_mmhg: 3.3,
+    spo2_baseline_pct: 97.0, spo2_delay_s: 12.0,
     overlay: true, ciBands: false, pin: null, hoverPin: null,
-    order: ["flow", "bands", "belt", "capno", "ecg", "effort", "mri", "pressure", "therm", "bandsum", "ppg", "imped", "megAp", "megPitch", "bold"],
-    shown: { flow: true, bands: true, belt: true, capno: true, ecg: true, effort: false, mri: false, pressure: false, therm: false, bandsum: false,
+    order: ["flow", "bands", "belt", "capno", "ecg", "bp", "spo2", "effort", "mri", "pressure", "therm", "bandsum", "ppg", "imped", "megAp", "megPitch", "bold"],
+    shown: { flow: true, bands: true, belt: true, capno: true, ecg: true, bp: false, spo2: false, effort: false, mri: false, pressure: false, therm: false, bandsum: false,
       ppg: false, imped: false, megAp: false, megPitch: false, bold: false }
   }, S.PRESETS.quiet_rest);
 
@@ -36,9 +40,9 @@
   var PINS = [
     { id: "air", label: "Trachea", tone: "air", at: "trachea", side: "right", dy: -12, strips: ["flow", "pressure", "therm", "capno"] },
     { id: "phrenic", label: "Phrenic nerve", sub: "drive", tone: "drive", at: "phrenicR", side: "left", dy: -24, strips: ["effort"] },
-    { id: "heart", label: "Heart", tone: "heart", at: "heart", side: "right", dy: 22, strips: ["ecg", "ppg"] },
+    { id: "heart", label: "Heart", tone: "heart", at: "heart", side: "right", dy: 22, strips: ["ecg", "ppg", "bp"] },
     { id: "chest", label: "Chest wall", tone: "belt", at: "chest", side: "left", strips: ["bands", "bandsum", "belt", "imped", "mri", "megAp", "megPitch"] },
-    { id: "lung", label: "Lung / CO₂", tone: "co2", at: "bronchi_l", side: "right", strips: ["bold"] }
+    { id: "lung", label: "Lung / CO₂", tone: "co2", at: "bronchi_l", side: "right", strips: ["bold", "spo2"] }
   ];
   var pinSignature = "";
   function syncPins(force) {
@@ -219,7 +223,7 @@
   // what a click on the recordings places.
   // ------------------------------------------------------------------
   function holdText() { return state.hold_len + " s breath hold"; }
-  var TOOLS = [["sigh", "Sigh"], ["hold", "Breath hold"], ["swallow", "Swallow"], ["obstruct", "Obstructive apnoea"], ["loose", "Loose strap"]];
+  var TOOLS = [["sigh", "Sigh"], ["hold", "Breath hold"], ["co2step", "Inhaled CO₂"], ["swallow", "Swallow"], ["obstruct", "Obstructive apnoea"], ["loose", "Loose strap"]];
 
   function renderEvents() {
     var box = $("events");
@@ -345,6 +349,11 @@
       sigh_scale: s.sigh_scale, ac_highpass_hz: s.ac_highpass_hz, belt_clip_quantile: s.belt_clip >= 0.999 ? null : s.belt_clip,
       mri_tr_s: s.mri_tr_s, mri_shots_per_tr: s.mri_shots_per_tr, mri_pe_scale_mm_per_l: s.mri_pe_scale_mm_per_l, mri_polarity: s.mri_polarity,
       heart_rate_bpm: s.heart_rate_bpm, rsa_amp_bpm: s.rsa_amp_bpm, mayer_amp_bpm: s.mayer_amp_bpm, qrs_mod_depth: s.qrs_mod_depth,
+      ppg_pwa_scale: s.ppg_pwa_scale, arterial_stiffness: s.arterial_stiffness,
+      baroreflex_gain_bpm_per_mmhg: s.baroreflex_gain_bpm_per_mmhg, symp_vasoconstriction_gain: s.symp_vasoconstriction_gain,
+      etco2_mmhg: s.etco2_mmhg, chemo_gain: s.chemo_gain, chemo_delay_s: s.chemo_delay_s, chemo_tau_s: s.chemo_tau_s,
+      bp_sbp_mmhg: s.bp_sbp_mmhg, bp_dbp_mmhg: s.bp_dbp_mmhg, bp_mayer_mmhg: s.bp_mayer_mmhg, bp_resp_dip_mmhg: s.bp_resp_dip_mmhg,
+      spo2_baseline_pct: s.spo2_baseline_pct, spo2_delay_s: s.spo2_delay_s, metabolic_scale: s.metabolic_scale,
       noise_level: s.noise_level, capno_delay_s: s.capno_delay_s, dead_space_l: s.dead_space_l, thermistor_tau_s: s.thermistor_tau_s
     };
   }
@@ -389,9 +398,16 @@
     keys = keys.concat(["belt_clip_quantile", "ac_highpass_hz", "loose_intervals_s", "noise_level", "heart_rate_bpm", "rsa_amp_bpm",
       "mayer_amp_bpm", "qrs_mod_depth", "mri_tr_s", "mri_shots_per_tr", "mri_pe_scale_mm_per_l", "mri_polarity",
       "capno_delay_s", "dead_space_l", "thermistor_tau_s"]);
+    if (p.arterial_stiffness !== 1) keys.push("arterial_stiffness");
+    if (p.chemo_gain > 0) keys.push("chemo_gain", "chemo_delay_s");
+    if (p.baroreflex_gain_bpm_per_mmhg > 0) keys.push("baroreflex_gain_bpm_per_mmhg");
+    if (p.symp_vasoconstriction_gain > 0) keys.push("symp_vasoconstriction_gain");
+    var extras = [];
+    if (state.shown.bp) extras.push("    bp=True,");
+    if (state.shown.spo2) extras.push("    spo2=True,");
     if (!m) keys = keys.filter(function (k) { return S.MECH_KEYS.indexOf(k) < 0; });
     return "from phrenic import simulate_respiration\n\nsim = simulate_respiration(\n" +
-      keys.map(function (k) { return "    " + k + "=" + pyVal(p[k]) + ","; }).join("\n") + "\n)\n";
+      keys.map(function (k) { return "    " + k + "=" + pyVal(p[k]) + ","; }).concat(extras).join("\n") + "\n)\n";
   }
 
   // ------------------------------------------------------------------
@@ -709,6 +725,15 @@
   window.PhrenicLab = {
     liveParams: liveParams,
     choosePreset: choosePreset,
+    setParams: function (updates) {
+      Object.keys(updates || {}).forEach(function (k) {
+        if (k === "belt_clip_quantile") state.belt_clip = updates[k] === null ? 1 : updates[k];
+        else state[k] = updates[k];
+      });
+      state.activePreset = null;
+      syncControls();
+      if (live()) applyLiveSettings();
+    },
     meta: function () {
       var pid = state.activePreset && mech() ? state.activePreset : "custom";
       var prb = state.problem ? find(C.PROBLEMS, state.problem) : null;
