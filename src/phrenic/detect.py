@@ -13,7 +13,7 @@ from scipy.ndimage import (
     minimum_filter1d,
     uniform_filter1d,
 )
-from scipy.signal import butter, find_peaks, hilbert, sosfiltfilt
+from scipy.signal import butter, correlate, find_peaks, hilbert, sosfiltfilt
 
 from . import __version__
 from .landmarks import (
@@ -159,6 +159,42 @@ def _transients(x, fs, sensor, external):
     motion = maximum_filter1d(jerk & ~guard, _window(fs, 0.8)) | external
     swallow &= ~maximum_filter1d(motion, _window(fs, 0.5))
     return swallow, motion
+
+
+def _coughs(x, fs, sensor, motion, external):
+    """Exploratory cough candidates on polarity-resolved airway signals."""
+    cough = np.zeros(len(x), bool)
+    if sensor not in {"airflow", "thermistor"} or fs <= 4 or len(x) < 4 * fs:
+        return cough
+    low, middle, high = np.quantile(x, [0.05, 0.50, 0.95])
+    scale = middle - low
+    if scale <= 0:
+        return cough
+    # Local prominence measures the spike relative to BOTH flanks. The 90%
+    # prominence width approximates its full excursion back to breathing.
+    peaks, props = find_peaks(
+        -x,
+        height=3 * scale - middle,
+        plateau_size=(None, _window(fs, 0.25)),
+        prominence=3 * scale,
+        wlen=_window(fs, 3),
+        width=(None, None),
+        rel_height=0.9,
+    )
+    for peak, left, right in zip(peaks, props["left_ips"], props["right_ips"]):
+        if (peak - left) / fs >= 0.25 or (right - left) / fs >= 1.5:
+            continue
+        a, b = int(np.floor(left)), int(np.ceil(right)) + 1
+        guard = _window(fs, 0.65)  # includes the motion detector's dilation
+        lo, hi = max(0, a - 2 * guard), min(len(x), b + 2 * guard)
+        if lo == 0 or hi == len(x) or external[lo:hi].any():
+            continue
+        if motion[lo : a - guard].any() or motion[b + guard : hi].any():
+            continue
+        if np.max(x[lo:hi]) > high + scale or np.min(x[lo:a]) < low - scale or np.min(x[b:hi]) < low - scale:
+            continue
+        cough[a:b] = True
+    return cough
 
 
 def _ac_pauses(y, fs, period):
@@ -354,7 +390,7 @@ def _effort(chest, abdomen, a, b, fs):
     return ("mixed" if verdicts == ["central", "obstructive"] else None), evidence
 
 
-def _breath_events(land, t, invalid, sensor):
+def _breath_events(land, t, invalid, sensor, wave):
     b = land.breaths.copy()
     starts, ends = t.searchsorted(b.start_s), t.searchsorted(b.end_s)
     prefix = np.r_[0, np.cumsum(invalid)]
@@ -390,22 +426,34 @@ def _breath_events(land, t, invalid, sensor):
         )
         labels[ix] = np.where(ids >= 0, ids + ix[0], -1)
     b["burst_id"], b["in_burst"] = labels, labels >= 0
-    threshold = 1.75 if sensor == "airflow" else 1.85
-    flanks = pd.concat([depth.groupby(groups).shift(i) for i in (-1, 1)], axis=1).max(axis=1)
-    deep = b.depth_ratio.ge(threshold) & depth.ge(1.15 * flanks)
     excess = duration - reference
-    delayed = (excess >= 1.35) & (b.duration_ratio >= 1.28)
     # A held plateau extends the clock without establishing a deep breath.
     viable = ~reject & ~b.in_burst & ~b.has_exp_pause & ~b.has_inh_pause
     if sensor == "ac_belt":
         viable &= duration < 2.5 * reference
-    # Timing survives rail clipping. On an uncensored trace require
-    # corroborating expansion, so a slow ordinary breath contributes zero.
-    delayed &= clipped | b.depth_ratio.ge(1.15)
-    b["is_sigh"] = viable & (deep | delayed)
-    timing = (excess.clip(lower=0) / 1.35).fillna(0)
-    amplitude = ((b.depth_ratio - 1).clip(lower=0) / (threshold - 1)).fillna(0)
-    strength = np.maximum(timing, amplitude) + 0.5 * np.minimum(timing, amplitude)
+    if sensor in {"belt", "ac_belt", "rip"}:
+        # Cycle RMS about its own mean is independent of belt offset. It can
+        # reveal sustained expansion when the peak-to-trough gain is modest.
+        rms = pd.Series(
+            [np.std(wave[i:j]) for i, j in zip(starts, ends)],
+            index=b.index,
+            dtype=float,
+        ).mask(reject | clipped)
+        expansion = np.fmax(b.depth_ratio, rms / median(rms).replace(0, np.nan))
+        deep = (excess >= 1.35) & (clipped | (expansion >= 1.15))
+        # At a rail, timing survives and expansion is only a lower bound.
+        timing = excess.clip(lower=0) / 1.35
+        strength = np.sqrt(timing * (expansion - 1).clip(lower=0)).where(~clipped, timing)
+    else:
+        threshold = 1.75 if sensor == "airflow" else 1.85
+        flanks = pd.concat([depth.groupby(groups).shift(i) for i in (-1, 1)], axis=1).max(axis=1)
+        deep = b.depth_ratio.ge(threshold) & depth.ge(1.15 * flanks)
+        deep |= (excess >= 1.35) & (b.duration_ratio >= 1.28) & (clipped | b.depth_ratio.ge(1.15))
+        timing = (excess.clip(lower=0) / 1.35).fillna(0)
+        amplitude = ((b.depth_ratio - 1).clip(lower=0) / (threshold - 1)).fillna(0)
+        strength = np.maximum(timing, amplitude) + 0.5 * np.minimum(timing, amplitude)
+    b["is_sigh"] = viable & deep
+    b["sigh_strength"] = strength.where(b.is_sigh, 0.0)
     b["sigh_confidence"] = np.where(b.is_sigh, -np.expm1(-strength), 0.0)
     return b.loc[
         :,
@@ -415,6 +463,7 @@ def _breath_events(land, t, invalid, sensor):
             "duration_ratio",
             "is_sigh",
             "sigh_confidence",
+            "sigh_strength",
             "post_sigh_pause_s",
             "in_burst",
             "burst_id",
@@ -427,7 +476,7 @@ def _breath_events(land, t, invalid, sensor):
 
 
 def _matched_burst(y, fs, period, damp):
-    """Score a pre-surge dip and a shoulder that decays over the next 35 s."""
+    """Return bounded localisation support and multi-scale log-RMS response."""
     stride = max(1, round(fs / 2))
     hz = fs / stride
     width = _window(fs, period)
@@ -437,7 +486,7 @@ def _matched_burst(y, fs, period, damp):
     before, after = _window(hz, 18), _window(hz, 35)
     anchor = np.arange(before, len(rms) - after)
     if not len(anchor):
-        return native
+        return native, native
     integral = np.r_[0, np.cumsum(rms)]
 
     def mean(left, right):
@@ -465,7 +514,28 @@ def _matched_burst(y, fs, period, damp):
     dip_boost = np.clip((rest - dip) / (0.35 * scale), 0, 1)
     strength = np.clip(taper * (0.75 + 0.35 * dip_boost), 0, 1)
     native = np.interp(np.arange(len(y)), anchor * stride, strength, left=0, right=0)
-    return native * (1 - 0.65 * maximum_filter1d(damp, _window(fs, 8)))
+    attenuation = 1 - 0.65 * maximum_filter1d(damp, _window(fs, 8))
+    # The three decay scales share a 2 s rise and the same envelope band.
+    # Full windows stay inside the clean segment (motion, loose straps, gaps).
+    reference = np.median(rms)
+    if reference <= 0 or hz <= 0.20 or before + after + 1 <= 15:
+        return native * attenuation, np.zeros(len(y))
+    sos = butter(2, [0.02, 0.10], fs=hz, btype="bandpass", output="sos")
+    lag = np.arange(-before, after + 1) / hz
+    age = np.maximum(0, lag)
+    rise = -np.expm1(-age / 2)
+    # Attenuate isolated breaths before filtering to limit ringing on either flank.
+    log_rms = np.log(np.maximum(rms, 1e-6) / reference)
+    filtered = sosfiltfilt(sos, log_rms * (1 - maximum_filter1d(damp, width)[::stride]))
+    gain = np.zeros(len(anchor))
+    for tau in (8, 16, 32):
+        kernel = sosfiltfilt(sos, rise * np.exp(-age / tau))
+        kernel -= kernel.mean()
+        kernel /= np.linalg.norm(kernel)
+        gain = np.maximum(gain, correlate(filtered, kernel, mode="valid"))
+    gain *= 1 + 0.20 * dip_boost
+    projection = np.interp(np.arange(len(y)), anchor * stride, gain, left=0, right=0)
+    return native * attenuation, projection * attenuation
 
 
 def _hold_type(sensor, p, y, i, j, fs):
@@ -528,6 +598,10 @@ def annotate_respiration(
 ) -> AnnotationResult:
     """Annotate candidate events. Rates use observed recording time, in minutes or hours.
 
+    The sigh score sums event excess per observed minute. The burst score averages
+    positive matched log-RMS response and discrete excess depth over observed time.
+    Both are physiology-informed indices. Plotting traces are bounded separately.
+
     Auxiliary RIP and motion use the primary grid. Separate-rate cardiac and
     SpO2 channels start on the uncorrected primary clock. SpO2 is in percent.
     """
@@ -570,13 +644,24 @@ def annotate_respiration(
     spans = list(_segments(t, observed, fs))
     swallow = np.zeros(len(t), bool)
     moving = np.zeros(len(t), bool) if motion is None else channel(motion) > 0.5
+    cough = np.zeros(len(t), bool)
     clean = x.copy() * (land.polarity.polarity or 1)
     for a, b in spans:
         if b - a >= 5:
             if sensor in {"airflow", "thermistor"}:
                 clean[a:b] = _flow_zero(clean[a:b], fs)
-            swallow[a:b], moving[a:b] = _transients(clean[a:b], fs, sensor, moving[a:b])
-    breaths = _breath_events(land, t, ~observed | swallow | moving, sensor)
+            external = moving[a:b].copy()
+            swallow[a:b], moving[a:b] = _transients(clean[a:b], fs, sensor, external)
+            if land.polarity.polarity and sensor in {"airflow", "thermistor"}:
+                cough[a:b] = _coughs(clean[a:b], fs, sensor, moving[a:b], external)
+                for u, v in _runs(moving[a:b]):
+                    region = slice(a + u, a + v)
+                    if external[u:v].any() or (v - u) / fs >= 2.8:
+                        cough[region] = False
+                    elif cough[region].any():
+                        moving[region] = False
+                swallow[a:b] &= ~cough[a:b]
+    breaths = _breath_events(land, t, ~observed | swallow | moving | cough, sensor, clean)
     traces = {k: np.zeros(len(t)) for k in ("sigh_prob", "burst_prob", "pause_prob", "periodic_prob")}
     records = []
 
@@ -589,15 +674,17 @@ def annotate_respiration(
         i, j = t.searchsorted([row.start_s, row.end_s])
         traces["sigh_prob"][i:j] = row.sigh_confidence
         taper[i:j] = row.in_burst
+    burst_gain_seconds = 0.0
     envelope_bursts = set()
     periodic_channels = {}
     effort_evidence = {}
     counts = {"apnoea": 0, "hypopnoea": 0}
-    for active, sub in ((swallow, "swallow"), (moving, "motion")):
+    for active, sub in ((swallow, "swallow"), (cough, "cough"), (moving, "motion")):
+        tier = "unvalidated_exploratory" if sub == "cough" else "waveform_transient"
         for i, j in _segments(t, active & observed, fs):
-            emit(t[i], t[j - 1] + 1 / fs, "swallow_or_motion", sub, "waveform_transient", 0.75)
+            emit(t[i], t[j - 1] + 1 / fs, "swallow_or_motion", sub, tier, 0.75)
     airway = sensor in {"airflow", "capnogram", "thermistor"}
-    usable = observed & ~moving & ~swallow
+    usable = observed & ~moving & ~swallow & ~cough
     for a, b in _segments(t, usable, fs):
         y = clean[a:b]
         if len(y) < max(20, fs * 2 * period) or not np.ptp(y):
@@ -649,8 +736,9 @@ def annotate_respiration(
                 0.8,
             )
         traces["periodic_prob"][a:b] = 0.8 * periodic
-        damper = np.where(traces["sigh_prob"][a:b] >= 0.6, traces["sigh_prob"][a:b], 0.0)
-        burst = _matched_burst(y, fs, period, damper)
+        damper = (traces["sigh_prob"][a:b] > 0).astype(float)
+        burst, gain = _matched_burst(y, fs, period, damper)
+        burst_gain_seconds += gain[~periodic].sum() / fs
         burst[periodic] = 0
         # Accept a shape match only with multiple observed breaths in the
         # surge and shoulder. Use the same anchor for the trace and the call.
@@ -676,9 +764,25 @@ def annotate_respiration(
                 if len(existing) == 1 and abs(breaths.start_s.iat[existing[0]] - onset) <= period:
                     envelope_bursts.add(existing[0])
                 continue
+            # Counting nearby ordinary breaths can turn one sigh and its
+            # recovery into a spurious multi-breath taper.
+            elevated = group.depth_ratio.gt(1.10) & ~group.event_censored
+            if group.is_sigh.any():
+                # An isolated sigh can lie at either end of an otherwise good
+                # window. Only relabel a sigh that initiates a sustained chain.
+                following = (
+                    elevated & elevated.shift(-1, fill_value=False) & elevated.shift(-2, fill_value=False)
+                )
+                if (
+                    not following[group.is_sigh].all()
+                    or group.end_s[elevated].iloc[-1] - group.start_s[group.is_sigh].iloc[0] < 15
+                ):
+                    continue
+            if elevated.sum() < 3:
+                continue
             envelope_bursts.add(first)
             breaths.loc[group.index, ["in_burst", "burst_id"]] = [True, first]
-            breaths.loc[group.index, ["is_sigh", "sigh_confidence"]] = [False, 0.0]
+            breaths.loc[group.index, ["is_sigh", "sigh_confidence", "sigh_strength"]] = [False, 0.0, 0.0]
             lo, hi = t.searchsorted([group.start_s.iloc[0], group.end_s.iloc[-1]])
             traces["sigh_prob"][lo:hi] = 0
         support = gaussian_filter1d(taper[a:b].astype(float), max(0.5, fs))
@@ -752,6 +856,7 @@ def annotate_respiration(
         if traces["periodic_prob"][i:j].any():
             breaths.loc[g.index, ["in_burst", "burst_id"]] = [False, -1]
             continue
+        burst_gain_seconds += ((g.depth_ratio - 1).clip(lower=0) * g.duration_s).sum()
         strength = float(np.max(traces["burst_prob"][i:j]))
         sub = (
             "descending_envelope"
@@ -760,7 +865,7 @@ def annotate_respiration(
         )
         tier = "breath_depth"
         if burst_id in envelope_bursts:
-            sub, tier = "dip_surge_taper", "respiratory_envelope"
+            sub, tier = "surge_and_taper", "respiratory_envelope"
         emit(
             start,
             end,
@@ -774,7 +879,11 @@ def annotate_respiration(
     for row in breaths[breaths.is_sigh].itertuples():
         i, j = t.searchsorted([row.start_s, row.end_s])
         if traces["pause_prob"][i:j].any() or traces["periodic_prob"][i:j].any():
-            breaths.loc[row.Index, ["is_sigh", "sigh_confidence"]] = [False, 0.0]
+            breaths.loc[row.Index, ["is_sigh", "sigh_confidence", "sigh_strength"]] = [
+                False,
+                0.0,
+                0.0,
+            ]
             traces["sigh_prob"][i:j] = 0.0
             continue
         sub, tier = (
@@ -808,10 +917,10 @@ def annotate_respiration(
     kinds = events.event_type
     scores = {
         "sigh_rate_per_min": rate(sum(kinds == "sigh"), 60),
-        "sigh_score": rate(traces["sigh_prob"].sum() / fs),
+        "sigh_score": rate(breaths.sigh_strength.sum(), 60),
         "burst_rate_per_min": rate(sum(kinds == "tapering_burst"), 60),
         "burst_occupancy": rate(events.loc[kinds == "tapering_burst", "duration_s"].sum()),
-        "burst_score": rate(traces["burst_prob"].sum() / fs),
+        "burst_score": rate(burst_gain_seconds),
         "pause_rate_per_min": rate(sum(kinds == "pause_or_hold"), 60),
         "apnoea_index_per_hr": rate(counts["apnoea"], 3600)
         if airway or chest is not None or sat is not None
@@ -932,8 +1041,8 @@ def to_harp_event_tables(
             kind = "breath_hold" if row.duration_s >= 8 - 1e-8 else "pause"
         elif row.event_type == "apnoea_hypopnoea":
             kind = "hypopnoea" if "hypopnoea" in subtype else "apnoea"
-        elif row.event_type == "swallow_or_motion" and subtype == "swallow":
-            kind = "swallow"
+        elif row.event_type == "swallow_or_motion" and subtype in {"swallow", "cough"}:
+            kind = subtype
         elif row.event_type in mapping:
             kind = mapping[row.event_type]
         else:

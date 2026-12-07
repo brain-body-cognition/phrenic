@@ -290,3 +290,75 @@ def test_burst_score_is_stable_on_different_sample_clocks():
         assert len(r.events.query("event_type=='tapering_burst'")) == 1
     np.testing.assert_allclose(scores[0], scores[1], rtol=0.1)
     np.testing.assert_allclose(peaks[0], peaks[1], rtol=0.1)
+
+
+@pytest.mark.parametrize("extra,gain,expected", [(1.7, 1.8, True), (0, 2.2, False), (2, 1, False)])
+def test_belt_sigh_requires_lengthening_and_expansion(extra, gain, expected):
+    fs = 25
+    t = np.arange(140 * fs) / fs
+    # An otherwise identical seven-second cycle, lengthened in absolute time.
+    inside = (t >= 56) & (t < 63 + extra)
+    phase = (t - extra / (7 + extra) * np.clip(t - 56, 0, 7 + extra)) / 7
+    belt = (1 + (gain - 1) * inside) * (1 - np.cos(2 * np.pi * phase)) - 1
+    result = annotate_respiration(belt, fs, sensor="belt", polarity=1)
+    assert result.breaths.is_sigh.sum() == int(expected)
+    assert (result.scores["sigh_score"] > 0) == expected
+    assert not result.breaths.in_burst.any()
+    assert result.breaths.loc[~result.breaths.is_sigh, "sigh_strength"].eq(0).all()
+
+
+@pytest.mark.parametrize("sensor,tag", [
+    ("airflow", "expiratory"), ("thermistor", "expiratory"),
+    ("airflow", "inspiratory"), ("airflow", "external_motion"), ("airflow", "unknown_polarity"),
+    ("belt", "expiratory"), ("ac_belt", "expiratory"), ("rip", "expiratory"),
+])
+def test_cough_candidate_requires_airway_direction_and_clean_flanks(sensor, tag):
+    fs = 50
+    t = np.arange(100 * fs) / fs
+    spike = 8 * np.exp(-(((t - 52) / 0.07) ** 2))
+    flow = np.sin(np.pi * t / 2) + (spike if tag == "inspiratory" else -spike)
+    result = annotate_respiration(
+        flow,
+        fs,
+        sensor=sensor,
+        polarity="unknown" if tag == "unknown_polarity" else 1,
+        motion=abs(t - 52) < 1 if tag == "external_motion" else None,
+    )
+    transient = result.events.query("event_type == 'swallow_or_motion'")
+    if tag == "expiratory" and sensor in {"airflow", "thermistor"}:
+        assert transient.evidence_tier.tolist() == ["unvalidated_exploratory"]
+        assert transient.subtype.tolist() == ["cough"]
+        assert result.resp_events.kind.tolist() == ["cough"]
+        assert "motion_spike" not in set(result.sensor_events.kind)
+    else:
+        assert "cough" not in set(result.resp_events.kind)
+        assert "motion_spike" in set(result.sensor_events.kind)
+    assert not (result.breaths.is_sigh | result.breaths.in_burst).any()
+
+
+def test_zero_dip_taper_intensity_and_bounded_trace():
+    fs = 25
+    t = np.arange(160 * fs) / fs
+    time = np.maximum(0, t - 60)
+    envelope = -np.expm1(-time / 2) * np.exp(-time / 12)
+    carrier = np.sin(np.pi * t / 2)
+    scores = []
+    for amplitude in (2, 4):
+        result = annotate_respiration(carrier * (1 + amplitude * envelope), fs, sensor="airflow")
+        assert "tapering_burst" in set(result.events.event_type)
+        assert np.all((0 <= result.traces["burst_prob"]) & (result.traces["burst_prob"] <= 1))
+        scores.append(result.scores["burst_score"])
+    assert scores[1] > scores[0]
+
+
+def test_calibrated_volume_sigh_keeps_amplitude_order_without_lengthening():
+    fs = 25
+    t = np.arange(160 * fs) / fs
+    scores = []
+    for gain in (2, 4):
+        flow = np.sin(t * np.pi / 2) * np.where((t >= 60) & (t < 64), gain, 1)
+        result = annotate_respiration(flow, fs, sensor="airflow")
+        assert result.breaths.is_sigh.sum() == 1
+        assert not result.breaths.in_burst.any()
+        scores.append(result.scores["sigh_score"])
+    assert scores[1] > scores[0]

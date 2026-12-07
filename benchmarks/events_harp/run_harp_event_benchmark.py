@@ -114,6 +114,7 @@ class Results:
         self.cells = defaultdict(list)
         self.rows = []
         self.errors = defaultdict(list)
+        self.hcp_traits = []
 
     def add(self, ds, label, metric, unit, num, den):
         if den > 0 and np.isfinite(num) and pd.notna(unit):
@@ -173,6 +174,7 @@ class Results:
         return left, right
 
     def merge(self, other):
+        self.hcp_traits.extend(other.hcp_traits)
         for key, records in other.cells.items():
             self.cells[key].extend(records)
         for key, records in other.errors.items():
@@ -239,6 +241,132 @@ def ranking_metrics(results, data):
             publish("cohen_kappa", ((truth == detected).mean() - chance) / (1 - chance), binary)
 
 
+def hcp_slow_depth_share(breaths):
+    """Duration-weighted depth power on contiguous event-free breath segments."""
+    clean = ~(breaths.event_censored | breaths.is_sigh | breaths.in_burst)
+    # Missing landmark cycles can leave a time gap within one sensor segment.
+    gap = breaths.start_s.ne(breaths.end_s.shift())
+    block = (~clean | gap | breaths.segment.ne(breaths.segment.shift())).cumsum()
+    slow = total = 0.0
+    for _, group in breaths[clean].groupby(block[clean]):
+        t, depth = group.start_s.to_numpy(float), group.excursion.to_numpy(float)
+        if len(t) < 4 or t[-1] - t[0] < 100 or np.ptp(depth) == 0:
+            continue
+        dt = np.median(np.diff(t))
+        grid = np.arange(t[0], t[-1], dt)
+        hz, power = signal.periodogram(np.interp(grid, t, depth), fs=1 / dt, window="hann")
+        weight = (t[-1] - t[0]) * (hz[1] - hz[0])
+        slow += weight * power[(hz >= 0.01) & (hz <= 0.05)].sum()
+        total += weight * power[hz > 0].sum()
+    return slow / total if total > 0 else np.nan
+
+
+def hcp_day_repeatability(results, runs, subset_label, minimum_rated_runs):
+    day = runs.groupby(["person", "day"])
+    measures = [
+        "phrenic burst_score",
+        "phrenic burst_rate_per_min",
+        "phrenic sigh_score",
+        "phrenic sigh_rate_per_min",
+        "lynch_belt burst_score",
+        "lynch_belt deep_score",
+        "human burst consensus",
+        "human deep consensus",
+    ]
+    for measure in measures:
+        # Each Figure 4 rater supplies one binary vote per run. Sum the two
+        # run-wise mean votes across the eligible recordings on each day.
+        human = measure.startswith("human")
+        daily = day[measure].sum(min_count=minimum_rated_runs) if human else day[measure].mean()
+        paired = daily.unstack().reindex(columns=[1, 2]).dropna()
+        n = len(paired)
+        if n < 10:
+            continue
+        label = measure + (" positive-run count per day" if human else " day mean")
+        label += subset_label
+        x, y = paired[1], paired[2]
+        if x.nunique() > 1 and y.nunique() > 1:
+            results.row("hcp", label, "day1_day2_pearson_r", x.corr(y), n, 2 * n)
+        # One-way random effects with two day measurements per participant.
+        between = 2 * ((x + y) / 2).var(ddof=1)
+        within = ((x - y) ** 2).mean() / 2
+        if between + within > 0:
+            results.row(
+                "hcp",
+                label,
+                "day1_day2_icc_1_1",
+                (between - within) / (between + within),
+                n,
+                2 * n,
+            )
+
+
+def hcp_trait_summary(results):
+    """Aggregate repeated acquisitions. Human ratings measure run presence."""
+    if not results.hcp_traits:
+        return
+    runs = pd.DataFrame(results.hcp_traits)
+    hcp_day_repeatability(results, runs, "", minimum_rated_runs=2)
+    low_clip = runs[runs.clip_fraction < 0.01]
+    hcp_day_repeatability(results, low_clip, " / clip_fraction < 0.01", minimum_rated_runs=1)
+
+    for measure in (
+        "phrenic burst_score",
+        "phrenic sigh_score",
+        "phrenic burst positive",
+        "phrenic sigh positive",
+        "human burst consensus",
+        "human deep consensus",
+        "human burst both positive",
+        "human deep both positive",
+    ):
+        valid = runs.dropna(subset=[measure])
+        # Weight each participant equally even if a recording is missing.
+        means = valid.groupby(["sex", "person"])[measure].mean()
+        cells = {}
+        for sex in ("M", "F"):
+            if sex not in means.index.get_level_values("sex"):
+                continue
+            group = means.loc[sex]
+            if len(group) >= 10:
+                cells[sex] = group.mean(), len(group), valid.sex.eq(sex).sum()
+                results.row("hcp", measure, f"{sex}_mean_across_runs", *cells[sex])
+        if len(cells) == 2:
+            male, female = cells["M"], cells["F"]
+            results.row(
+                "hcp",
+                measure,
+                "male_minus_female",
+                male[0] - female[0],
+                male[1] + female[1],
+                male[2] + female[2],
+            )
+
+    pair = runs[["person", "phrenic burst_score", "slow depth share"]].dropna()
+    label = "phrenic burst_score vs event-excised 0.01-0.05 Hz depth power share"
+    means = pair.groupby("person").mean()
+    if len(means) >= 10 and (means.nunique() > 1).all():
+        results.row(
+            "hcp",
+            label,
+            "between_person_pearson_r",
+            means.iloc[:, 0].corr(means.iloc[:, 1]),
+            len(means),
+            len(pair),
+        )
+    repeated = pair[pair.groupby("person")["person"].transform("size") >= 2].set_index("person")
+    centered = repeated - repeated.groupby(level=0).transform("mean")
+    if centered.index.nunique() >= 10 and (centered.nunique() > 1).all():
+        results.row(
+            "hcp",
+            label,
+            "within_person_pearson_r",
+            centered.iloc[:, 0].corr(centered.iloc[:, 1]),
+            centered.index.nunique(),
+            len(centered),
+        )
+
+
 def hcp_run_index(condition):
     match = re.fullmatch(r"(?:rfmri_)?rest([12])_(lr|rl)", str(condition).lower())
     return 2 * (int(match[1]) - 1) + 1 + int(match[2] == "rl") if match else None
@@ -257,7 +385,7 @@ def discovery_subjects(path):
     return set(subjects[split[arm].str.strip().str.lower() == "discovery"])
 
 
-def hcp_scores(run, belt, result, onsets, rating, template, results, rankings, diag=None):
+def hcp_scores(run, belt, result, onsets, rating, template, results, rankings, diag=None, *, native_clip=None):
     x, fs, start = belt
     base = respiratory_baseline(x, fs, template) if np.isfinite(x).all() else None
     if diag is not None:
@@ -328,6 +456,30 @@ def hcp_scores(run, belt, result, onsets, rating, template, results, rankings, d
                             bool(len(times)),
                         )
                     )
+    if rating is not None:
+        trait = {
+            "person": run.participant_id,
+            "day": 1 + (rating.name[1] - 1) // 2,
+            "sex": rating.get("sex", "unknown"),
+            "slow depth share": hcp_slow_depth_share(result.breaths),
+            "clip_fraction": result.summary["clip_fraction"] if native_clip is None else native_clip,
+        }
+        for prefix, phrenic_name, pattern in (
+            ("deep", "sigh", "deep_breath"),
+            ("burst", "burst", "burst"),
+        ):
+            for metric in ("score", "rate_per_min"):
+                key = f"{phrenic_name}_{metric}"
+                trait[f"phrenic {key}"] = result.scores[key]
+            rate = result.scores[f"{phrenic_name}_rate_per_min"]
+            trait[f"phrenic {phrenic_name} positive"] = float(rate > 0) if pd.notna(rate) else np.nan
+            trait[f"lynch_belt {prefix}_score"] = (
+                np.maximum(0, base[f"{pattern}_prob"]).mean() if base is not None else np.nan
+            )
+            vote = rating[f"{prefix}_consensus"]
+            trait[f"human {prefix} consensus"] = vote
+            trait[f"human {prefix} both positive"] = float(vote == 1)
+        results.hcp_traits.append(trait)
     motion = onsets.loc[onsets.event_class == "motion", "onset_s"].to_numpy()
     if len(motion):
         motion_calls = calls(result, "swallow_or_motion")
@@ -732,8 +884,15 @@ def evaluate_run(root, run, channels, events, results, lookup, rankings, diag=No
             )
         anchors = anchors.assign(onset_s=anchors.onset_s + origin) if origin is not None else anchors.iloc[:0]
         # Use a common anti-aliased belt grid for respiratory-only scores. Trigger edges use native samples.
+        native_clip = None
         ceiling = run.hcp_analysis_hz
         if ceiling and belt[1] > ceiling and np.isfinite(belt[0]).all():
+            if rating is not None:
+                # Resampling smooths the flat ADC rails used to identify clipping.
+                from phrenic.landmarks import _faults
+
+                rail, _ = _faults(belt[0], clock(belt), belt[1], "belt", None, None)
+                native_clip = float(rail.mean())
             factor = int(np.ceil(belt[1] / ceiling))
             belt = (signal.resample_poly(belt[0], 1, factor, padtype="line"), belt[1] / factor, belt[2])
         hcp_scores(
@@ -746,6 +905,7 @@ def evaluate_run(root, run, channels, events, results, lookup, rankings, diag=No
             results,
             rankings,
             diag,
+            native_clip=native_clip,
         )
         return
     if ds in GROUPS["holds"]:
@@ -1151,6 +1311,7 @@ def benchmark(
         ranking_metrics(results, ranking_table)
     if diagnostics is not None:
         diagnostics.aggregate(ranking_table)
+    hcp_trait_summary(results)
     table = results.finish()
     for ds in datasets:
         if status[ds].startswith("evaluated") and ds not in set(table.dataset):
