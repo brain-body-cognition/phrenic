@@ -248,7 +248,7 @@ _BUILTIN_SENSORS: tuple[tuple[str, SensorAdapter, SensorSpec], ...] = (
         name="rip", domain="airway_and_chest_wall", default_in_simulate=True,
         evidence_tier="waveform_checked",
         calibration_setting="HARP chest-wall RIP spectra and breath intervals across rest and sleep, including held-out participants and the BOAS site",
-        known_limits="BOAS overnight RIP shows a site shift (12.2 dB spectral error). Strap drift and postural noise depend on hardware settings.",
+        known_limits="BOAS overnight RIP shows a site shift (10.5 dB spectral error in frozen Part A ledger 4c738cc). Strap drift and postural noise depend on hardware settings.",
     )),
     ("ac_belt", _adapter_ac_belt, SensorSpec(
         name="ac_belt", domain="airway_and_chest_wall", default_in_simulate=True,
@@ -266,7 +266,7 @@ _BUILTIN_SENSORS: tuple[tuple[str, SensorAdapter, SensorSpec], ...] = (
         name="thermistor", domain="airway_and_chest_wall", default_in_simulate=True,
         evidence_tier="literature_mechanistic",
         calibration_setting="First-order thermal lag with HARP spectral and breath-interval checks in sleep and task recordings, including sealed BOAS and Shafiq sites",
-        known_limits="Breath-interval variability is too low in pooled development data. BOAS spectral error is 11.2 dB. The lag constant lacks paired-flow calibration.",
+        known_limits="Breath-interval variability is too low in pooled development data. BOAS spectral error is 10.1 dB (frozen Part A ledger 4c738cc). The lag constant lacks paired-flow calibration.",
     )),
     ("impedance", _adapter_impedance, SensorSpec(
         name="impedance", domain="airway_and_chest_wall", default_in_simulate=True,
