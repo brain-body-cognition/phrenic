@@ -122,14 +122,16 @@ def test_planted_holds_and_short_pauses(phase, prefix, seconds):
         assert not r.landmarks.loose_mask[43 * 25 : 45 * 25].any()
 
 
-def test_rail_timing_rescue_and_dropout():
+@pytest.mark.parametrize("rail_sign", [1, -1], ids=["upper_rail", "lower_rail"])
+def test_rail_timing_rescue_and_dropout(rail_sign):
     fs = 25
     t = np.arange(3000) / fs
     phase = (t - (2.5 / 6.5) * np.clip(t - 40, 0, 6.5)) / 4
     deep = (t >= 40) & (t < 46.5)
     x = np.minimum((1 + deep) * (1 - np.cos(2 * np.pi * phase)) - 1, 0.75)
     x[75 * fs : 84 * fs] = 0.12
-    r = annotate_respiration(x, fs, sensor="ac_belt", polarity=1)
+    r = annotate_respiration(rail_sign * x, fs, sensor="ac_belt", polarity=1)
+    assert r.breaths.is_sigh.sum() == 1
     event = r.events.query("event_type=='sigh' and onset_s < 46 and end_s>40")
     assert event.evidence_tier.tolist() == ["clipped_timing_only"]
     assert event.subtype.tolist() == ["clipped_deep_breath"]

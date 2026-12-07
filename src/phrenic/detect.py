@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import json
 from dataclasses import dataclass
 
@@ -10,10 +11,19 @@ import pandas as pd
 from scipy.ndimage import (
     gaussian_filter1d,
     maximum_filter1d,
+    median_filter,
     minimum_filter1d,
     uniform_filter1d,
 )
-from scipy.signal import butter, correlate, find_peaks, hilbert, sosfiltfilt
+from scipy.signal import (
+    butter,
+    correlate,
+    fftconvolve,
+    find_peaks,
+    hilbert,
+    sosfiltfilt,
+    windows,
+)
 
 from . import __version__
 from .landmarks import (
@@ -390,7 +400,84 @@ def _effort(chest, abdomen, a, b, fs):
     return ("mixed" if verdicts == ["central", "obstructive"] else None), evidence
 
 
-def _breath_events(land, t, invalid, sensor, wave):
+def _belt_deep_breaths(y, t, fs, usable, rail, breaths):
+    """Measure prolonged, prominent belt excursions independently of fine landmarks."""
+    cycles = []
+    width = _window(fs, 5) | 1
+    kernel = windows.gaussian(width, std=max(0.5, (width - 1) / 5))
+    kernel /= kernel.sum()
+    for a, b in _segments(t, usable, fs):
+        if b - a < width:
+            continue
+        # Reject single-sample spikes within the motion-free span. Reflection
+        # keeps smoothing local at faults and clock gaps.
+        x = median_filter(y[a:b], size=3, mode="nearest")
+        sd = x.std()
+        if not sd:
+            continue
+        z = (x - x.mean()) / sd
+        smooth = fftconvolve(np.pad(z, width // 2, mode="reflect"), kernel, mode="valid")
+        peaks, props = find_peaks(smooth, distance=_window(fs, 2), prominence=(None, None))
+        if len(peaks) < 3:
+            continue
+        troughs = np.array([i + smooth[i:j].argmin() for i, j in itertools.pairwise(peaks)])
+        peak = peaks[1:-1]
+        left, right = troughs[:-1], troughs[1:]
+        rms = np.sqrt(np.maximum(0, uniform_filter1d(z**2, _window(fs, 6), mode="nearest")))
+        prominence = props["prominences"]
+        # Two more enlarged excursions distinguish a sustained shoulder from
+        # a single broad or rippled crest, even when fine landmarks split it.
+        shoulder = np.minimum(prominence[2:], np.r_[prominence[3:], np.nan])
+        # At a lower rail the two neighbouring positive crests flank one
+        # clipped excursion. Measure it once, centred on the trough.
+        lower = rail[a + right] & ~rail[a + peak]
+        centre = np.where(lower, right, peak)
+        local_prominence = np.minimum(smooth[peak], smooth[peaks[2:]]) - smooth[right]
+        left, right = np.where(lower, peak, left), np.where(lower, peaks[2:], right)
+        cycles.append(
+            pd.DataFrame(
+                {
+                    "peak": a + centre,
+                    "left": a + left,
+                    "right": a + right,
+                    "duration": t[a + peaks[2:]] - t[a + peak],
+                    "cycle_s": t[a + right] - t[a + left],
+                    "prominence": np.where(lower, local_prominence, prominence[1:-1]),
+                    "shoulder": shoulder,
+                    "envelope": 2 * rms[centre],
+                    "clipped": rail[a + centre],
+                }
+            )
+        )
+    if not cycles or breaths.empty:
+        return pd.DataFrame()
+    c = pd.concat(cycles, ignore_index=True)
+    typical = c.duration.median()
+    raw = c.duration - typical
+    boost = c.envelope - c.envelope.median()
+    # A symmetrically stretched breath splits its excess across two successive
+    # peak intervals. Credit the enclosing trough interval only with concurrent
+    # RMS expansion or an observed rail at the crest or trough.
+    expanded = boost > 0.5 * c.envelope.std(ddof=0)
+    raw = np.where(expanded | c.clipped, np.maximum(raw, c.cycle_s - c.cycle_s.median()), raw)
+    excess = np.where(expanded & (raw > 1.3), typical + raw + 0.25 * boost, raw)
+    typical_prominence = c.prominence.median()
+    prominent = c.prominence >= typical_prominence + 0.10 + 0.15 * c.duration.std(ddof=0)
+    c["sustained"] = c.shoulder > 1.10 * typical_prominence
+    c["strength"] = np.sqrt(np.maximum(0, (excess - 1.5) * c.prominence))
+    c = c.loc[(prominent | c.clipped) & (c.strength > 0)].copy()
+    # A rippled crest may have several fine landmark rows. Assign the event
+    # to the row containing the smoothed peak, retaining the full coarse cycle.
+    rows = breaths.start_s.searchsorted(t[c.peak], side="right") - 1
+    c["row"] = rows
+    owner = breaths.iloc[np.maximum(rows, 0)]
+    valid = (rows >= 0) & (t[c.peak] < owner.end_s.to_numpy())
+    valid &= ~(owner.in_burst | owner.has_inh_pause | owner.has_exp_pause).to_numpy()
+    valid &= owner.censored_reason.ne("transient_or_fault").to_numpy()
+    return c.loc[valid].sort_values("strength").drop_duplicates("row", keep="last").set_index("row")
+
+
+def _breath_events(land, t, invalid, sensor):
     b = land.breaths.copy()
     starts, ends = t.searchsorted(b.start_s), t.searchsorted(b.end_s)
     prefix = np.r_[0, np.cumsum(invalid)]
@@ -426,25 +513,13 @@ def _breath_events(land, t, invalid, sensor, wave):
         )
         labels[ix] = np.where(ids >= 0, ids + ix[0], -1)
     b["burst_id"], b["in_burst"] = labels, labels >= 0
-    excess = duration - reference
-    # A held plateau extends the clock without establishing a deep breath.
-    viable = ~reject & ~b.in_burst & ~b.has_exp_pause & ~b.has_inh_pause
-    if sensor == "ac_belt":
-        viable &= duration < 2.5 * reference
-    if sensor in {"belt", "ac_belt", "rip"}:
-        # Cycle RMS about its own mean is independent of belt offset. It can
-        # reveal sustained expansion when the peak-to-trough gain is modest.
-        rms = pd.Series(
-            [np.std(wave[i:j]) for i, j in zip(starts, ends)],
-            index=b.index,
-            dtype=float,
-        ).mask(reject | clipped)
-        expansion = np.fmax(b.depth_ratio, rms / median(rms).replace(0, np.nan))
-        deep = (excess >= 1.35) & (clipped | (expansion >= 1.15))
-        # At a rail, timing survives and expansion is only a lower bound.
-        timing = excess.clip(lower=0) / 1.35
-        strength = np.sqrt(timing * (expansion - 1).clip(lower=0)).where(~clipped, timing)
-    else:
+    b["is_sigh"] = False
+    b["sigh_strength"] = 0.0
+    b["sigh_confidence"] = 0.0
+    if sensor not in {"belt", "ac_belt", "rip"}:
+        excess = duration - reference
+        # A held plateau extends the clock without establishing a deep breath.
+        viable = ~reject & ~b.in_burst & ~b.has_exp_pause & ~b.has_inh_pause
         threshold = 1.75 if sensor == "airflow" else 1.85
         flanks = pd.concat([depth.groupby(groups).shift(i) for i in (-1, 1)], axis=1).max(axis=1)
         deep = b.depth_ratio.ge(threshold) & depth.ge(1.15 * flanks)
@@ -452,9 +527,9 @@ def _breath_events(land, t, invalid, sensor, wave):
         timing = (excess.clip(lower=0) / 1.35).fillna(0)
         amplitude = ((b.depth_ratio - 1).clip(lower=0) / (threshold - 1)).fillna(0)
         strength = np.maximum(timing, amplitude) + 0.5 * np.minimum(timing, amplitude)
-    b["is_sigh"] = viable & deep
-    b["sigh_strength"] = strength.where(b.is_sigh, 0.0)
-    b["sigh_confidence"] = np.where(b.is_sigh, -np.expm1(-strength), 0.0)
+        b["is_sigh"] = viable & deep
+        b["sigh_strength"] = strength.where(b.is_sigh, 0.0)
+        b["sigh_confidence"] = np.where(b.is_sigh, -np.expm1(-strength), 0.0)
     return b.loc[
         :,
         [
@@ -598,7 +673,8 @@ def annotate_respiration(
 ) -> AnnotationResult:
     """Annotate candidate events. Rates use observed recording time, in minutes or hours.
 
-    The sigh score sums event excess per observed minute. The burst score averages
+    The belt sigh score averages deep-breath strength over observed time. Other
+    sensors sum sigh strength per observed minute. The burst score averages
     positive matched log-RMS response and discrete excess depth over observed time.
     Both are physiology-informed indices. Plotting traces are bounded separately.
 
@@ -661,7 +737,17 @@ def annotate_respiration(
                     elif cough[region].any():
                         moving[region] = False
                 swallow[a:b] &= ~cough[a:b]
-    breaths = _breath_events(land, t, ~observed | swallow | moving | cough, sensor, clean)
+    usable = observed & ~moving & ~swallow & ~cough
+    breaths = _breath_events(land, t, ~usable, sensor)
+    belt = sensor in {"belt", "ac_belt", "rip"}
+    belt_sighs = pd.DataFrame()
+    if belt:
+        belt_sighs = _belt_deep_breaths(clean, t, fs, usable, land.clip_mask, breaths)
+        if not belt_sighs.empty:
+            idx = belt_sighs.index
+            breaths.loc[idx, "is_sigh"] = True
+            breaths.loc[idx, "sigh_strength"] = belt_sighs.strength
+            breaths.loc[idx, "sigh_confidence"] = -np.expm1(-belt_sighs.strength)
     traces = {k: np.zeros(len(t)) for k in ("sigh_prob", "burst_prob", "pause_prob", "periodic_prob")}
     records = []
 
@@ -672,8 +758,13 @@ def annotate_respiration(
     taper = np.zeros(len(x), bool)
     for row in breaths.itertuples():
         i, j = t.searchsorted([row.start_s, row.end_s])
-        traces["sigh_prob"][i:j] = row.sigh_confidence
         taper[i:j] = row.in_burst
+        if row.is_sigh:
+            if belt and belt_sighs.at[row.Index, "sustained"]:
+                continue
+            if belt:
+                i, j = belt_sighs.loc[row.Index, ["left", "right"]].astype(int)
+            traces["sigh_prob"][i:j] = row.sigh_confidence
     burst_gain_seconds = 0.0
     envelope_bursts = set()
     periodic_channels = {}
@@ -684,7 +775,6 @@ def annotate_respiration(
         for i, j in _segments(t, active & observed, fs):
             emit(t[i], t[j - 1] + 1 / fs, "swallow_or_motion", sub, tier, 0.75)
     airway = sensor in {"airflow", "capnogram", "thermistor"}
-    usable = observed & ~moving & ~swallow & ~cough
     for a, b in _segments(t, usable, fs):
         y = clean[a:b]
         if len(y) < max(20, fs * 2 * period) or not np.ptp(y):
@@ -768,6 +858,8 @@ def annotate_respiration(
             # recovery into a spurious multi-breath taper.
             elevated = group.depth_ratio.gt(1.10) & ~group.event_censored
             if group.is_sigh.any():
+                if belt and not belt_sighs.loc[group.index[group.is_sigh], "sustained"].all():
+                    continue
                 # An isolated sigh can lie at either end of an otherwise good
                 # window. Only relabel a sigh that initiates a sustained chain.
                 following = (
@@ -856,6 +948,7 @@ def annotate_respiration(
         if traces["periodic_prob"][i:j].any():
             breaths.loc[g.index, ["in_burst", "burst_id"]] = [False, -1]
             continue
+        taper[i:j] = True
         burst_gain_seconds += ((g.depth_ratio - 1).clip(lower=0) * g.duration_s).sum()
         strength = float(np.max(traces["burst_prob"][i:j]))
         sub = (
@@ -876,34 +969,48 @@ def annotate_respiration(
             g.depth_ratio.max(),
             len(g),
         )
+    # Rebuild the trace from accepted events after burst and pause arbitration.
+    traces["sigh_prob"].fill(0)
+    belt_strength_seconds = 0.0
     for row in breaths[breaths.is_sigh].itertuples():
         i, j = t.searchsorted([row.start_s, row.end_s])
-        if traces["pause_prob"][i:j].any() or traces["periodic_prob"][i:j].any():
+        start, end, clipped = row.start_s, row.end_s, row.clipped
+        if belt:
+            candidate = belt_sighs.loc[row.Index]
+            i, j = int(candidate.left), int(candidate.right)
+            start, end, clipped = t[i], t[j], candidate.clipped or clipped
+        if (
+            (belt and taper[i:j].any())
+            or traces["pause_prob"][i:j].any()
+            or traces["periodic_prob"][i:j].any()
+        ):
             breaths.loc[row.Index, ["is_sigh", "sigh_confidence", "sigh_strength"]] = [
                 False,
                 0.0,
                 0.0,
             ]
-            traces["sigh_prob"][i:j] = 0.0
             continue
+        traces["sigh_prob"][i:j] = row.sigh_confidence
+        if belt:
+            belt_strength_seconds += row.sigh_strength * (end - start)
         sub, tier = (
             ("clipped_deep_breath", "clipped_timing_only")
-            if row.clipped
+            if clipped
             else (
                 ("isolated_sigh", "breath_depth")
-                if row.depth_ratio >= 1.75
+                if belt or row.depth_ratio >= 1.75
                 else ("deep_breath_candidate", "breath_timing")
             )
         )
         # Rail clipping censors depth, while the timing call remains usable.
         emit(
-            row.start_s,
-            row.end_s,
+            start,
+            end,
             "sigh",
             sub,
             tier,
             row.sigh_confidence,
-            row.depth_ratio,
+            np.nan if clipped else row.depth_ratio,
             1,
         )
     events = pd.DataFrame.from_records(records, columns=EVENT_COLUMNS).sort_values(
@@ -917,7 +1024,7 @@ def annotate_respiration(
     kinds = events.event_type
     scores = {
         "sigh_rate_per_min": rate(sum(kinds == "sigh"), 60),
-        "sigh_score": rate(breaths.sigh_strength.sum(), 60),
+        "sigh_score": rate(belt_strength_seconds) if belt else rate(breaths.sigh_strength.sum(), 60),
         "burst_rate_per_min": rate(sum(kinds == "tapering_burst"), 60),
         "burst_occupancy": rate(events.loc[kinds == "tapering_burst", "duration_s"].sum()),
         "burst_score": rate(burst_gain_seconds),
