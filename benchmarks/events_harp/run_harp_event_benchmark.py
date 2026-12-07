@@ -420,12 +420,13 @@ def discovery_subjects(path):
     return set(subjects[split[arm].str.strip().str.lower() == "discovery"])
 
 
-def hcp_scores(run, belt, result, onsets, rating, template, results, rankings, diag=None, *, native_clip=None):
+def hcp_scores(run, belt, result, onsets, rating, template, results, rankings, diag=None, *, native_clip=None, tier2=None):
     x, fs, start = belt
     base = respiratory_baseline(x, fs, template) if np.isfinite(x).all() else None
     if diag is not None:
         diag.aligned(run.participant_id, belt, result, base, onsets)
     both = {}
+    methods = ("phrenic", "lynch_belt") if tier2 is None else ("phrenic", "phrenic_tier2", "lynch_belt")
     for pattern, (kind, tol) in KINDS.items():
         key = "sigh_score" if pattern == "deep_breath" else "burst_score"
         score = result.scores[key]
@@ -433,6 +434,8 @@ def hcp_scores(run, belt, result, onsets, rating, template, results, rankings, d
         predictions = {}
         if scorable:
             predictions["phrenic"] = (calls(result, kind).onset_s.to_numpy(), score)
+        if tier2 is not None and pd.notna(tier2.scores[key]):
+            predictions["phrenic_tier2"] = (calls(tier2, kind).onset_s.to_numpy(), tier2.scores[key])
         if base is not None:
             trace = base[f"{pattern}_prob"]
             med = np.median(trace)
@@ -446,7 +449,7 @@ def hcp_scores(run, belt, result, onsets, rating, template, results, rankings, d
                 start + base["time_s"][peaks],
                 np.maximum(0, trace).mean(),
             )
-        for method in ("phrenic", "lynch_belt"):
+        for method in methods:
             n_anchors = onsets.event_class.eq(pattern).sum()
             results.add(
                 "hcp",
@@ -465,7 +468,7 @@ def hcp_scores(run, belt, result, onsets, rating, template, results, rankings, d
                     int(method in predictions),
                     1,
                 )
-        paired_rating = rating is not None and len(predictions) == 2
+        paired_rating = rating is not None and len(predictions) == len(methods)
         if paired_rating:
             prefix = "deep" if pattern == "deep_breath" else "burst"
             jdp, cjl = (rating[f"{prefix}_rater{i}"] for i in (1, 2))
@@ -522,15 +525,12 @@ def hcp_scores(run, belt, result, onsets, rating, template, results, rankings, d
         hits, _ = match_events(
             np.repeat(motion[:, None], 2, axis=1), np.repeat(times[:, None], 2, axis=1), 15
         )
-        results.add(
-            "hcp",
-            "motion / phrenic",
-            "motion_call_sensitivity",
-            run.participant_id,
-            len(hits),
-            len(motion),
-        )
-    for method in ("phrenic", "lynch_belt"):
+        # Tier 2 preserves the Tier 1 motion annotations.
+        for method in methods:
+            if method != "lynch_belt":
+                results.add("hcp", f"motion / {method}", "motion_call_sensitivity",
+                            run.participant_id, len(hits), len(motion))
+    for method in methods:
         if all((method, pat) in both for pat in KINDS):
             fp = sum(
                 any(np.any(abs(both[method, pat] - t) <= tol) for pat, (_, tol) in KINDS.items())
@@ -752,6 +752,12 @@ def run_detector(wave, sensor, extras=None):
     from phrenic import annotate_respiration
 
     return annotate_respiration(wave[0], wave[1], time_s=clock(wave), sensor=sensor, **(extras or {}))
+
+
+def forward_refinement(wave, result):
+    from phrenic import refine_with_forward_model
+
+    return refine_with_forward_model(result, wave[0], wave[1], time_s=clock(wave))
 
 
 def transfer_pair(results, ds, label, unit, belt, other, sensor):
@@ -981,7 +987,7 @@ def evaluate_run(root, run, channels, events, results, lookup, rankings, diag=No
                 len(group),
             )
         anchors = anchors.assign(onset_s=anchors.onset_s + origin) if origin is not None else anchors.iloc[:0]
-        # Use a common anti-aliased belt grid for respiratory-only scores. Trigger edges use native samples.
+        # Respiratory methods share a grid. Trigger edges always use native samples.
         native_clip = None
         ceiling = run.hcp_analysis_hz
         if ceiling and belt[1] > ceiling and np.isfinite(belt[0]).all():
@@ -992,11 +998,16 @@ def evaluate_run(root, run, channels, events, results, lookup, rankings, diag=No
                 rail, _ = _faults(belt[0], clock(belt), belt[1], "belt", None, None)
                 native_clip = float(rail.mean())
             factor = int(np.ceil(belt[1] / ceiling))
-            belt = (signal.resample_poly(belt[0], 1, factor, padtype="line"), belt[1] / factor, belt[2])
+            # A capped paired run uses actual ADC measurements at
+            # the retained times. Filtering them would erase the Tobit bounds.
+            samples = (belt[0][::factor] if run.tier2 else
+                       signal.resample_poly(belt[0], 1, factor, padtype="line"))
+            belt = (samples, belt[1] / factor, belt[2])
+        result = run_detector(belt, "belt")
         hcp_scores(
             run,
             belt,
-            run_detector(belt, "belt"),
+            result,
             anchors,
             rating,
             template,
@@ -1004,6 +1015,7 @@ def evaluate_run(root, run, channels, events, results, lookup, rankings, diag=No
             rankings,
             diag,
             native_clip=native_clip,
+            tier2=forward_refinement(belt, result) if run.tier2 else None,
         )
         return
     if ds in GROUPS["holds"]:
@@ -1025,6 +1037,8 @@ def evaluate_run(root, run, channels, events, results, lookup, rankings, diag=No
                 }
             result = run_detector(belt, "ac_belt", cardiac)
             predictions["belt"] = calls(result, "pause_or_hold")
+            if run.tier2:
+                predictions["phrenic_tier2"] = calls(forward_refinement(belt, result), "pause_or_hold")
             results.add(
                 ds,
                 "belt vs cued hold",
@@ -1056,7 +1070,8 @@ def evaluate_run(root, run, channels, events, results, lookup, rankings, diag=No
                 )
                 predictions["PPG-derived respiration"] = calls(run_detector(derived, "belt"), "pause_or_hold")
         for name, pred in predictions.items():
-            label = f"{name} vs cued hold"
+            method = "phrenic" if run.tier2 and name == "belt" else name
+            label = f"{method} vs cued hold"
             left, right = results.compare(ds, label, unit, refs, intervals(pred))
             if diag is not None and ds == "ds000030" and name == "belt":
                 sheets.event_windows(diag, ds, belt, {}, result, refs, pred, (left, right), "hold", 90)
@@ -1065,8 +1080,8 @@ def evaluate_run(root, run, channels, events, results, lookup, rankings, diag=No
             exp = subtype.isin(["exp_hold", "flat_belt_exp_hold", "exp_pause"])
             for phase, mask in [("insp_hold", insp), ("exp_hold", exp), ("unclassified_hold", ~(insp | exp))]:
                 results.add(ds, label, f"matched_{phase}_fraction", unit, mask.sum(), len(right))
-        if len(predictions) == 2:
-            belt_calls, pulse_calls = (intervals(p) for p in predictions.values())
+        if "belt" in predictions and "PPG-derived respiration" in predictions:
+            belt_calls, pulse_calls = (intervals(predictions[k]) for k in ("belt", "PPG-derived respiration"))
             _, paired = results.compare(ds, "PPG-derived respiration vs belt", unit, belt_calls, pulse_calls)
             if diag is not None and ds == "ds000030" and not diag.slots["hold false alarm"]:
                 unmatched = np.setdiff1d(np.arange(len(pulse_calls)), paired)
@@ -1285,6 +1300,7 @@ def benchmark(
     hcp_analysis_hz=50,
     transfer=False,
     lynch_hcp=True,
+    tier2=False,
 ):
     results, rankings, status = Results(), [], {}
     with ExitStack() as stack:
@@ -1397,6 +1413,7 @@ def benchmark(
                 info = SimpleNamespace(
                     dataset=ds,
                     transfer=transfer,
+                    tier2=tier2,
                     lynch_hcp=lynch_hcp,
                     run_id=run.run_id,
                     participant_id=run.participant_id,
@@ -1685,7 +1702,7 @@ def main(argv=None):
         "--hcp-analysis-hz",
         type=int,
         default=50,
-        help="Upper analysis rate for continuous HCP belts (default 50 Hz; 0 = native)",
+        help="HCP rate ceiling (default 50 Hz, 0 = native; paired caps retain ADC point samples)",
     )
     parser.add_argument("--workers", type=int, default=8, help="Concurrent per-recording workers")
     parser.add_argument(
@@ -1694,6 +1711,7 @@ def main(argv=None):
         help="Independent sign references, columns run_id, channel, reference_polarity (+1/-1)",
     )
     parser.add_argument("--synthetic", action="store_true")
+    parser.add_argument("--tier2", action="store_true", help="Pair Tier 1 and forward-model belt scores on HCP and cued holds")
     args = parser.parse_args(argv)
     groups = list(GROUPS) if args.cohorts == "all" else args.cohorts.split(",")
     if (
@@ -1719,6 +1737,7 @@ def main(argv=None):
     diagnostics = sheets.Diagnostics() if args.plot_sheets else None
     options = {
         "transfer": "transfer" in groups,
+        "tier2": args.tier2,
         "lynch_hcp": "lynch_hcp" in groups,
         "hcp_limit": hcp_limit,
         "workers": args.workers,
@@ -1747,8 +1766,13 @@ def main(argv=None):
         "min_n_dua": 10,
         "metrics": table.to_dict("records"),
     }
+    if args.tier2:
+        summary["paired_methods"] = ["phrenic", "phrenic_tier2"]
+        summary["hcp_sampling"] = "common ADC point samples" if args.hcp_analysis_hz else "common native ADC samples"
     args.out.mkdir(parents=True, exist_ok=True)
-    sheets.write_scoreboard(args.out, table, summary["mode"])
+    scoreboard = (table.replace({"comparison": {"phrenic vs cued hold": "belt vs cued hold"}})
+                  if args.tier2 else table)
+    sheets.write_scoreboard(args.out, scoreboard, summary["mode"])
     if diagnostics is not None:
         sheets.render(args.out / "figures", diagnostics, summary["mode"])
     table.to_parquet(args.out / "event_benchmark_tables.parquet", index=False)
@@ -1758,7 +1782,8 @@ def main(argv=None):
     lines = [
         f"# Respiratory event benchmark ({summary['mode']})",
         "",
-        METHODS,
+        METHODS.replace("an anti-aliased analysis grid for both systems",
+                        summary["hcp_sampling"] + " for phrenic, phrenic_tier2 and lynch_belt") if args.tier2 else METHODS,
         "",
         f"HCP belt analysis: {str(args.hcp_analysis_hz) + ' Hz ceiling' if args.hcp_analysis_hz else 'native rate'}. Annotator: {args.backend}. Burst template: {summary['burst_template']}. HCP split: {summary['hcp_split']}.",
         "",

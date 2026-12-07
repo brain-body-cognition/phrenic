@@ -13,6 +13,13 @@ from .detect import (
 from .drive import simulate_mechanics_core
 from .fnirs import fnirs_from_state
 from .gas import simulate_two_pool_co2
+from .hypotheses import (
+    HypothesisTestResult,
+    refine_with_forward_model,
+    score_burst_window,
+    score_clipped_breath,
+    score_flat_belt,
+)
 from .inverse import SimulationPosterior
 from .landmarks import (
     LANDMARK_COLUMNS,
@@ -73,6 +80,7 @@ __all__ = [
     "AnnotationResult",
     "BlindPrior",
     "Hardware",
+    "HypothesisTestResult",
     "LandmarkResult",
     "NormativePrior",
     "PhysiologicalState",
@@ -98,12 +106,16 @@ __all__ = [
     "meg_head_coils_from_volume",
     "motion_artifact_wave",
     "pupil_from_state",
+    "refine_with_forward_model",
     "register_sensor",
     "render_sensors",
     "replay_sensor_array",
     "resolve_mechanics_params",
     "resp_emg_from_state",
     "save_simulation_figure",
+    "score_burst_window",
+    "score_clipped_breath",
+    "score_flat_belt",
     "sensor_metadata",
     "simulate",
     "simulate_batch",

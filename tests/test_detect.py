@@ -405,3 +405,82 @@ def test_scanner_belt_hold_phase_with_reversed_wiring(phase, subtype):
         assert holds.subtype.tolist() == [subtype]
         sighs = result.events.query("event_type == 'sigh'")
         assert not ((sighs.onset_s < holds.end_s.iat[0]) & (sighs.end_s > holds.onset_s.iat[0])).any()
+
+
+@pytest.mark.parametrize("sign", [1, -1])
+def test_forward_breath_censoring_symmetry_and_clock(sign):
+    from phrenic import score_clipped_breath
+
+    fs = 20
+    t = np.arange(80 * fs) / fs
+    x = np.minimum(-np.cos(2*np.pi*t/4), 0.8)
+    mask = x == 0.8
+    direct = score_clipped_breath(x, fs, 32, 36, clip_mask=mask)
+    reflected = score_clipped_breath(sign*x, fs, 132, 136, time_s=t+100, clip_mask=mask)
+    assert set(direct.posteriors) == {"normal_breath", "deep_breath"}
+    assert direct.winning_hypothesis == max(direct.posteriors, key=direct.posteriors.get)
+    assert sum(direct.posteriors.values()) == pytest.approx(1)
+    assert reflected.log_bf == pytest.approx(direct.log_bf)
+    assert reflected.estimates == pytest.approx(direct.estimates)
+    assert 1 <= direct.estimates["reconstructed_depth_ratio"] <= 3.3
+
+
+def test_forward_hold_phase_marginalisation():
+    from phrenic import score_flat_belt
+
+    fs = 20
+    t = np.arange(80 * fs) / fs
+    x = np.cos(2*np.pi*t/4)
+    inside = (t >= 32) & (t < 44)
+    x[inside] = np.exp(-(t[inside]-32)/3.2)
+    positive, negative, unknown = (score_flat_belt(x, fs, 32, 44, polarity=sign) for sign in (1, -1, None))
+    assert positive.posteriors["insp_hold"] == pytest.approx(negative.posteriors["exp_hold"])
+    assert positive.log_bf == pytest.approx(unknown.log_bf)
+    assert unknown.posteriors["insp_hold"] == unknown.posteriors["exp_hold"]
+    assert set(unknown.posteriors) == {"insp_hold", "exp_hold", "post_sigh_ac_decay", "strap_loose"}
+    assert sum(unknown.posteriors.values()) == pytest.approx(1)
+    assert 1.5 <= unknown.estimates["estimated_tau_ac_s"] <= 6
+
+
+def test_forward_envelope_gain_invariance_and_gaps():
+    from phrenic import score_burst_window
+
+    fs = 20
+    t = np.arange(100 * fs) / fs
+    x = (1 + 0.5*np.cos(2*np.pi*t/40)) * np.cos(2*np.pi*t/4)
+    h = score_burst_window(x, fs, 40, 65)
+    scaled = score_burst_window(3*x + 8, fs, 40, 65)
+    assert set(h.posteriors) == {"tapering_burst", "slow_depth_wave", "isolated_or_motion"}
+    assert scaled.posteriors == pytest.approx(h.posteriors)
+    assert sum(h.posteriors.values()) == pytest.approx(1)
+    assert np.isfinite(h.log_bf)
+    x[(t > 42) & (t < 46)] = np.nan
+    with pytest.raises(ValueError, match="fault or clock gap"):
+        score_burst_window(x, fs, 40, 65)
+
+
+def test_forward_refinement_is_independent_and_preserves_export_clock():
+    from copy import deepcopy
+
+    from phrenic import refine_with_forward_model
+
+    fs = 20
+    sim = simulate_respiration(duration_s=100, fs=fs, hold_intervals_s=((42, 12),), seed=7)
+    t, x = sim["time_s"] + 5, sim["ac_belt"]
+    original = annotate_respiration(x, fs, time_s=t, sensor="ac_belt", run_id="test", source_channel="strap")
+    before = deepcopy(original)
+    refined = refine_with_forward_model(original, x, fs, time_s=t)
+    assert "tier2_hypotheses" not in original.summary
+    assert original.scores == before.scores
+    for key in ("events", "breaths", "resp_events", "sensor_events"):
+        pd.testing.assert_frame_equal(getattr(original, key), getattr(before, key))
+    for key in original.traces:
+        np.testing.assert_equal(original.traces[key], before.traces[key])
+        assert not np.shares_memory(refined.traces[key], original.traces[key])
+    assert set(refined.summary["tier2_hypotheses"]) == {"sigh", "tapering_burst", "pause_or_hold"}
+    assert set(refined.resp_events.run_id).issubset({"test"})
+    for kind, key in [("sigh", "sigh"), ("tapering_burst", "burst"), ("pause_or_hold", "pause")]:
+        count = refined.events.event_type.eq(kind).sum()
+        assert refined.scores[key + "_rate_per_min"] == pytest.approx(60*count/refined.summary["observed_s"])
+    with pytest.raises(ValueError, match="sample clock"):
+        refine_with_forward_model(original, x, fs, time_s=t+1)
