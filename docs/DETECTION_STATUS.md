@@ -4,7 +4,7 @@
 
 ## Two-Tier Architecture (Keeping Claims Honest)
 
-- **Tier 1 — Fast physiology-informed detection (current `landmarks.py` & `detect.py`):** Transparent, zero-training signal rules guided by physical knowledge of sensors and physiology (AC high-pass decay direction, surge-and-taper envelope shape with soft pre-burst dip support, recovery-breath + SpO₂ confirmation, and cardiac RSA phase alignment). Fast enough to run across thousands of hours of HARP recordings and inspect directly on Visual Sniff Sheets. We name this honestly as physiology-informed detection—not forward-model inference.
+- **Tier 1 — Fast physiology-informed detection (current `landmarks.py` & `detect.py`):** Transparent, zero-training signal rules guided by physical knowledge of sensors and physiology (multi-scale `log RMS` asymmetric surge-and-taper kernels with soft pre-burst dip support, AC high-pass decay direction, cardiac RSA phase alignment). Fast enough to run across thousands of hours of HARP recordings and inspect directly on Visual Sniff Sheets. Named honestly as physiology-informed detection—not forward-model inference.
 - **Tier 2 — True forward-model hypothesis scoring (future, targeted generative inference):** Scoring competing `phrenic` forward-model hypotheses (such as true breath-hold vs. post-sigh AC-filter decay vs. loose strap, or clipped-sigh reconstruction) under `phrenic`'s generative likelihood or an amortised posterior, strictly on ambiguous sensor blind spots where Tier 1 rules hit a ceiling.
 
 ### Decoupling Fast Neural/Arousal Events from CO₂ Feedback
@@ -13,29 +13,41 @@
 
 ## Focus Rings
 
-Natural awake and resting breathing is our core scientific problem. Clinical sleep recordings serve as **out-of-domain stress tests** for our physics and failure modes—we are not building a clinical PSG scorer to compete with hospital sleep software.
-
-- **Ring 1 — Primary Scientific Focus:** Within-breath landmarks, cardiac-assisted unknown-belt polarity, isolated deep breaths / sighs, tapering breathing bursts, voluntary peak/trough holds, non-respiratory motion rejection, and periodic breathing as the high-loop-gain extreme of the CO₂ feedback loop.
-- **Ring 2 — Out-of-Domain Clinical Stress Tests:** `PSG-IPA` (12 human scorers), `UCDDB` (dual-RIP obstructive vs. central & periodic breathing), and `CAP` (`MCAP-A1/A2/A3` EEG-blind arousal validation).
+Natural awake and resting breathing (spontaneous events and breath landmarks) is our core scientific focus. Sleep PSG cohorts serve only as out-of-domain stress tests—we are not competing with clinical PSG scorers.
 
 ---
 
-## Where We Stand Right Now (`phrenic@78cedba`, Vardent `15064`, private `phrenic-lab@6ce3f5f`)
+## Where We Stand Right Now (`phrenic@2c70066`, Vardent `15074`, private `phrenic-lab@17deecc`)
 
-| Ring | What we are testing | Where we stand | What moved in the Ring 1 pass | What the waveforms show next |
-| :--- | :--- | :--- | :--- | :--- |
-| **1** | **Capnogram onsets** (`CapnoBase`, 42 people) | **Solved** | Exhalation 0.95 → **0.99 F1** (47 ms); inhalation 0.94 → **0.97 F1** (120 ms); cardiogenic plateau ripples eliminated | Minor residual positive shift on slow downstrokes |
-| **1** | **Airflow breath onsets** (`Canterbury`, 20 people) | **Major jump** | **0.52 → 0.79 F1**; median onset error **50 → 20 ms**; baseline chatter phantom breaths cleared | Remaining misses are slow loaded breaths landing ~500 ms outside the tight match window |
-| **1** | **Belt-to-airflow alignment** (`CPAP` / `PEEP`) | **Understood** | `CPAP` abdomen 0.89 F1 (80 ms); `PEEP` improved modestly (0.40 → 0.46) | Remaining low scores are real ~1 s thoracoabdominal phase lag (`CPAP`) and dead flatline RIP channels (`PEEP`) |
-| **1** | **Unknown-belt polarity** (`CPAP`/`PEEP`/`Schumann`/`Fantasia`) | **Cardiac RSA works** | ECG RSA lifts resolved coverage cleanly (`Schumann` 47% → 70%, `Fantasia` 95%) | Waveform shape alone remains unreliable under positive airway pressure |
-| **1** | **Tapering breathing bursts** (HCP 35 timestamps + 1,596 runs) | **Major jump** | Event recall tripled: **26% → 80%** (nearly double `lynch_belt`'s 46%), holding **0.80 run AUC** (vs 0.91 `lynch_belt`, zero BOLD) | Surge-and-taper with soft dip support nails event timing cleanly; closing 0.80 → ~0.88 run AUC is purely run-level aggregation |
-| **1** | **Non-respiratory motion rejection** (HCP 35 motion controls) | **Strong** | Specificity rose **80% → 86%** (30/35 rejected, 12 points ahead of `lynch_belt`'s 74%) | Only 5 of 35 motion controls leak |
-| **1** | **Isolated deep breaths / sighs** (HCP 35 timestamps + 1,596 runs) | **Improving** | Absent-run noise floor collapsed (0.14 → 0.005); run AUC rose **0.55 → 0.65** (event recall 69%) | Still lags `lynch_belt` (0.85 AUC) because mild amplitude-only sighs on quiet runs create an upper tail on Absent scans |
-| **1** | **Voluntary breath-holds** (`UCLA CNP` / `NKI-Rockland`) | **Strong on clean belts** | `UCLA` 0.80 F1 (93% precision); `Rockland` 0.43 F1 | Misses holds with shallow drift ripples; peak vs. trough phase requires known or RSA-inferred belt polarity |
-| **1–2** | **Periodic breathing** (`UCDDB`, Cheyne–Stokes continuum) | **Early signal** | Fixed bout-level evaluation & RIP envelopes (0.00 → **0.07 F1**) | Real `UCDDB` periodic bouts have flat apnoea troughs rather than pure sine envelopes, so the cosine-template gate still rejects them |
-| **2** | **Clinical apnoeas** (`PSG-IPA` 12 scorers · `UCDDB`) | **Major jump** | `PSG-IPA` 9/12 consensus jumped **0.39 → 0.51 F1** (6/12: 0.36 → 0.47); 50-second flat apnoeas are no longer discarded as unplugged sensors | Sniff sheets show we now hit every 50 s apnoea, but our rolling baseline drops mid-apnoea and clips the call to ~15–20 s (failing IoU ≥ 0.30) |
-| **2** | **Obstructive vs. central** (`UCDDB` dual RIP) | **Steady** | 59% accuracy on matched events | Needs cleaner strap-quality gating |
-| **2** | **Cortical arousal coupling** (`CAP`, 34 nights, EEG blind) | **Confirmed** | Clean `A1 → A2 → A3` gradient (0.80 → 1.07 → 1.29×) with burst chains preserved | Some long 50 s `A3` arousals still emit individual sighs alongside bursts |
+### Spontaneous Natural Breathing Events & Landmarks (Ring 1 Focus)
+
+| What we are testing | Where we stand | Current evidence (`phrenic` vs. human / baseline) | What the waveforms & checks tell us |
+| :--- | :--- | :--- | :--- |
+| **Tapering breathing bursts** (HCP 35 timestamps + 1,596 runs) | **Human-rater parity reached** | **0.88 run AUC** (matches JDP–CJL human inter-rater AUC **0.88**, vs 0.91 `lynch_belt` using published template); **74% timestamp recall** (nearly double `lynch_belt`'s 46%), zero fMRI BOLD | 3-scale L2-normalised `log RMS` asymmetric kernels (8, 16, 32 s) with soft pre-burst dip support cleanly separate burst scans from quiet scans without any cohort-specific template |
+| **Motion rejection** (HCP 35 marked motion controls) | **Strong** | **91% specificity** (32/35 rejected, vs 74% for `lynch_belt`) | Only 3 of 35 non-respiratory motion controls trigger a false respiratory call |
+| **Isolated deep breaths / sighs** (HCP 35 timestamps + 1,596 runs) | **Not at parity yet** | **0.65 run AUC** / 66% recall (vs 0.85 / 97% for `lynch_belt`) | Absent scans still show an upper tail from mild irregular slow breaths (`expansion >= 1.15`)—still needs tighter amplitude/prominence separation before trusting belt-only sigh traits |
+| **Capnogram onsets** (`CapnoBase`, 42 people) | **Solved** | Exhalation **0.99 F1** (47 ms) · Inhalation **0.97 F1** (120 ms) | Clean match to human raters across 42 recordings |
+| **Airflow breath onsets** (`Canterbury`, 20 people) | **Strong** | **0.79 F1**, **20 ms** median onset error | Baseline zero-flow chatter resolved; remaining misses sit near the ±500 ms boundary on slow loaded breaths |
+| **Belt-to-airflow & polarity** (`CPAP`, `PEEP`, `Schumann`, `Fantasia`) | **Understood** | `CPAP` abdomen **0.89 F1** (80 ms); ECG RSA lifts resolved polarity coverage 47% → 70% (`Schumann`) and 95% (`Fantasia`) | Waveform shape alone fails under positive pressure; cardiac RSA is the reliable polarity cue |
+| **Voluntary breath-holds** (`UCLA CNP` / `NKI-Rockland`) | **Strong on clean belts** | `UCLA` **0.81 F1** (93% precision, 71% recall); `Rockland` 0.43 F1 | Misses holds with shallow drift ripples; peak vs. trough phase requires known or RSA-inferred polarity |
+| **Coughs & swallows** | **Exploratory only** | Airflow/thermistor sharp expiratory spikes tagged `unvalidated_exploratory`; single-belt spikes kept as transient motion | Zero human-labelled cough/swallow ground truth in HARP yet; kept honest to avoid overclaiming |
+| **EEG-blind arousal check** (`CAP`, 34 nights) | **Confirmed** | Bursts step cleanly across `MCAP-A1 → A2 → A3` (0.79 → 1.01 → 1.29×) | Confirms physiology-only burst calls track cortical micro-arousals |
+
+---
+
+## Are Tapering Bursts & Deep Breaths Stable Day-to-Day Traits? (HCP `n = 399`, Day 1 `REST1` vs. Day 2 `REST2`)
+
+Evaluated across all 399 Lynch & Power HCP participants (1,596 runs), with a strict **low-clipping guardrail** (`< 1%` native-belt clipping on both days, `n = 45`) so repeatable strap clipping cannot masquerade as biology:
+
+| Phenotype & measure | All runs (`n = 399`) Day 1–Day 2 `r` / ICC | Low-clipping (`n = 45`) Day 1–Day 2 `r` / ICC | Sex difference (Male − Female, 1,596 runs) |
+| :--- | :---: | :---: | :---: |
+| **Human consensus · Bursts** (JDP + CJL) | 0.47 / 0.47 | 0.42 / 0.42 | **+12.7 pp** higher in males |
+| **`phrenic` · Burst rate** (parity reached: 0.88 AUC) | **0.53 / 0.53** | **0.40 / 0.41** | **+14.5 pp** higher in males |
+| `lynch_belt` · Burst score (published template) | 0.55 / 0.55 | 0.44 / 0.43 | — |
+| **Human consensus · Deep breaths** (JDP + CJL) | 0.47 / 0.47 | 0.26 / 0.25 | +1.9 pp (near zero) |
+| `phrenic` · Sigh rate *(below parity: 0.65 AUC)* | 0.54 / 0.54 | 0.53 / 0.53 | +8.2 pp *(caution: likely artefacts/depth bleed)* |
+
+**Takeaway:** Tapering breathing bursts are a **genuinely moderate, day-to-day repeatable individual trait** (`r ≈ 0.40–0.53`) with a reproducible **male sex bias (~12–15 percentage points)**—verified identically by human raters and physiology-only `phrenic` (zero BOLD) and surviving strictly on unclipped recordings. Isolated deep breaths also show moderate human repeatability overall (`r = 0.47`) with no sex bias, weakening on low-clipping runs (`r = 0.26`), and `phrenic` still needs deep-breath parity before its belt-only sigh score can be interpreted as a clean deep-breath trait.
 
 ---
 
@@ -43,3 +55,5 @@ Natural awake and resting breathing is our core scientific problem. Clinical sle
 
 - Baseline sniff sheets (Vardent `15061`): private `phrenic-lab@012ac17` (`results/sl1286_sniff_v2/figures/`).
 - Ring 1 pass sniff sheets (Vardent `15064`): private `phrenic-lab@6ce3f5f` (`results/sl1286_sniff_v3/figures/`).
+- Spontaneous-events v4 & HCP Day 1–Day 2 stability (Vardent `15074`): private `phrenic-lab@17deecc` (`results/sl1286_spontaneous_v4/`).
+
