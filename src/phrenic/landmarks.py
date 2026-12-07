@@ -13,6 +13,7 @@ import numpy as np
 import pandas as pd
 from scipy.integrate import trapezoid
 from scipy.ndimage import gaussian_filter1d, maximum_filter1d, minimum_filter1d
+from scipy.optimize import brentq
 from scipy.signal import butter, find_peaks, hilbert, sosfiltfilt
 
 from .types import Hardware
@@ -40,8 +41,20 @@ LANDMARK_COLUMNS = (
     "polarity_known",
     "source_sensor",
     "segment",
+    "tptif_ti",
+    "tptef_te",
+    "peak_timing_asym",
+    "flatness_in",
+    "flatness_ex",
+    "q_peak_in",
+    "q_peak_ex",
+    "log_peak_flow_ratio",
+    "etco2",
+    "etco2_time_s",
+    "phase3_slope",
 )
-SENSORS = {"airflow", "capnogram", "rip", "belt", "ac_belt", "thermistor", "impedance", "mri_b0"}
+FLOW_SENSORS = {"airflow", "nasal_pressure"}
+SENSORS = FLOW_SENSORS | {"capnogram", "rip", "belt", "ac_belt", "thermistor", "impedance", "mri_b0"}
 
 
 @dataclass
@@ -153,7 +166,7 @@ def _faults(x, t, fs, sensor, clip_mask, loose_mask):
         # A flatline flag (including an upstream ADC flag) describes the
         # samples, not their cause. Recover only a quiet, bounded interval
         # with recognisable breaths on both flanks of this continuous clock.
-        if sensor in {"airflow", "thermistor", "rip", "ac_belt", "belt", "impedance"}:
+        if sensor in FLOW_SENSORS or sensor in {"thermistor", "rip", "ac_belt", "belt", "impedance"}:
             for i, j in _runs(loose[lo:hi]):
                 if not 10 <= (j - i) / fs <= 120:
                     continue
@@ -181,7 +194,7 @@ def _faults(x, t, fs, sensor, clip_mask, loose_mask):
     return rail, loose
 
 
-def _flow_zero(y, fs):
+def _flow_zero(y, fs, nasal=False):
     """Estimate zero via slow-slope samples near the local balanced-flow mean."""
     width = _window(fs, 24)
     centres = np.unique(np.r_[0, np.arange(0, len(y), _window(fs, 3)), len(y) - 1])
@@ -191,7 +204,19 @@ def _flow_zero(y, fs):
         a, b = max(0, c - width // 2), min(len(y), c + width // 2 + 1)
         v = y[a:b]
         scale = np.ptp(np.quantile(v, [0.02, 0.98]))
-        mean = np.mean(np.clip(v, *np.quantile(v, [0.01, 0.99])))
+        trimmed = np.clip(v, *np.quantile(v, [0.01, 0.99]))
+        mean = np.mean(trimmed)
+        if nasal and np.ptp(trimmed):
+            # Balance inspired and expired *flow* when estimating the pressure offset.
+            low = trimmed.min()
+            span = np.ptp(trimmed)
+            normalised = (trimmed - low) / span
+
+            def net_flow(level, pressure=normalised):
+                residual = pressure - level
+                return np.mean(np.sign(residual) * np.sqrt(abs(residual)))
+
+            mean = low + span * brentq(net_flow, 0, 1)
         # A shallow tidal extremum is slow too. Keep the zero estimate
         # close to the balanced-flow mean during dip–surge transitions.
         near = abs(v - mean) <= 0.08 * scale
@@ -202,8 +227,10 @@ def _flow_zero(y, fs):
 
 
 def _velocity(y, fs, sensor, compensate_lag=False):
-    if sensor in {"airflow", "thermistor"}:
-        q = _flow_zero(y, fs)
+    if sensor in FLOW_SENSORS or sensor == "thermistor":
+        q = _flow_zero(y, fs, nasal=sensor == "nasal_pressure")
+        if sensor == "nasal_pressure":
+            q = np.sign(q) * np.sqrt(abs(q))
         if sensor == "thermistor" and compensate_lag and len(q) > 1:
             # Invert the default one-pole thermal response after noise smoothing.
             alpha = np.exp(-1 / (fs * Hardware().thermistor_tau_s))
@@ -219,15 +246,15 @@ def _states(v, fs, sensor):
     # Use local slope scale so that attenuation and posture changes do not
     # determine the threshold for the remainder of the night.
     ref = pd.Series(abs(v)).rolling(_window(fs, 20), center=True, min_periods=1).quantile(0.88).to_numpy()
-    fraction = 0.025 if sensor in {"airflow", "thermistor"} else 0.095
+    fraction = 0.025 if sensor in FLOW_SENSORS or sensor == "thermistor" else 0.095
     threshold = fraction * np.maximum(ref, np.quantile(abs(v), 0.9) * 0.15)
     core = np.where(v > threshold, 1, np.where(v < -threshold, -1, 0)).astype(np.int16)
     for a, b in _spans(core):
         if core[a] and b - a < 0.14 * fs:
             core[a:b] = 0
-    if sensor == "airflow":
-        # Accept flow lobes on their integrated magnitude before refining
-        # onset timing at zero. A long quiet gap can have its own chatter scale.
+    if sensor in FLOW_SENSORS or sensor in {"rip", "belt", "ac_belt"}:
+        # Integral of flow measures volume; integral of belt speed measures
+        # displacement. Brief reversals must accumulate a plausible excursion.
         breath_scale = np.quantile(abs(v), 0.98)
         lobes = [(a, b) for a, b in _spans(core) if core[a]]
         areas = [np.sum(abs(v[a:b])) for a, b in lobes if np.max(abs(v[a:b])) > 0.15 * breath_scale]
@@ -235,6 +262,7 @@ def _states(v, fs, sensor):
         for a, b in lobes:
             if np.max(abs(v[a:b])) < 0.04 * breath_scale or np.sum(abs(v[a:b])) < area_floor:
                 core[a:b] = 0
+    if sensor in FLOW_SENSORS:
         # Locate the return to zero within each gap bracketed by accepted
         # flow lobes. The larger threshold above rejects isolated noise;
         # using it for phase timing would systematically trim both lobes.
@@ -277,20 +305,20 @@ def _capno_states(y, slope_states, fs):
     low_zone = y <= high - 0.75 * swing
     states = np.full(len(y), 999, np.int16)
     zones = np.where(high_zone, 1, np.where(low_zone, -1, 0))
-    previous, leave = 0, 0
+    speed = np.gradient(y)
+    curvature = np.gradient(speed)
+    previous, enter, leave = 0, 0, 0
     for a, b in _spans(zones):
         zone = zones[a]
         if not zone:
             continue
         if previous and previous != zone:
             if zone == -1:
-                # Inspiration at the descending 65%-of-plateau crossing.
-                k = (
-                    leave
-                    + np.flatnonzero(y[leave : a + 1] <= low[leave : a + 1] + 0.65 * swing[leave : a + 1])[
-                        0
-                    ]
-                )
+                # Only a confirmed washout can end a plateau. Follow its
+                # descending flank back to the knee of the smoothed gas trace.
+                left = max(enter, leave - _window(fs, 0.5))
+                steep = leave - 1 + np.argmin(speed[leave - 1 : a + 1])
+                k = left + np.argmin(curvature[left : steep + 1])
             else:
                 # Preserve expiration at the foot of the CO2 upstroke.
                 k = a
@@ -305,8 +333,142 @@ def _capno_states(y, slope_states, fs):
             states[end:b] = 0 if zone == 1 else 2
         else:
             states[leave:b] = 0 if zone == 1 else 2
-        previous, leave = zone, b
+        previous, enter, leave = zone, a, b
     return states
+
+
+def _crossing(q, t, level, anchor):
+    """Rising crossing nearest a confirmed edge, interpolated on the native clock."""
+    left = np.flatnonzero((q[:-1] <= level) & (q[1:] > level))
+    if not left.size:
+        return t[anchor]
+    times = t[left] + (level - q[left]) / (q[left + 1] - q[left]) * (t[left + 1] - t[left])
+    return times[np.argmin(abs(times - t[anchor]))]
+
+
+def _belt_foot(raw, y, v, acceleration, t, left, movement, fs, dwell):
+    # Between contiguous movements the displacement extremum is the foot.
+    # Across a dwell, follow the next moving flank to its acceleration elbow.
+    edge, sign = movement.start, movement.sign
+    lo = max(left, edge - _window(fs, 0.5))
+    hi = min(movement.peak, edge + _window(fs, 0.2))
+    if not dwell:
+        return t[lo + np.argmin(sign * y[lo : hi + 1])]
+    # A coarse displacement encoder can report a long flat extremum even
+    # through a smooth turn. The first two resolved steps bracket the early
+    # moving flank. Near a rounded foot displacement grows quadratically,
+    # so extrapolate sqrt(displacement) to zero from the half-code crossings.
+    raw_flank = sign * raw[lo : movement.stop]
+    foot = np.argmin(raw_flank[: hi - lo + 1])
+    steps = np.flatnonzero(np.diff(raw_flank[foot:])) + foot + 1
+    if len(steps) >= 2:
+        first, second = steps[:2]
+        height = raw_flank[first] - raw_flank[foot]
+        increment = raw_flank[second] - raw_flank[first]
+        if first - foot >= 3 and second - first >= 3 and height > 0 and np.isclose(
+            increment, height, rtol=0.02, atol=0
+        ):
+            t1, t2 = (0.5 * (t[lo + j - 1] + t[lo + j]) for j in (first, second))
+            return max(t[lo + foot], t1 - (t2 - t1) / (np.sqrt(3) - 1))
+    speed = sign * v[lo : hi + 1]
+    # Leaving the preceding movement also bends the trace, but with the
+    # opposite velocity. Search only the new flank's initial acceleration.
+    moving = speed > 0.02 * speed.max()
+    if not moving.any():
+        return t[edge]
+    curvature = np.where(moving, sign * acceleration[lo : hi + 1], -np.inf)
+    if curvature.max() <= 0:
+        return t[edge]
+    elbow = lo + np.argmax(curvature)
+    # A rounded turn accumulates displacement before the slope detector
+    # fires. Intersect the accelerating velocity tangent with zero velocity.
+    tangent = t[elbow] - v[elbow] / acceleration[elbow]
+    return max(t[lo], tangent)
+
+
+@dataclass
+class _Movement:
+    sign: int
+    start: int
+    stop: int
+    peak: int
+    onset: float
+    offset: float
+
+
+def _movements(st, v, y, raw, t, fs, sensor):
+    """Confirm alternating lobes first, then refine their shared boundaries."""
+    lobes = []
+    for i, j in _spans(st):
+        sign = st[i]
+        if sign not in (-1, 1):
+            continue
+        # Join interruptions of the same movement (e.g. interrupted expansion).
+        if lobes and lobes[-1].sign == sign:
+            i = lobes.pop().start
+        profile = y if sensor in FLOW_SENSORS else v
+        peak = i + np.argmax(sign * profile[i:j])
+        end = t[j] if j < len(t) else t[-1] + 1 / fs
+        lobes.append(_Movement(sign, i, j, peak, t[i], end))
+
+    belt = sensor in {"rip", "belt", "ac_belt"}
+    if not belt and sensor not in FLOW_SENSORS:
+        return lobes
+    if belt:
+        foot_trace = gaussian_filter1d(raw, max(0.5, fs * 0.035), mode="nearest")
+        velocity = np.gradient(foot_trace, t)
+        acceleration = np.gradient(velocity, t)
+    for previous, current in itertools.pairwise(lobes):
+        edge = current.start
+        left = previous.peak
+        stop = previous.stop
+        dwell = stop < edge
+        if belt:
+            onset = _belt_foot(raw, foot_trace, velocity, acceleration, t, left, current, fs, dwell)
+            offset = min(t[stop], onset) if dwell else onset
+        else:
+            flank = slice(left, current.peak + 1)
+            q = current.sign * y[flank]
+            times = t[flank]
+            # A pause has two physical edges. Time active flow on each side
+            # at 5% of its own peak; a direct reversal has one shared zero.
+            level = 0.05 * q[-1] if dwell else 0.
+            onset = _crossing(q, times, level, edge - left)
+            offset = onset
+            if dwell:
+                offset = min(onset, _crossing(q, times, 0.05 * q[0], stop - left))
+        current.onset = onset
+        previous.offset = offset
+        # Keep sample states consistent with the fractional breath timestamps.
+        i, j = t.searchsorted([offset, onset])
+        st[min(stop, i) : i] = previous.sign
+        st[i:j] = 2 if current.sign == -1 else 0
+        st[j : max(j, edge)] = current.sign
+    return lobes
+
+
+def _lobe_area(y, t, lobe):
+    """Integrate the active lobe, including both fractional edge intervals."""
+    lo = t.searchsorted(lobe.onset, side="right")
+    hi = t.searchsorted(lobe.offset)
+    edges = np.interp([lobe.onset, lobe.offset], t[max(0, lo - 1) : hi + 1], y[max(0, lo - 1) : hi + 1])
+    values = lobe.sign * np.r_[edges[0], y[lo:hi], edges[1]]
+    return trapezoid(np.maximum(values, 0), np.r_[lobe.onset, t[lo:hi], lobe.offset])
+
+
+def _plateau(y, t, exp, end):
+    """End-tidal maximum and Phase III slope in native gas units per second."""
+    gas = y[exp.start:end]
+    peak = end - 1 - np.argmax(gas[::-1])
+    # Exclude the Phase II upstroke before fitting the middle half of Phase III.
+    high = gas[0] + 0.85 * (y[peak] - gas[0])
+    plateau = exp.start + np.flatnonzero(gas >= high)[0]
+    lo, hi = t.searchsorted(t[plateau] + np.array([0.25, 0.75]) * (t[end] - t[plateau]),
+                            side="left")
+    slope = np.nan
+    if hi - lo >= 2:
+        slope = np.polyfit(t[lo:hi] - t[lo], y[lo:hi], 1)[0]
+    return peak, slope
 
 
 def _rsa(y, t, fs, cardiac, rate, origin, is_ppg):
@@ -355,7 +517,7 @@ def infer_polarity(
     the subthreshold cue magnitude. The signed vote is retained in evidence.
     """
     x, t = _inputs(signal, fs, sensor, time_s)
-    if sensor in {"airflow", "capnogram"}:
+    if sensor in FLOW_SENSORS or sensor == "capnogram":
         return PolarityEstimate(1, "known", 1.0, {})
     dwell, duty, cardiac = [], [], []
     for a, b in _segments(t, np.isfinite(x), fs):
@@ -428,6 +590,9 @@ def extract_landmarks(
 ) -> LandmarkResult:
     """Extract complete cycles. Capnogram peaks denote the plateau before CO2 fall.
 
+    Flow peaks are positive phase magnitudes (L/s for airflow, relative flow
+    for nasal pressure); flatness is active mean flow divided by peak flow.
+    Only calibrated airflow supplies tidal volume. Gas metrics use native units.
     With capno delay compensation all output times use the corrected gas clock.
     Finite bounded flatlines with cyclic recovery can clear a loose flag. Unknown-polarity cycle
     times remain usable as instrument phase but have no anatomical sign.
@@ -461,41 +626,46 @@ def extract_landmarks(
         segment_ids[a:b] = seg
         if b - a < 3:
             continue
-        v, y = _velocity(x[a:b] * (p.polarity or 1), fs, sensor, compensate_lag)
+        raw = x[a:b] * (p.polarity or 1)
+        v, y = _velocity(raw, fs, sensor, compensate_lag)
         st = _states(v, fs, sensor)
         if sensor == "capnogram":
             st = _capno_states(y, st, fs)
+        clock = t[a:b]
+        lobes = _movements(st, v, y, raw, clock, fs, sensor)
         states[a:b] = st
-        # Join interruptions of the same movement, e.g. a swallow or
-        # interrupted expansion. Only an opposing lobe starts a new phase.
-        lobes = []
-        for i, j in _spans(st):
-            s = st[i]
-            if s not in (-1, 1):
-                continue
-            if lobes and lobes[-1][0] == s:
-                lobes[-1] = (s, lobes[-1][1], j)
-            else:
-                lobes.append((s, i, j))
         for first, second, third in zip(lobes, lobes[1:], lobes[2:]):
-            if first[0] != 1:
+            if first.sign != 1 or first.start == 0:
                 continue
-            _, i, k = first
-            _, l, n = second
-            m = third[1]
-            if not 0.6 <= t[a + m] - t[a + i] <= 180 or i == 0 or n >= len(v):
-                continue
-            peak_i = i + np.argmax(v[i:k])
-            peak_e = l + np.argmin(v[l:n])
+            start, ie = first.onset, first.offset
+            es, ee = second.onset, second.offset
+            end = third.onset
+            peak_i, peak_e = first.peak, second.peak
+            etco2 = etco2_time = slope = np.nan
             if sensor == "capnogram":
-                # Expiration persists through the alveolar plateau; CO2
-                # alone does not measure end-inspiratory or expiratory flow.
-                peak_e = m - 1 - np.argmax(y[l:m][::-1])
-                k, n = l, m
-            start, ip, ie, es, ep, ee, end = t[a + np.array([i, peak_i, k, l, peak_e, n, m])]
+                # Gas remains in expiration through the alveolar plateau.
+                ie, ee = es, end
+                peak_e, slope = _plateau(y, clock, second, third.start)
+                etco2, etco2_time = y[peak_e], clock[peak_e]
             dur, ti, te = end - start, ie - start, ee - es
-            vt = trapezoid(np.maximum(y[i:k], 0), t[a + i : a + k]) if sensor == "airflow" else np.nan
+            if not 0.6 <= dur <= 180 or ti <= 0 or te <= 0:
+                continue
+            ip, ep = clock[peak_i], clock[peak_e]
+            i, m = clock.searchsorted([start, end])
+            if i >= m:
+                continue
             exc = np.ptp(y[i:m])
+            flow_shape = (np.nan,) * 8
+            vt = np.nan
+            if sensor in FLOW_SENSORS:
+                qi, qe = y[peak_i], -y[peak_e]
+                if qi > 0 and qe > 0:
+                    ai, ae = _lobe_area(y, clock, first), _lobe_area(y, clock, second)
+                    tpi, tpe = (ip - start) / ti, (ep - es) / te
+                    flow_shape = (tpi, tpe, tpi - tpe, ai / (ti * qi), ae / (te * qe),
+                                  qi, qe, np.log(qi / qe))
+                    if sensor == "airflow":
+                        vt = ai
             records.append(
                 (
                     start,
@@ -520,6 +690,10 @@ def extract_landmarks(
                     status,
                     sensor,
                     seg,
+                    *flow_shape,
+                    etco2,
+                    etco2_time,
+                    slope,
                 )
             )
     # Faults and missing clock intervals break runs even if signs match.

@@ -1,7 +1,8 @@
 """Local forward-model comparisons for ambiguous AC respiratory belt events.
 
-Evidences average over discrete, uniform nuisance priors. Gaussian scatter is
-estimated from adjacent breathing and held fixed across competing models.
+Template evidences average over nuisance grids. Competing models share an
+AR(1) residual model estimated on adjacent breathing at the scoring cadence.
+Rail probabilities use a Bartlett-weighted composite likelihood.
 Probabilities are conditional on the listed hypotheses and these local priors.
 """
 
@@ -41,13 +42,14 @@ def _logmean(values):
     return float(np.logaddexp.reduce(values.ravel()) - np.log(values.size))
 
 
-def _result(models, targets, estimates, *, unresolved=False):
+def _result(models, targets, estimates, *, unresolved=False, log_prior=None):
     # Equal prior within the physiological family; duplicating an unknown
     # polarity must not count as additional evidence for a hold.
     evidence = np.array(list(models.values()))
     target = np.array([name in targets for name in models])
     bf = _logmean(evidence[target]) - evidence[~target].max()
-    posterior = dict(zip(models, map(float, softmax(evidence)), strict=True))
+    weights = evidence if log_prior is None else evidence + log_prior
+    posterior = dict(zip(models, map(float, softmax(weights)), strict=True))
     winner = max(posterior, key=posterior.get)
     if unresolved and winner in targets:
         winner = "hold_phase_unknown"
@@ -83,7 +85,7 @@ def _baseline(x, t, fs, dur, clipped):
     amp = (high - low) / 2
     if amp <= 8 * np.spacing(max(abs(low), abs(high))):
         raise _InsufficientData("No measurable reference excursion")
-    periods, residuals, cycle_scales, cycle_centres = [], [], [], []
+    periods, cycle_scales, cycle_centres = [], [], []
     for a, b in _runs(flank):
         y = x[a:b]
         sm = gaussian_filter1d(y, max(0.5, fs * 0.18))
@@ -102,16 +104,62 @@ def _baseline(x, t, fs, dur, clipped):
                 offset, cosine, sine = np.linalg.lstsq(design, y[samples], rcond=None)[0]
                 cycle_scales.append(np.hypot(cosine, sine))
                 cycle_centres.append(offset)
-        residuals.append((y - sm)[~clipped[a:b]])
     if not periods:
         raise _InsufficientData("No complete reference cycles")
-    # The floor represents between-breath shape error of the sinusoidal
-    # chest-wall approximation, in the same units as the Gaussian residual.
     centre = (low + high) / 2
     if cycle_scales:
         amp, centre = np.median(cycle_scales), np.median(cycle_centres)
-    sigma = max(0.18 * amp, 1.4826 * np.median(np.abs(np.concatenate(residuals))))
-    return centre, amp, np.median(periods), sigma
+    return centre, amp, np.median(periods)
+
+
+@dataclass
+class _ARNoise:
+    phi: float
+    sigma: float  # Innovation SD in the units of the scoring signal.
+
+    @property
+    def first(self):
+        return np.sqrt(1 - self.phi**2)
+
+    def whiten(self, r):
+        # Stationary marginal for the first observation of each contiguous run.
+        e = np.empty_like(r, dtype=float)
+        e[..., 0] = self.first * r[..., 0]
+        e[..., 1:] = r[..., 1:] - self.phi * r[..., :-1]
+        return e
+
+    def ll(self, residual):
+        return -0.5 * np.sum((self.whiten(residual) / self.sigma) ** 2, axis=-1)
+
+
+def _fit_noise(residual, flank, floor):
+    # Only adjacent uncensored flank samples contribute lag pairs. The floor
+    # is marginal template scatter, expressed on the innovation scale below.
+    pairs = flank[1:] & flank[:-1]
+    prev, curr = residual[:-1][pairs], residual[1:][pairs]
+    if not len(prev):
+        raise _InsufficientData("No adjacent clean reference samples")
+    energy = prev @ prev
+    phi = float(np.clip(prev @ curr / energy, 0, 0.97)) if energy > len(prev) * (1e-8 * floor) ** 2 else 0.0
+    innov = curr - phi * prev
+    sigma = max(floor * np.sqrt(1 - phi**2), np.sqrt(np.mean(innov**2)))
+    return _ARNoise(phi, sigma)
+
+
+def _belt_noise(x, t, dur, period, amp, clipped):
+    # Remove the local respiratory fundamental before estimating residual
+    # persistence. Fit each side independently and never bridge the event.
+    residual = np.zeros_like(x)
+    flank = np.zeros(len(x), bool)
+    for side in (t < 0, t >= dur):
+        clean = side & ~clipped
+        if clean.sum() < 4:
+            continue
+        phase = 2 * np.pi * t[clean] / period
+        design = np.column_stack((np.ones(len(phase)), np.cos(phase), np.sin(phase)))
+        residual[clean] = x[clean] - design @ np.linalg.lstsq(design, x[clean], rcond=None)[0]
+        flank |= clean
+    return _fit_noise(residual, flank, 0.18 * amp)
 
 
 def _ac_basis(volume, time, fs, hw, rng):
@@ -132,6 +180,10 @@ def score_clipped_breath(
     signal, fs, onset_s, end_s, *, time_s=None, clip_mask=None, ac_highpass_hz=0.05
 ) -> HypothesisTestResult:
     """Compare normal and prolonged deep excursions with a two-sided Tobit likelihood."""
+    return _clipped_breath(signal, fs, onset_s, end_s, time_s, clip_mask, ac_highpass_hz)
+
+
+def _clipped_breath(signal, fs, onset_s, end_s, time_s, clip_mask, ac_highpass_hz, min_duration_ratio=0):
     _check_cutoff(ac_highpass_hz, fs)
     x, t, sl = _window(signal, fs, time_s, onset_s, end_s, 25, 25)
     clipped = (
@@ -140,7 +192,13 @@ def score_clipped_breath(
         else _mask(clip_mask, np.asarray(signal))[sl]
     )
     duration = end_s - onset_s
-    centre, amp, period, sigma = _baseline(x, t, fs, duration, clipped)
+    centre, amp, period = _baseline(x, t, fs, duration, clipped)
+    # Refinement can skip the template grid when the measured duration alone
+    # rules out an upgrade. The public scorer evaluates any positive duration.
+    if duration / period < min_duration_ratio:
+        return None
+    noise = _belt_noise(x, t, duration, period, amp, clipped)
+    rail_weight = (1 - noise.phi) / (1 + noise.phi)
     inside = (t >= 0) & (t < duration)
     age, y = t[inside], x[inside] - centre
     # Infer censoring direction at each rail edge, including a rail below
@@ -153,6 +211,7 @@ def score_clipped_breath(
     upper = upper_local[inside]
     lower = clipped[inside] & ~upper
     observed = ~(upper | lower)
+    observed_runs = list(_runs(observed))
     pole = np.exp(-2 * np.pi * ac_highpass_hz / fs)
     delay = np.exp(-2j * np.pi / (period * fs))
     transfer = pole * (1 - delay) / (1 - pole * delay)
@@ -163,7 +222,10 @@ def score_clipped_breath(
     hw = Hardware(ac_highpass_hz=ac_highpass_hz, noise_level=0, pink_noise_scale=0, postural_drift_scale=0)
     rng = np.random.default_rng(0)
     likelihoods, depths = [], []
-    for stretch in (1.0, 1.15, 1.45, 1.80):
+    # Ordinary breaths can take a little longer or reach a little further.
+    # Share their 1.15-period basis with the deep-breath family.
+    normal = []
+    for stretch in (0.85, 1.0, 1.15, 1.45, 1.80):
         width = stretch * period
         excursion = np.cos(phase) - np.cos(2 * np.pi * np.minimum(age / width, 1) - phase)
         unit = _ac_basis(excursion * amp / abs(transfer), age, fs, hw, rng)
@@ -171,19 +233,35 @@ def score_clipped_breath(
         base = initial
         if age[-1] > width:
             base = initial + _ac_basis(resumed * amp / abs(transfer), age, fs, hw, rng)
-        vt = np.array([1.0] if stretch == 1 else [1.5, 2.0, 2.6, 3.3])
+        vt = np.array(
+            ([1.0, 1.25] if stretch <= 1.15 else []) + ([1.5, 2.0, 2.6, 3.3] if stretch >= 1.15 else [])
+        )
+        normal.extend(vt < 1.5)
         mu = (base + vt[:, None] * unit)[:, None, :] * np.array([-1, 1])[:, None]
-        z = (y - mu) / sigma
-        ll = -0.5 * (z[..., observed] ** 2).sum(axis=-1)
-        ll -= observed.sum() * np.log(sigma * np.sqrt(2 * np.pi))
-        ll += log_ndtr(-z[..., upper]).sum(axis=-1) + log_ndtr(z[..., lower]).sum(axis=-1)
+        residual = y - mu
+        # Restart the observed AR likelihood after every censored interval.
+        # Gaussian normalisers cancel because all means use the same mask.
+        ll = sum((noise.ll(residual[..., a:b]) for a, b in observed_runs), start=np.zeros(mu.shape[:2]))
+        z = residual * (noise.first / noise.sigma)
+        ll += rail_weight * (log_ndtr(-z[..., upper]).sum(axis=-1) + log_ndtr(z[..., lower]).sum(axis=-1))
         likelihoods.extend(np.logaddexp(ll[:, 0], ll[:, 1]) - np.log(2))
         depths.extend(vt)
-    models = {"normal_breath": likelihoods[0], "deep_breath": _logmean(likelihoods[1:])}
-    # Model-averaged tidal amplitude, including the point mass at normal depth.
-    logweights = np.asarray(likelihoods) - np.r_[0, np.repeat(np.log(12), 12)]
+    likelihoods = np.array(likelihoods)
+    normal = np.array(normal)
+    models = {"normal_breath": _logmean(likelihoods[normal]), "deep_breath": _logmean(likelihoods[~normal])}
+    # Conservative 1:9 prior odds for an enlarged breath among candidates.
+    # Keep log_bf prior-free; the posterior and depth estimate include the odds.
+    log_prior = np.array([0.0, -np.log(9)])
+    logweights = likelihoods + np.where(normal, -np.log(normal.sum()), log_prior[1] - np.log((~normal).sum()))
     return _result(
-        models, {"deep_breath"}, {"reconstructed_depth_ratio": float(softmax(logweights) @ depths)}
+        models,
+        {"deep_breath"},
+        {
+            "reconstructed_depth_ratio": float(softmax(logweights) @ depths),
+            "duration_ratio": float(duration / period),
+            "residual_phi": noise.phi,
+        },
+        log_prior=log_prior,
     )
 
 
@@ -196,48 +274,58 @@ def score_flat_belt(
     _check_cutoff(ac_highpass_hz, fs)
     x, t, _ = _window(signal, fs, time_s, onset_s, end_s, 15, 15)
     dur = end_s - onset_s
-    centre, amp, period, sigma = _baseline(x, t, fs, dur, np.zeros(len(t), bool))
+    centre, amp, period = _baseline(x, t, fs, dur, np.zeros(len(t), bool))
     if (t >= dur).sum() < fs * period / 2:
         raise _InsufficientData("Insufficient recovery flank")
     # Evaluate the respiratory-band path at at most 5 observations/s. The
     # extra cycle after release distinguishes recovery from a persistent step.
-    use = np.flatnonzero((t >= 0) & (t < dur + period))[:: max(1, int(np.ceil(fs / 5)))]
-    age, y = t[use], (x[use] - centre) / amp
+    stride = max(1, int(np.ceil(fs / 5)))
+    offset = t.searchsorted(0) % stride
+    age, y = t[offset::stride], (x[offset::stride] - centre) / amp
+    noise = _belt_noise(y, age, dur, period, 1.0, np.zeros(len(y), bool))
+    use = (age >= 0) & (age < dur + period)
+    age, y = age[use], y[use]
     core = age < dur
+    if not core.any() or core.all():
+        raise _InsufficientData("Too few core or recovery samples")
     phases = np.arange(8)[:, None] * np.pi / 4
     resumed = np.cos(2 * np.pi * (age[~core] - dur) / period + phases)
-    sigma /= amp
+    recovery = _logmean(noise.ll(y[~core] - resumed))
 
-    def ll(y, mu):
-        return -0.5 * np.sum(((y - mu) / sigma) ** 2, axis=-1)
+    # Penalised GLS profile of strap drift relative to the pre-hold baseline.
+    # Give both breathing hypotheses the same offset and slope; the priors
+    # allow half a flank amplitude of offset and of change over the hold.
+    design = noise.whiten(np.array([np.ones(core.sum()), age[core] / dur])).T / noise.sigma
+    gram = design.T @ design + 4 * np.eye(2)
+    profile = np.linalg.solve(gram, design.T)
+    # Integrate the profiled nuisance terms when comparing against dropout.
+    complexity = 0.5 * np.linalg.slogdet(gram / 4)[1]
 
-    # Integrate release phase independently: the first recovery breath need
-    # not continue the oscillator phase that preceded the event.
-    recovery = _logmean(ll(y[~core], resumed))
+    def core_ll(mu):
+        e = noise.whiten(y[core] - mu) / noise.sigma
+        beta = e @ profile.T
+        rss = np.sum((e - beta @ design.T) ** 2, axis=-1) + 4 * np.sum(beta**2, axis=-1)
+        return -0.5 * rss - complexity
 
-    def constant_level(samples, readout_sd):
-        # Analytically integrate the unknown step level with an N(0, 1)
-        # prior in flank-amplitude units. Retain the normaliser relative
-        # to the common Gaussian density used for breathing hypotheses.
-        n = len(samples)
-        mean = samples.mean()
-        return (
-            -0.5 * np.sum(((samples - mean) / readout_sd) ** 2)
-            - 0.5 * mean**2 / (1 + readout_sd**2 / n)
-            - 0.5 * np.log1p(n / readout_sd**2)
-            - n * np.log(readout_sd / sigma)
-        )
+    def constant_level(samples, scale):
+        # Integrate an unknown constant with N(0,1) prior in whitened space.
+        sd = scale * noise.sigma
+        u, e = noise.whiten(np.ones_like(samples)) / sd, noise.whiten(samples) / sd
+        precision = 1 + u @ u
+        level = (e @ u) / precision
+        return -0.5 * (np.sum((e - level * u) ** 2) + level**2 + np.log(precision)) - len(e) * np.log(scale)
 
-    loose = constant_level(y, sigma)
-    # A frozen ADC can reconnect after the candidate. During dropout only
-    # electronics noise remains, including the limit of identical samples.
-    frozen = constant_level(y[core], 0.08 * sigma) + recovery
+    # Other hypotheses restart AR noise at release; correct the first-sample
+    # determinant for a persistent dropout scored as a single segment.
+    loose = constant_level(y, 1.0) - np.log(noise.first)
+    frozen = constant_level(y[core], 0.08) + recovery
     model = {"strap_loose": _logmean([loose, frozen])}
     taus = np.array([1.5, 3.2, 6.0])
     # Translate the nominal hardware cutoff to a prior on the AC time constant.
     prior = np.zeros(3) if ac_highpass_hz == 0 else -0.5 * np.log(taus * 2 * np.pi * ac_highpass_hz) ** 2
     prior -= logsumexp(prior)
     evidence_tau, decay = [], []
+    best_decay = -np.inf
     for sign, name in [(polarity or 1, "insp_hold"), (-(polarity or 1), "exp_hold")]:
         by_tau = []
         for tau in taus:
@@ -246,10 +334,12 @@ def score_flat_belt(
             phase = np.array([-np.pi / 4, 0.0, np.pi / 4])[:, None]
             lag = np.angle(1j * 2 * np.pi * tau / period / (1 + 1j * 2 * np.pi * tau / period))
             tail = sign * np.cos(phase + lag) * np.exp(-age[core] / tau)
-            by_tau.append(_logmean(ll(y[core], tail)) + recovery)
+            by_tau.append(_logmean(core_ll(tail)) + recovery)
             ongoing = np.cos(2 * np.pi * age[core] / period + phases)
             waves = tail[:, None, None, :] + np.array([0.35, 0.75, 1.0])[:, None, None] * ongoing
-            decay.append(_logmean(ll(y[core], waves)) + recovery)
+            fitted = core_ll(waves)
+            best_decay = max(best_decay, fitted.max())
+            decay.append(_logmean(fitted) + recovery)
         evidence_tau.append(np.array(by_tau) + prior)
         model[name] = float(logsumexp(evidence_tau[-1]))
     model["post_sigh_ac_decay"] = float(logsumexp(np.reshape(decay, (2, 3)) + prior) - np.log(2))
@@ -257,59 +347,80 @@ def score_flat_belt(
     if polarity is None:
         model["insp_hold"] = model["exp_hold"] = _logmean([model[k] for k in targets])
     tau_est = float(softmax(logsumexp(evidence_tau, axis=0)) @ taus)
-    return _result(model, targets, {"estimated_tau_ac_s": tau_est}, unresolved=polarity is None)
+    return _result(
+        model,
+        targets,
+        {
+            "estimated_tau_ac_s": tau_est,
+            "residual_phi": noise.phi,
+            "decay_rms_z": float(np.sqrt(max(0, -2 * (best_decay + complexity)) / core.sum())),
+        },
+        unresolved=polarity is None,
+        log_prior=np.array([-np.log(2) if name in targets else 0.0 for name in model]),
+    )
 
 
 def score_burst_window(signal, fs, onset_s, end_s, *, time_s=None, sigh_mask=None) -> HypothesisTestResult:
     """Compare first-order recovery, a periodic depth wave and a short impulse in log RMS."""
     stop = min(end_s, onset_s + 45)
-    x, t, sl = _window(signal, fs, time_s, onset_s, stop, 25, onset_s + 45 - stop)
-    # Non-overlapping four-second blocks avoid counting overlapping RMS
-    # estimates as independent. Within-block centring removes strap offset.
+    x, t, sl = _window(signal, fs, time_s, onset_s, stop, 50, onset_s + 70 - stop)
+    # Estimate noise on non-overlapping blocks outside the pre-burst dip
+    # and taper so a long event does not set its own null.
     block = max(2, round(4 * fs))
-    n = (t <= 45).sum() // block * block
-    y = x[:n].reshape(-1, block).std(axis=1)
+    n = len(t) // block * block
+    rms = x[:n].reshape(-1, block).std(axis=1)
     age = t[:n].reshape(-1, block).mean(axis=1)
-    flank = (age < -7) | (age > 35)
-    if flank.sum() < 2 or (age >= 0).sum() < 3 or np.median(y[flank]) <= 0:
+    flank = (age < -10) | (age > max(45, end_s - onset_s) + 2)
+    score = (age >= -25) & (age <= 45)
+    if flank.sum() < 3 or np.sum(score & (age >= 0)) < 3 or np.median(rms[flank]) <= 0:
         raise _InsufficientData("Insufficient burst envelope or flanks")
-    env = np.log(np.maximum(1e-6, y / np.median(y[flank])))
-    sigma = max(0.12, 1.4826 * np.median(abs(env[flank] - np.median(env[flank]))))
+    env = np.log(np.maximum(1e-6, rms / np.median(rms[flank])))
+    noise = _fit_noise(env, flank, 0.12)
+    age, env = age[score], env[score]
     amplitudes = np.log([1.25, 1.6, 2.2, 3.3])[:, None]
 
-    def evidence(shape):
-        return _logmean(-0.5 * np.sum(((env - amplitudes * shape) / sigma) ** 2, axis=-1))
+    def loglik(shape):
+        return noise.ll(env - amplitudes * shape[..., None, :])
 
-    taus = [8.0, 16.0, 32.0]
+    taus = np.array([8.0, 16.0, 32.0])
     elapsed = np.maximum(age, 0)
-    by_tau = []
-    for tau in taus:
-        taper = -np.expm1(-elapsed / 2) * np.exp(-elapsed / tau)
-        dip = np.exp(-0.5 * ((age + 6) / 3) ** 2) * (age < 0)
-        by_tau.append(_logmean([evidence(taper), evidence(taper - 0.2 * dip)]))
-    slow = [
-        evidence(np.cos(2 * np.pi * age / period + phase))
-        for period in (25, 40, 60, 90)
-        for phase in np.arange(8) * np.pi / 4
-    ]
+    taper = -np.expm1(-elapsed / 2) * np.exp(-elapsed / taus[:, None])
+    dip = np.exp(-0.5 * ((age + 6) / 3) ** 2) * (age < 0)
+    # Equal prior for a dip-free arousal surge and a surge with a shallow dip.
+    taper_ll = loglik(np.stack([taper, taper - 0.2 * dip], axis=1))
+    by_tau = logsumexp(taper_ll, axis=(1, 2)) - np.log(2 * len(amplitudes))
+    slow = np.cos(
+        2 * np.pi * age / np.array([25, 40, 60, 90])[:, None, None] + np.arange(8)[:, None] * np.pi / 4
+    )
+    slow_ll = loglik(slow)
     centres = [0.0, 4.0]
     if sigh_mask is not None:
         marked = _mask(sigh_mask, np.asarray(signal))[sl] & (abs(t) < 9)
         if marked.any():
             centres.append(float(np.median(t[marked])))
-    spikes = [
-        evidence(np.maximum(0.0, 1 - abs(age - centre) / width)) for centre in centres for width in (2.0, 4.5)
-    ]
-    # The transient null includes an ordinary breath with zero excess amplitude.
-    spikes.append(-0.5 * np.sum((env / sigma) ** 2))
+    spikes = np.maximum(0, 1 - abs(age - np.array(centres)[:, None, None]) / np.array([2.0, 4.5])[:, None])
+    spike_ll = loglik(spikes)
+    quiet_ll = noise.ll(env)
+    # First average over amplitude per transient, then include a quiet null.
+    transient = np.append(logsumexp(spike_ll, axis=-1) - np.log(len(amplitudes)), quiet_ll)
+    models = {
+        "tapering_burst": _logmean(by_tau),
+        "slow_depth_wave": _logmean(slow_ll),
+        "isolated_or_motion": _logmean(transient),
+    }
+    if models["slow_depth_wave"] > models["isolated_or_motion"]:
+        best_alt, structured = slow_ll.max(), models["slow_depth_wave"]
+    else:
+        best_alt, structured = spike_ll.max(), _logmean(spike_ll)
     return _result(
-        {
-            "tapering_burst": _logmean(by_tau),
-            "slow_depth_wave": _logmean(slow),
-            "isolated_or_motion": _logmean(spikes),
-        },
+        models,
         {"tapering_burst"},
-        {"estimated_decay_s": float(softmax(by_tau) @ taus)},
+        {
+            "estimated_decay_s": float(softmax(by_tau) @ taus),
+            "residual_phi": noise.phi,
+            "alternative_rms_z": float(np.sqrt(-2 * best_alt / len(env))),
+            "alternative_vs_quiet": float(structured - quiet_ll),
+        },
     )
 
 
@@ -334,8 +445,8 @@ def refine_with_forward_model(
 ) -> AnnotationResult:
     """Rescore local AC-belt candidates, retaining Tier 1 wherever evidence is unavailable.
 
-    Existing calls need positive log BF. A newly proposed call needs at least
-    3:1 evidence. These decisions are fixed before benchmarking either tier.
+    Rescue prolonged, enlarged clipped breaths and quiet intervals only on
+    affirmative evidence. Keep Tier 1 holds and bursts on ambiguous fits.
     """
     sensor = result.summary["source_sensor"]
     if sensor not in {"belt", "ac_belt"}:
@@ -367,9 +478,10 @@ def refine_with_forward_model(
     clipped = result.landmarks.clip_mask
     period = float(np.clip(breaths.duration_s.median(), 1.2, 10)) if len(breaths) else 4.0
     quiet = pending["pause_or_hold"]
+    existing = quiet + pending["tapering_burst"] + pending["sigh"]
     for start, stop in _quiet_windows(x, t, fs, valid, period):
         i, j = t.searchsorted([start, stop])
-        if not clipped[i:j].any() and not any(start < b and stop > a for a, b, _ in quiet):
+        if not clipped[i:j].any() and not any(start < b and stop > a for a, b, _ in existing):
             quiet.append((start, stop, None))
     # Generate rail-centred cycles even when no fine landmark was returned.
     # In a persistently saturated run, ordinary periodic rail contact alone
@@ -386,13 +498,11 @@ def refine_with_forward_model(
         sign = 1 if x[i] > 0.5 * (x[i - 1] + x[j]) else -1
         a = left + np.argmin(sign * x[left:i])
         b = j + np.argmin(sign * x[j:right])
-        if frequent and t[b] - t[a] < 1.08 * period and j - i < 1.25 * typical_width:
+        if frequent and t[b] - t[a] < 1.15 * period and j - i < 1.25 * typical_width:
             continue
         if not any(t[a] < hi and t[b] > lo for lo, hi, _ in pending["sigh"]):
             pending["sigh"].append((t[a], t[b], None))
-    possible = (breaths.clipped & (breaths.duration_ratio >= 1.08)) | (
-        (breaths.depth_ratio >= 1.3) & (breaths.duration_ratio >= 1.05)
-    )
+    possible = breaths.clipped & (breaths.duration_ratio >= 1.15)
     for b in breaths[possible & ~breaths.in_burst].itertuples():
         if not any(b.start_s < hi and b.end_s > lo for lo, hi, _ in pending["sigh"]):
             pending["sigh"].append((b.start_s, b.end_s, None))
@@ -414,14 +524,20 @@ def refine_with_forward_model(
     occupied = np.zeros(len(t), bool)
     reconstructed = np.full(len(breaths), np.nan)
     delta_sigh = 0.0
-    removed_burst_mass = 0.0
     span = out.summary["observed_s"]
     for kind in kinds:
         for start, stop, old in pending[kind]:
             i, j = t.searchsorted([start, stop])
+            frozen = (
+                kind == "pause_or_hold"
+                and old is not None
+                and i < j
+                and result.landmarks.loose_mask[i:j].all()
+                and np.ptp(x[i:j]) == 0
+            )
             if (
                 i == j
-                or not valid[i:j].all()
+                or (not valid[i:j].all() and not frozen)
                 or (
                     old is None
                     and kind == "sigh"
@@ -430,14 +546,21 @@ def refine_with_forward_model(
             ):
                 if old is not None:
                     records.append(old)
+                    if kind != "sigh":
+                        occupied[i:j] = True
                 continue
             # Slice once before calling the public scorers; their validation
             # and forward grids scale with the local window, not run duration.
-            a, b = t.searchsorted([start - 26, max(stop + 26, start + 46)])
+            if kind == "sigh" and not clipped[i:j].any():
+                if old is not None:
+                    records.append(old)
+                continue
+            bounds = (start - 51, start + 71) if kind == "tapering_burst" else (start - 26, stop + 26)
+            a, b = t.searchsorted(bounds)
             local = {"time_s": t[a:b]}
             try:
                 if kind == "sigh":
-                    h = score_clipped_breath(
+                    h = _clipped_breath(
                         x[a:b],
                         fs,
                         start,
@@ -445,9 +568,14 @@ def refine_with_forward_model(
                         **local,
                         clip_mask=clipped[a:b],
                         ac_highpass_hz=ac_highpass_hz,
+                        min_duration_ratio=1.15,
                     )
+                    if h is None:
+                        if old is not None:
+                            records.append(old)
+                        continue
                     p = h.posteriors["deep_breath"]
-                    subtype = "clipped_deep_breath" if clipped[i:j].any() else "isolated_sigh"
+                    subtype = "clipped_deep_breath"
                 elif kind == "pause_or_hold":
                     h = score_flat_belt(
                         x[a:b],
@@ -474,34 +602,61 @@ def refine_with_forward_model(
                 continue
             tally[kind]["scored"] += 1
             bflist[kind].append(h.log_bf)
-            keep = h.log_bf > (0 if old is not None else np.log(3))
-            if kind in {"sigh", "tapering_burst"} and occupied[i:j].any():
-                keep = False
+            if kind == "sigh":
+                upgrade = (
+                    h.log_bf > 2
+                    and h.winning_hypothesis == "deep_breath"
+                    and h.estimates["reconstructed_depth_ratio"] >= 1.55
+                    and not occupied[i:j].any()
+                )
+                if not upgrade:
+                    if old is not None:
+                        records.append(old)
+                    continue
+                keep = True
+            elif kind == "pause_or_hold":
+                # A finite, imperfect AC fit alone cannot veto observed cessation.
+                # Require a literal dead strap or a well-fitting oscillating rival.
+                dead = np.ptp(x[i:j]) == 0 and h.winning_hypothesis == "strap_loose"
+                ongoing = h.winning_hypothesis == "post_sigh_ac_decay" and h.estimates["decay_rms_z"] < 1.5
+                keep = h.log_bf > 2 if old is None else not (h.log_bf < -3 and (dead or ongoing))
+            else:
+                # A nearly flat or irregular envelope can fit none of these
+                # shapes. Veto only positive evidence for a wave or a spike.
+                keep = not (
+                    h.log_bf < -3
+                    and h.estimates["alternative_rms_z"] < 1.5
+                    and h.estimates["alternative_vs_quiet"] > 2
+                )
+            if keep and old is not None and kind != "sigh" and h.log_bf <= 0:
+                records.append(old)
+                occupied[i:j] = True
+                continue
             if old is None and keep:
                 tally[kind]["rescued"] += 1
             if old is not None and not keep:
                 tally[kind]["rejected"] += 1
             trace = out.traces[trace_name[kind]]
-            if kind == "tapering_burst":
-                removed_burst_mass += np.sum(trace[i:j]) * (1 - (p if keep else 0))
-                if not keep:
-                    members = (starts >= start) & (ends <= stop)
-                    in_burst[members], burst_id[members] = False, -1
+            if kind == "tapering_burst" and not keep:
+                members = (starts >= start) & (ends <= stop)
+                in_burst[members], burst_id[members] = False, -1
             elif kind == "sigh":
                 # Coarse Tier 1 peaks need not coincide with fine breath boundaries.
                 owners = (starts < stop) & (ends > start)
+                old_strength = 0.0
                 if old:
                     owners &= sigh_flags
-                    delta_sigh -= (stop - start) * -np.log1p(-min(old["confidence"], 1 - 1e-15))
+                    old_strength = -np.log1p(-min(old["confidence"], 1 - 1e-15))
+                # Add only the newly supported excess depth, in Tier 1's
+                # strength-seconds units. Preserve an already stronger call.
+                new_strength = max(old_strength, p * (h.estimates["reconstructed_depth_ratio"] - 1))
+                delta_sigh += (stop - start) * (new_strength - old_strength)
+                p = -np.expm1(-new_strength)
                 idx = np.flatnonzero(owners)
                 if len(idx):
                     owner = idx[np.argmax(np.minimum(stop, ends[idx]) - np.maximum(start, starts[idx]))]
                     reconstructed[owner] = h.estimates["reconstructed_depth_ratio"]
-                    sigh_flags[owner] = keep
-                    confidence[owner] = p if keep else 0
-                    strength[owner] = p * (h.estimates["reconstructed_depth_ratio"] - 1) if keep else 0
-                if keep:
-                    delta_sigh += (stop - start) * p * (h.estimates["reconstructed_depth_ratio"] - 1)
+                    sigh_flags[owner], confidence[owner], strength[owner] = True, p, new_strength
             trace[i:j] = p if keep else 0.0
             if keep:
                 if kind != "sigh":
@@ -547,9 +702,8 @@ def refine_with_forward_model(
             out.events.loc[out.events.event_type == "tapering_burst", "duration_s"].sum() / span
         )
         out.scores["sigh_score"] = max(0.0, result.scores["sigh_score"] + delta_sigh / span)
-        mass = np.nansum(result.traces["burst_prob"])
-        if mass:
-            out.scores["burst_score"] *= max(0.0, 1 - removed_burst_mass / mass)
+        # burst_score measures continuous Tier 1 envelope gain. The local
+        # model changes event calls, occupancy and rate, not measured gain.
     for kind, values in bflist.items():
         tally[kind]["mean_log_bf"] = float(np.mean(values)) if values else None
     out.summary["tier2_hypotheses"] = tally
@@ -561,13 +715,25 @@ def refine_with_forward_model(
     if len(result.sensor_events):
         run_id, channel = result.sensor_events.iloc[0][["run_id", "source_channel"]]
     out.resp_events, _ = to_harp_event_tables(out, run_id, source_channel=channel)
-    refined = {(row["onset_s"], row["subtype"]): row for row in records if "log_bf" in row}
+    refined = {
+        (row["onset_s"], row["subtype"]): row for row in records if np.isfinite(row.get("log_bf", np.nan))
+    }
     for event in out.resp_events.itertuples():
         details = json.loads(event.details)
         row = refined.get((event.onset_s, details["subtype"]))
         if row:
-            for key in ("log_bf", "reconstructed_depth_ratio", "estimated_tau_ac_s", "estimated_decay_s"):
-                if key in row:
+            for key in (
+                "log_bf",
+                "reconstructed_depth_ratio",
+                "duration_ratio",
+                "estimated_tau_ac_s",
+                "estimated_decay_s",
+                "residual_phi",
+                "alternative_rms_z",
+                "alternative_vs_quiet",
+                "decay_rms_z",
+            ):
+                if np.isfinite(row.get(key, np.nan)):
                     details[key] = row[key]
             out.resp_events.at[event.Index, "details"] = json.dumps(details, allow_nan=False)
             out.resp_events.at[event.Index, "detector"] = "phrenic.hypotheses"
