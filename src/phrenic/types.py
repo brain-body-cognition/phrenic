@@ -211,8 +211,11 @@ class Hardware:
     mri_head_drift_mm: float = 0.0
     polarity_flip: bool = False
     dual_rail_clip_quantile: float | None = None  # Upper quantile; lower is 1-q.
+    ppg_device_delay_s: float = 0.0  # Extra ECG-to-PPG latency after physiological transit.
 
     def __post_init__(self):
+        if not np.isfinite(self.ppg_device_delay_s) or self.ppg_device_delay_s < 0:
+            raise ValueError("ppg_device_delay_s must be finite and nonnegative")
         for scale in (self.postural_drift_scale, self.pink_noise_scale, self.mri_head_drift_mm):
             if not np.isfinite(scale) or scale < 0:
                 raise ValueError("Hardware background scales must be finite and nonnegative")

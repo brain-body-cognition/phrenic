@@ -191,6 +191,7 @@ def _ppg(
     mayer_amp_bpm: float = 0.0,
     ppg_pwa_scale: float = 1.0,
     arterial_stiffness: float = 1.0,
+    ppg_device_delay_s: float = 0.0,
     motion: np.ndarray | None = None,
     vascular_tone: np.ndarray | None = None,
 ) -> np.ndarray:
@@ -200,9 +201,15 @@ def _ppg(
     exp_beats = np.clip(np.interp(beats, clock, expansion), -1.5, 1.5)
     mayer_ppg = np.interp(clock, mayer_clock, mayer) if (mayer is not None and mayer_clock is not None) else np.zeros_like(clock)
     mayer_beats = np.interp(beats, clock, mayer_ppg)
-    stiff_scale = 1.0 / math.sqrt(max(0.25, float(arterial_stiffness)))
+    stiffness = float(arterial_stiffness)
+    stiff_scale = 1.0 / math.sqrt(max(0.25, stiffness))
     eff_pwa = ppg_pwa_scale * stiff_scale
     base_ptt = 0.20 * stiff_scale
+    # Faster propagation returns the reflected wave earlier. Amplitude and
+    # width are phenomenological shape scalings around the reference pulse.
+    dicrotic_lag = 0.22 * stiff_scale
+    reflection_amp = np.clip(0.38 * (1.0 + 0.25 * (stiffness - 1.0)), 0.20, 0.65)
+    systolic_width = np.clip(0.065 * (1.0 + 0.20 * (stiffness - 1.0)), 0.045, 0.11)
     if pmus is not None:
         effort_beats = np.clip(np.interp(beats, time, pmus) / 7.5, 0.0, 3.0)
         riav = eff_pwa * (0.020 * exp_beats + 0.070 * effort_beats)
@@ -214,6 +221,9 @@ def _ppg(
     # changing pulse area already contributes power at the Mayer frequency.
     vascular_gain = 0.05 * mayer_amp_bpm * mayer_beats
     pulse_amp = np.clip(1.0 - riav - vascular_gain, 0.30, 1.45)
+    # Preserve the two Gaussians' total area as reflection and width change.
+    # Beat-to-beat amplitude modulation remains under the vascular model.
+    pulse_amp *= (0.065 + 0.38 * 0.10) / (systolic_width + reflection_amp * 0.10)
     if vascular_tone is not None:
         # Reduced peripheral perfusion damps the finger pulse; increased
         # vascular tension shortens transit relative to the subject's baseline.
@@ -225,11 +235,13 @@ def _ppg(
         + (0.45 * motion if motion is not None else 0.0)
         + noise * rng.standard_normal(len(clock))
     )
-    for beat, amp, ptt in zip(beats, pulse_amp, ptt_beats):
-        lo, hi = clock.searchsorted([beat + .02, beat + .75])
+    ptt_eff = ptt_beats + ppg_device_delay_s
+    for beat, amp, ptt in zip(beats, pulse_amp, ptt_eff):
+        lo, hi = clock.searchsorted([beat + .02 + ppg_device_delay_s, beat + .75 + ppg_device_delay_s])
         t = clock[lo:hi] - beat
         ppg[lo:hi] += amp * (
-            np.exp(-.5 * ((t - ptt) / .065) ** 2) + .38 * np.exp(-.5 * ((t - (ptt + .22)) / .10) ** 2)
+            np.exp(-.5 * ((t - ptt) / systolic_width) ** 2)
+            + reflection_amp * np.exp(-.5 * ((t - (ptt + dicrotic_lag)) / .10) ** 2)
         )
     return ppg
 
@@ -508,6 +520,7 @@ def _synthesize_sensors(
     mayer_amp_bpm: float,
     qrs_mod_depth: float,
     ppg_pwa_scale: float,
+    ppg_device_delay_s: float = 0.0,
     oral_leak_frac: float,
     noise_level: float,
     include_extended: bool,
@@ -590,7 +603,7 @@ def _synthesize_sensors(
         out["ppg"] = _ppg(
             latent_time, volume, time, beats, vt_l, noise_level, rng,
             pmus=pmus, mayer_clock=ecg_time, mayer=mayer, mayer_amp_bpm=mayer_amp_bpm,
-            ppg_pwa_scale=ppg_pwa_scale, motion=motion_n,
+            ppg_pwa_scale=ppg_pwa_scale, ppg_device_delay_s=ppg_device_delay_s, motion=motion_n,
         )
         out["capnogram_mmhg"] = capnogram_from_flow(
             flow[:n], fs, flow_fast=flow_fast, flow_slow=flow_slow,

@@ -6,9 +6,9 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
-from scipy.signal import butter, sosfiltfilt, welch
+from scipy.signal import butter, find_peaks, sosfiltfilt, welch
 
-from phrenic import Hardware, Physiology, Protocol, simulate
+from phrenic import Hardware, Physiology, Protocol, render_sensors, simulate
 from phrenic.cardiopulm import bp_from_state, imu_from_state, spo2_from_state
 
 
@@ -26,6 +26,59 @@ def render(adapter, state, **settings):
 def band(wave, fs, low, high):
     filt = butter(3, [low, high], btype="bandpass", fs=fs, output="sos")
     return sosfiltfilt(filt, wave, axis=0)
+
+
+@pytest.fixture
+def isolated_ppg_beat(resting):
+    # Flat volume and vascular tone isolate the cardiac pulse on a 1 ms grid.
+    clock = np.arange(1500) / 1000
+    return replace(resting, time_s=clock, latent_time_s=clock, ecg_time_s=clock,
+                   beats_s=np.array([0.1005]), volume=np.zeros_like(clock),
+                   pmus=np.zeros_like(clock), mayer=np.zeros_like(clock),
+                   vascular_tone=None, motion_n=None)
+
+
+def test_default_ppg_and_delayed_pulse_window(isolated_ppg_beat):
+    state = isolated_ppg_beat
+    hw = Hardware(sensors=("ppg",), noise_level=0)
+    beat, = state.beats_s
+    lo, hi = state.time_s.searchsorted([beat + .02, beat + .75])
+    t = state.time_s[lo:hi] - beat
+    reference = np.zeros_like(state.time_s)
+    reference[lo:hi] = (np.exp(-.5 * ((t - .20) / .065) ** 2)
+                        + .38 * np.exp(-.5 * ((t - (.20 + .22)) / .10) ** 2))
+    default = render_sensors(state, hw, np.random.default_rng(1))["ppg"]
+    np.testing.assert_array_equal(default, reference)
+
+    delayed = render_sensors(state, replace(hw, ppg_device_delay_s=.30), np.random.default_rng(1))["ppg"]
+    np.testing.assert_allclose(delayed, np.roll(reference, 300), rtol=0, atol=2e-15)
+
+
+def test_ppg_stiffness_changes_shape_with_device_delay(isolated_ppg_beat):
+    state = isolated_ppg_beat
+
+    def pulse_features(stiffness, delay):
+        subject = replace(state, physiology=replace(state.physiology, arterial_stiffness=stiffness))
+        hw = Hardware(sensors=("ppg",), noise_level=0, ppg_device_delay_s=delay)
+        pulse = render_sensors(subject, hw, np.random.default_rng(1))["ppg"]
+        systolic, reflected = find_peaks(pulse)[0]
+        half_height = np.flatnonzero(pulse >= pulse[systolic] / 2)[0]
+        return (state.time_s[reflected] - state.time_s[systolic],
+                state.time_s[systolic] - state.time_s[half_height],
+                pulse[reflected] / pulse[systolic])
+
+    soft = pulse_features(.7, 0)
+    stiff = pulse_features(1.1, .30)
+    np.testing.assert_allclose(stiff, pulse_features(1.1, 0), atol=1e-14, rtol=0)
+    assert soft[0] - stiff[0] > .06  # Earlier reflected peak relative to systole (s).
+    assert stiff[1] - soft[1] > .005  # Broader half-height-to-peak rise (s).
+    assert stiff[2] - soft[2] > .025  # Greater reflected-to-systolic peak ratio.
+
+
+@pytest.mark.parametrize("delay", [-.01, np.nan, np.inf, -np.inf])
+def test_ppg_device_delay_requires_finite_nonnegative_value(delay):
+    with pytest.raises(ValueError, match="ppg_device_delay_s"):
+        Hardware(ppg_device_delay_s=delay)
 
 
 def test_arterial_pulse_and_pressure_envelopes(resting):
