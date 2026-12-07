@@ -8,6 +8,7 @@ from .detect import (
     EVENT_COLUMNS,
     AnnotationResult,
     annotate_respiration,
+    calibrate_consensus_probability,
     to_harp_event_tables,
 )
 from .drive import simulate_mechanics_core
@@ -96,6 +97,7 @@ __all__ = [
     "apply_dc_rip_realism",
     "bold_rrf_from_volume",
     "bp_from_state",
+    "calibrate_consensus_probability",
     "capnogram_from_flow",
     "clinical_deviant",
     "demographic_prior_params",
