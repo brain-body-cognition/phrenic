@@ -470,7 +470,15 @@ def score_ucddb(events, result, unit, results, dual, diagnostic=None):
             eligible.sum(),
         )
     periodic = code.str.fullmatch(r"(?:pb|cs)(?: event)?") | labels[1].isin(["pb", "cs"])
-    bouts = union(intervals(events[periodic]))
+    # Clinical bars mark individual cycles. Compare bout to bout on the
+    # same clock, including gaps of up to 45 s within a periodic episode.
+    bouts = []
+    for start, stop in union(intervals(events[periodic])):
+        if bouts and start - bouts[-1][1] <= 45:
+            bouts[-1] = (bouts[-1][0], stop)
+        else:
+            bouts.append((start, stop))
+    bouts = np.asarray(bouts, dtype=float).reshape(-1, 2)
     periodic_calls = calls(result, "periodic_breathing")
     matched = results.compare("ucddb", "periodic breathing", unit, bouts, intervals(periodic_calls))
     if diagnostic is not None:

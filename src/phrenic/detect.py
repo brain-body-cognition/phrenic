@@ -13,7 +13,7 @@ from scipy.ndimage import (
     minimum_filter1d,
     uniform_filter1d,
 )
-from scipy.signal import butter, correlate, find_peaks, hilbert, sosfiltfilt
+from scipy.signal import butter, find_peaks, hilbert, sosfiltfilt
 
 from . import __version__
 from .landmarks import (
@@ -55,13 +55,17 @@ class AnnotationResult:
     summary: dict
 
 
-def _tapers(depth, measured, start, end):
+def _tapers(depth, measured, prior, start, end):
     """Require an abrupt onset and several elevated breaths followed by recovery."""
     labels = np.full(len(depth), -1, int)
     for i in np.flatnonzero(depth >= 1.45):
         if i < 1 or labels[i] >= 0 or i + 2 >= len(depth):
             continue
         if not np.isfinite(measured[i - 1]) or measured[i] < 1.25 * measured[i - 1]:
+            continue
+        # Adjacent displacement excursions share a trough. One enlarged
+        # breath can inflate both; a taper must persist into a third breath.
+        if depth[i + 2] <= 1.10:
             continue
         rise = depth[i] * (1 - measured[i - 1] / measured[i])
         if rise < 0.25 or depth[i + 1] < 1 + 0.30 * (depth[i] - 1) or depth[i + 1] > depth[i]:
@@ -81,12 +85,30 @@ def _tapers(depth, measured, start, end):
                 and np.median(part[1:-1]) > 1.1
             ):
                 # Include the remainder of the descent up to the local baseline.
-                while j + 1 < len(depth) and 1 <= depth[j + 1] < depth[j] and end[j + 1] - start[i] <= 60:
+                while (
+                    j + 1 < len(depth)
+                    and depth[j] > 1.08
+                    and 1 <= depth[j + 1] < depth[j]
+                    and end[j + 1] - start[i] <= 60
+                ):
                     j += 1
                 labels[i : j + 1] = i
                 break
             if depth[j] < 1:
                 break
+    # Sustained arousal can raise several breaths together without a
+    # monotonic taper. Hold the pre-surge reference fixed across the chain.
+    for i in np.flatnonzero(measured >= 1.6 * prior):
+        if i == 0 or not np.isfinite(measured[i - 1]) or measured[i - 1] >= 1.35 * prior[i]:
+            continue
+        j = i + 1
+        while j < len(depth) and measured[j] >= 1.35 * prior[i] and end[j] - start[i] <= 60:
+            j += 1
+        if j - i >= 4:
+            # Join any overlapping taper, including its recovery breaths.
+            old = labels[i:j]
+            labels[np.isin(labels, old[old >= 0])] = i
+            labels[i:j] = i
     return labels
 
 
@@ -202,59 +224,34 @@ def _ac_pauses(y, fs, period):
 
 
 def _periodic(env, fs, reference, modulation=0.35):
-    """Two complete peak–trough–peak or trough–peak–trough cycles."""
-    # The envelope modulation of interest is below 1/30 Hz.
+    """Find at least three successive, similarly timed wax–wane cycles."""
     stride = max(1, int(fs / 2))
-    samples = np.arange(0, len(env), stride)
-    fs /= stride
-    smooth = gaussian_filter1d(env[samples], max(0.5, fs * 3), mode="nearest")
-    hits = []
-    for sign in (1, -1):
-        peaks = find_peaks(sign * smooth, distance=_window(fs, 24), prominence=0.15 * reference)[0]
-        peaks = np.unique(np.r_[0, peaks, len(smooth) - 1])
-        for a, m, b in zip(peaks, peaks[1:], peaks[2:]):
-            periods = np.diff([a, m, b]) / fs
-            if np.min(periods) < 30 or np.max(periods) > 90 or max(periods) / min(periods) > 1.45:
-                continue
-            left = smooth[a : m + 1]
-            right = np.interp(np.linspace(m, b, len(left)), np.arange(m, b + 1), smooth[m : b + 1])
-            if min(np.std(left), np.std(right)) < 1e-12 or np.corrcoef(left, right)[0, 1] < 0.72:
-                continue
-            turns = []
-            for i, j in ((a, m), (m, b)):
-                y = smooth[i : j + 1]
-                template = sign * np.cos(2 * np.pi * np.arange(len(y)) / (len(y) - 1))
-                if np.corrcoef(y, template)[0, 1] < (0.92 if modulation >= 0.35 else 0.80):
-                    break
-                turns.append(np.ptp(y))
-                turning = np.argmin(sign * y) / (j - i)
-                if (
-                    not 0.18 <= turning <= 0.82
-                    or np.ptp(y) < modulation * (y.max() + y.min())
-                    or np.ptp(y) < 0.25 * reference
-                ):
-                    break
-            else:
-                if min(turns) >= 0.65 * max(turns):
-                    # Extend to supported adjacent extrema, including partial edge cycles.
-                    half = int((b - a) / 4)
-                    lo, hi = max(0, a - half), min(len(smooth) - 1, b + half)
-                    for left, right in ((lo, a), (b, hi)):
-                        flank = smooth[left : right + 1]
-                        if len(flank) < 4 or np.ptp(flank) < 0.55 * np.mean(turns):
-                            continue
-                        shape = sign * np.cos(np.pi * np.arange(len(flank)) / (len(flank) - 1))
-                        if right == a:
-                            shape = -shape
-                        if np.corrcoef(flank, shape)[0, 1] > 0.93:
-                            if right == a:
-                                a = lo
-                            else:
-                                b = hi
-                    hits.append((a, b + 1))
+    hz = fs / stride
+    smooth = gaussian_filter1d(env[::stride], max(0.5, hz * 1.8), mode="nearest")
     mask = np.zeros(len(env), bool)
-    for a, b in hits:
-        mask[a * stride : b * stride] = True
+    if reference <= 0 or np.ptp(smooth) < 0.25 * reference:
+        return mask
+    for sign in (1, -1):
+        peaks = find_peaks(sign * smooth, distance=_window(hz, 16), prominence=0.15 * reference)[0]
+        periods = np.diff(peaks) / hz
+        good = np.zeros(len(periods), bool)
+        # Extrema lie on the decimated clock. A 90 s interval can span
+        # either 187 or 188 samples at 25/12 Hz, for example.
+        steps = np.diff(peaks)
+        for k in np.flatnonzero((steps >= np.floor(20 * hz)) & (steps <= np.ceil(90 * hz))):
+            a, b = peaks[k : k + 2]
+            cycle = smooth[a : b + 1]
+            swing = np.ptp(cycle)
+            if swing < max(modulation * (cycle.max() + cycle.min()), 0.25 * reference):
+                continue
+            turning = np.argmin(sign * cycle) / (b - a)
+            if 0.18 <= turning <= 0.82:
+                template = sign * np.cos(np.linspace(0, 2 * np.pi, len(cycle)))
+                good[k] = np.corrcoef(template, cycle)[0, 1] >= (0.85 if modulation >= 0.35 else 0.80)
+        for k in np.flatnonzero(good[:-2] & good[1:-1] & good[2:]):
+            three = periods[k : k + 3]
+            if three.max() <= 1.45 * three.min():
+                mask[peaks[k] * stride : (peaks[k + 3] + 1) * stride] = True
     return mask
 
 
@@ -381,11 +378,13 @@ def _breath_events(land, t, invalid, sensor):
     b["event_censored"] = clipped | reject
     b["censored_reason"] = np.select([reject, clipped], ["transient_or_fault", "rail_clipping"], default="")
     labels = np.full(len(b), -1, int)
+    prior = depth.groupby(groups).transform(lambda s: s.shift().rolling(9, min_periods=3).median())
     for ix in b.groupby(groups, sort=False).indices.values():
         sub = b.iloc[ix]
         ids = _tapers(
             sub.depth_ratio.to_numpy(),
             depth.iloc[ix].to_numpy(),
+            prior.iloc[ix].to_numpy(),
             sub.start_s.to_numpy(),
             sub.end_s.to_numpy(),
         )
@@ -400,15 +399,14 @@ def _breath_events(land, t, invalid, sensor):
     viable = ~reject & ~b.in_burst & ~b.has_exp_pause & ~b.has_inh_pause
     if sensor == "ac_belt":
         viable &= duration < 2.5 * reference
+    # Timing survives rail clipping. On an uncensored trace require
+    # corroborating expansion, so a slow ordinary breath contributes zero.
+    delayed &= clipped | b.depth_ratio.ge(1.15)
     b["is_sigh"] = viable & (deep | delayed)
-    timing = np.minimum(excess.clip(lower=0) / 1.35, (b.duration_ratio - 1).clip(lower=0) / 0.28)
-    amp = ((b.depth_ratio - 1) / (threshold - 1)).clip(0, 1).fillna(0)
-    b["sigh_confidence"] = np.where(
-        viable,
-        np.maximum(0.80 * amp, 0.60 * timing.fillna(0).clip(0, 1))
-        + 0.10 * delayed * (clipped | (b.post_sigh_pause_s >= 0.6)),
-        0.0,
-    )
+    timing = (excess.clip(lower=0) / 1.35).fillna(0)
+    amplitude = ((b.depth_ratio - 1).clip(lower=0) / (threshold - 1)).fillna(0)
+    strength = np.maximum(timing, amplitude) + 0.5 * np.minimum(timing, amplitude)
+    b["sigh_confidence"] = np.where(b.is_sigh, -np.expm1(-strength), 0.0)
     return b.loc[
         :,
         [
@@ -428,27 +426,46 @@ def _breath_events(land, t, invalid, sensor):
     ]
 
 
-def _matched_burst(y, fs, period, base, damp, support):
-    # Decimate the smoothed RMS to a common clock before matching. The response
-    # at index i describes a fast rise beginning at i and its subsequent decay.
+def _matched_burst(y, fs, period, damp):
+    """Score a pre-surge dip and a shoulder that decays over the next 35 s."""
     stride = max(1, round(fs / 2))
     hz = fs / stride
     width = _window(fs, period)
     residual = y - uniform_filter1d(y, width, mode="nearest")
     rms = np.sqrt(np.maximum(0, uniform_filter1d(residual**2, width)))[::stride]
-    ref = base[::stride]
-    if len(rms) < max(18, 35 * hz) or hz <= 0.21:
-        return np.zeros(len(y))
-    sos = butter(2, [0.02, 0.10], fs=hz, btype="bandpass", output="sos")
-    env = sosfiltfilt(sos, rms / np.maximum(ref, 1e-12))
-    clock = np.arange(_window(hz, 40)) / hz
-    kernel = np.where(clock < 5, clock / 5, np.exp(-(clock - 5) / 25))
-    kernel -= kernel.mean()
-    weights = (1 - maximum_filter1d(damp, _window(fs, 8)))[::stride]
-    response = correlate(env * weights, kernel, mode="full", method="fft")[len(kernel) - 1 :]
-    response = np.clip(9 * response / np.dot(kernel, kernel), 0, 1)
-    native = np.interp(np.arange(len(y)), np.arange(len(rms)) * stride, response)
-    return np.maximum(native, 0.8 * gaussian_filter1d(support.astype(float), max(0.5, fs))) * (1 - damp)
+    native = np.zeros(len(y))
+    before, after = _window(hz, 18), _window(hz, 35)
+    anchor = np.arange(before, len(rms) - after)
+    if not len(anchor):
+        return native
+    integral = np.r_[0, np.cumsum(rms)]
+
+    def mean(left, right):
+        lo, hi = round(left * hz), round(right * hz)
+        return (integral[anchor + hi] - integral[anchor + lo]) / max(1, hi - lo)
+
+    rest = mean(-18, -10)
+    dip, surge, shoulder, tail = (mean(*w) for w in [(-10, -2), (0, 8), (8, 18), (25, 35)])
+    # Core surge-and-taper morphology fires even without a preceding dip
+    # (e.g. sudden arousal or task-release tapers). A shallow pre-surge dip
+    # acts strictly as soft supporting evidence boosting confidence.
+    scale = np.maximum(rest, max(1e-12, 0.25 * np.median(rms)))
+    surge_gain = np.maximum(surge - rest, 0.70 * (surge - dip))
+    taper = np.clip(
+        np.minimum.reduce(
+            [
+                surge_gain / (0.50 * scale),
+                (shoulder - tail) / (0.28 * scale),
+                (surge - shoulder) / (0.18 * scale),
+            ]
+        ),
+        0,
+        1,
+    )
+    dip_boost = np.clip((rest - dip) / (0.35 * scale), 0, 1)
+    strength = np.clip(taper * (0.75 + 0.35 * dip_boost), 0, 1)
+    native = np.interp(np.arange(len(y)), anchor * stride, strength, left=0, right=0)
+    return native * (1 - 0.65 * maximum_filter1d(damp, _window(fs, 8)))
 
 
 def _hold_type(sensor, p, y, i, j, fs):
@@ -572,17 +589,8 @@ def annotate_respiration(
         i, j = t.searchsorted([row.start_s, row.end_s])
         traces["sigh_prob"][i:j] = row.sigh_confidence
         taper[i:j] = row.in_burst
-    for _, g in breaths[breaths.in_burst].groupby("burst_id"):
-        emit(
-            g.start_s.iloc[0],
-            g.end_s.iloc[-1],
-            "tapering_burst",
-            "descending_envelope",
-            "breath_depth",
-            0.85,
-            g.depth_ratio.max(),
-            len(g),
-        )
+    envelope_bursts = set()
+    periodic_channels = {}
     effort_evidence = {}
     counts = {"apnoea": 0, "hypopnoea": 0}
     for active, sub in ((swallow, "swallow"), (moving, "motion")):
@@ -613,8 +621,25 @@ def annotate_respiration(
         base = np.maximum(hist.bfill().to_numpy(), 1e-12)
         ratio = env / base
         periodic = _periodic(env, fs, np.median(base)) if len(y) >= fs * 60 else np.zeros(len(y), bool)
+        # Test each strap on its own scale. A quiet airflow channel can
+        # coexist with periodically modulated thoracoabdominal effort.
+        sources = {"primary": periodic}
+        if chest is not None and len(y) >= fs * 60:
+            for name, strap in (("rip_chest", chest[a:b]), ("rip_abdomen", abdomen[a:b])):
+                strap_mask = np.zeros(len(y), bool)
+                for u, v in _runs(np.isfinite(strap)):
+                    if v - u < fs * 60:
+                        continue
+                    wave = strap[u:v]
+                    amplitude = maximum_filter1d(wave, width) - minimum_filter1d(wave, width)
+                    reference = np.quantile(amplitude, 0.75)
+                    if reference > 0:
+                        strap_mask[u:v] = _periodic(amplitude, fs, reference)
+                sources[name] = strap_mask
+        periodic = np.logical_or.reduce(list(sources.values()))
         rhythmic = _periodic(env, fs, np.median(base), modulation=0.13) if len(y) >= fs * 60 else periodic
         for i, j in _runs(periodic):
+            periodic_channels[t[a + i]] = [name for name, mask in sources.items() if mask[i:j].any()]
             emit(
                 t[a + i],
                 t[a + j - 1] + 1 / fs,
@@ -625,15 +650,46 @@ def annotate_respiration(
             )
         traces["periodic_prob"][a:b] = 0.8 * periodic
         damper = np.where(traces["sigh_prob"][a:b] >= 0.6, traces["sigh_prob"][a:b], 0.0)
-        burst = _matched_burst(y, fs, period, base, damper, taper[a:b])
-        traces["burst_prob"][a:b] = np.where(periodic, 0.2 * burst, burst)
+        burst = _matched_burst(y, fs, period, damper)
+        burst[periodic] = 0
+        # Accept a shape match only with multiple observed breaths in the
+        # surge and shoulder. Use the same anchor for the trace and the call.
+        peaks = find_peaks(burst, height=0.45, distance=_window(fs, 25))[0]
+        for peak in peaks:
+            onset = t[a + peak]
+            # End the bout when excursion returns near its pre-dip level.
+            rest = np.median(env[max(0, peak - _window(fs, 18)) : peak - _window(fs, 10)])
+            shoulder = peak + _window(fs, 12)
+            limit = min(len(y) - 1, peak + _window(fs, 35))
+            recovered = np.flatnonzero(env[shoulder:limit] <= 1.1 * rest)
+            end = shoulder + recovered[0] if len(recovered) else limit
+            first, last = breaths.start_s.searchsorted([onset - period / 2, t[a + end]])
+            group = breaths.iloc[first:last]
+            if len(group) < 3 or (~group.event_censored).sum() < 2:
+                continue
+            if group.start_s.iloc[0] < t[a] or group.end_s.iloc[-1] > t[b - 1]:
+                continue
+            if periodic[peak:end].any():
+                continue
+            existing = group.loc[group.in_burst, "burst_id"].unique()
+            if len(existing):
+                if len(existing) == 1 and abs(breaths.start_s.iat[existing[0]] - onset) <= period:
+                    envelope_bursts.add(existing[0])
+                continue
+            envelope_bursts.add(first)
+            breaths.loc[group.index, ["in_burst", "burst_id"]] = [True, first]
+            breaths.loc[group.index, ["is_sigh", "sigh_confidence"]] = [False, 0.0]
+            lo, hi = t.searchsorted([group.start_s.iloc[0], group.end_s.iloc[-1]])
+            traces["sigh_prob"][lo:hi] = 0
+        support = gaussian_filter1d(taper[a:b].astype(float), max(0.5, fs))
+        traces["burst_prob"][a:b] = np.where(periodic, 0, np.maximum(burst, 0.8 * support))
         intervals = _low_intervals(y, fs, period, sensor, ratio, base)
         if sensor == "ac_belt":
             pauses = _ac_pauses(y, fs, period)
             intervals = pauses + [
                 (i, j, f)
                 for i, j, f in intervals
-                if not f and not any(i < v and j > u for u, v, _ in pauses)
+                if (not f or 10 <= (j - i) / fs <= 120) and not any(i < v and j > u for u, v, _ in pauses)
             ]
         for i, j, flat in intervals:
             if not available[i] or land.clip_mask[a + i : a + j].any():
@@ -665,7 +721,7 @@ def annotate_respiration(
             desat = False
             if sat is not None:
                 pre = sat[(sat_t >= start - 20) & (sat_t < start) & np.isfinite(sat)]
-                after = sat[(sat_t >= start + 10) & (sat_t <= start + 45) & np.isfinite(sat)]
+                after = sat[(sat_t >= start + 10) & (sat_t <= stop + 35) & np.isfinite(sat)]
                 desat = bool(len(pre) and len(after) and np.median(pre) - after.min() >= 3)
             if not flat and r >= 0.5 and rhythmic[i:j].any() and not desat:
                 continue
@@ -690,13 +746,31 @@ def annotate_respiration(
                 counts[cat] += int(supported)
                 if halves:
                     effort_evidence[float(start)] = halves
-    # The discrete taper supplies its boundaries; the envelope match supplies
-    # independent waveform support for the confidence assigned to that taper.
-    for idx, record in enumerate(records):
-        if record[3] == "tapering_burst":
-            i, j = t.searchsorted(record[:2])
-            strength = float(np.max(traces["burst_prob"][i:j]))
-            records[idx] = (*record[:5], 0.55 + 0.4 * strength, *record[6:])
+    for burst_id, g in breaths[breaths.in_burst].groupby("burst_id"):
+        start, end = g.start_s.iloc[0], g.end_s.iloc[-1]
+        i, j = t.searchsorted([start, end])
+        if traces["periodic_prob"][i:j].any():
+            breaths.loc[g.index, ["in_burst", "burst_id"]] = [False, -1]
+            continue
+        strength = float(np.max(traces["burst_prob"][i:j]))
+        sub = (
+            "descending_envelope"
+            if g.depth_ratio.iloc[-1] < 0.8 * g.depth_ratio.max()
+            else "sustained_surge"
+        )
+        tier = "breath_depth"
+        if burst_id in envelope_bursts:
+            sub, tier = "dip_surge_taper", "respiratory_envelope"
+        emit(
+            start,
+            end,
+            "tapering_burst",
+            sub,
+            tier,
+            0.55 + 0.4 * strength,
+            g.depth_ratio.max(),
+            len(g),
+        )
     for row in breaths[breaths.is_sigh].itertuples():
         i, j = t.searchsorted([row.start_s, row.end_s])
         if traces["pause_prob"][i:j].any() or traces["periodic_prob"][i:j].any():
@@ -712,6 +786,7 @@ def annotate_respiration(
                 else ("deep_breath_candidate", "breath_timing")
             )
         )
+        # Rail clipping censors depth, while the timing call remains usable.
         emit(
             row.start_s,
             row.end_s,
@@ -721,7 +796,6 @@ def annotate_respiration(
             row.sigh_confidence,
             row.depth_ratio,
             1,
-            row.censored_reason or None,
         )
     events = pd.DataFrame.from_records(records, columns=EVENT_COLUMNS).sort_values(
         "onset_s", ignore_index=True
@@ -757,6 +831,7 @@ def annotate_respiration(
     summary = dict(
         land.summary,
         effort_evidence=effort_evidence,
+        periodic_channels=periodic_channels,
         observed_s=float(span),
         depth_censored=scores["depth_censored"],
     )
@@ -865,6 +940,9 @@ def to_harp_event_tables(
             raise ValueError(f"Unknown event {row.event_type!r} with subtype {subtype!r}")
         channels = [channel] if evidence_channels is None else list(evidence_channels)
         if evidence_channels is None:
+            if row.event_type == "periodic_breathing":
+                sources = result.summary.get("periodic_channels", {}).get(row.onset_s, ["primary"])
+                channels = list(dict.fromkeys(channel if name == "primary" else name for name in sources))
             if row.evidence_tier == "confirmed_spo2":
                 channels.append("spo2")
             if row.evidence_tier == "dual_rip" or subtype.startswith(

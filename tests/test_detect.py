@@ -140,7 +140,8 @@ def test_rail_timing_rescue_and_dropout():
 
 def test_taper_versus_symmetric_modulation():
     fs = 25
-    t = np.arange(250 * fs) / fs
+    # Leave three complete peak-to-peak cycles after the modulation starts.
+    t = np.arange(300 * fs) / fs
     amp = np.ones(len(t))
     for k, gain in enumerate([2.15, 1.8, 1.5, 1.28, 1.1]):
         amp[(t >= 60 + 4 * k) & (t < 64 + 4 * k)] = gain

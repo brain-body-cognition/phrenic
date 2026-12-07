@@ -103,7 +103,7 @@ def _mask(supplied, x):
 
 def _faults(x, t, fs, sensor, clip_mask, loose_mask):
     rail, loose = _mask(clip_mask, x), _mask(loose_mask, x) | ~np.isfinite(x)
-    for lo, hi in _segments(t, ~loose, fs):
+    for lo, hi in _segments(t, np.isfinite(x), fs):
         y = x[lo:hi]
         low, high = np.quantile(y, [0.01, 0.99])
         scale = high - low
@@ -123,9 +123,12 @@ def _faults(x, t, fs, sensor, clip_mask, loose_mask):
             right = lo + j
             midrange = low + 0.15 * scale < value < high - 0.15 * scale
             # A DC hold can retain its last extremum while the sensor works.
-            if (j - i) / fs >= 4 and (
+            seconds = (j - i) / fs
+            zero_dropout = seconds >= 10 and value == 0 and sensor != "capnogram"
+            frozen_belt = seconds >= 4 and (
                 sensor == "ac_belt" or midrange and sensor in {"belt", "impedance", "mri_b0"}
-            ):
+            )
+            if zero_dropout or frozen_belt:
                 loose[left:right] = True
                 continue
             if extreme and sensor != "capnogram" and (j - i) / fs < 4:
@@ -147,6 +150,34 @@ def _faults(x, t, fs, sensor, clip_mask, loose_mask):
             for i, j in _runs(amp < max(tol, scale * 1e-7)):
                 if j - i >= fs * 4:
                     loose[lo + i : lo + j] = True
+        # A flatline flag (including an upstream ADC flag) describes the
+        # samples, not their cause. Recover only a quiet, bounded interval
+        # with recognisable breaths on both flanks of this continuous clock.
+        if sensor in {"airflow", "thermistor", "rip", "ac_belt", "belt", "impedance"}:
+            for i, j in _runs(loose[lo:hi]):
+                if not 10 <= (j - i) / fs <= 120:
+                    continue
+                span = _window(fs, 14)
+                flanks = (y[max(0, i - span) : i], y[j : j + span])
+                flat = y[i:j]
+                level = np.median(flat)
+                spread = np.ptp(np.quantile(flat, [0.05, 0.95]))
+                for side in flanks:
+                    if len(side) < 4 * fs:
+                        break
+                    side = gaussian_filter1d(side, max(0.5, fs * 0.15))
+                    floor, ceiling = np.quantile(side, [0.05, 0.95])
+                    swing = ceiling - floor
+                    if swing <= max(10 * spread, 0.05 * scale, tol):
+                        break
+                    if not floor - 0.25 * swing <= level <= ceiling + 0.25 * swing:
+                        break
+                    if any(
+                        not len(find_peaks(sign * side, prominence=0.35 * swing)[0]) for sign in (1, -1)
+                    ):
+                        break
+                else:
+                    loose[lo + i : lo + j] = False
     return rail, loose
 
 
@@ -161,7 +192,9 @@ def _flow_zero(y, fs):
         v = y[a:b]
         scale = np.ptp(np.quantile(v, [0.02, 0.98]))
         mean = np.mean(np.clip(v, *np.quantile(v, [0.01, 0.99])))
-        near = abs(v - mean) <= 0.20 * scale
+        # A shallow tidal extremum is slow too. Keep the zero estimate
+        # close to the balanced-flow mean during dip–surge transitions.
+        near = abs(v - mean) <= 0.08 * scale
         slow = slope[a:b] <= np.quantile(slope[a:b], 0.25)
         stable = v[near & slow]
         levels.append(np.median(stable) if len(stable) >= 0.04 * len(v) else mean)
@@ -193,6 +226,15 @@ def _states(v, fs, sensor):
         if core[a] and b - a < 0.14 * fs:
             core[a:b] = 0
     if sensor == "airflow":
+        # Accept flow lobes on their integrated magnitude before refining
+        # onset timing at zero. A long quiet gap can have its own chatter scale.
+        breath_scale = np.quantile(abs(v), 0.98)
+        lobes = [(a, b) for a, b in _spans(core) if core[a]]
+        areas = [np.sum(abs(v[a:b])) for a, b in lobes if np.max(abs(v[a:b])) > 0.15 * breath_scale]
+        area_floor = 0.035 * np.median(areas) if areas else 0
+        for a, b in lobes:
+            if np.max(abs(v[a:b])) < 0.04 * breath_scale or np.sum(abs(v[a:b])) < area_floor:
+                core[a:b] = 0
         # Locate the return to zero within each gap bracketed by accepted
         # flow lobes. The larger threshold above rejects isolated noise;
         # using it for phase timing would systematically trim both lobes.
@@ -222,6 +264,49 @@ def _states(v, fs, sensor):
         else:
             state[a:b] = 2 if core[a - 1] == 1 else 0
     return state
+
+
+def _capno_states(y, slope_states, fs):
+    """Confirm each gas transition by reaching the opposite plateau."""
+    # Local plateau levels accommodate changing end-tidal CO2. A floor
+    # on the swing keeps cardiogenic ripples during long dwells subthreshold.
+    window = pd.Series(y).rolling(_window(fs, 30), center=True, min_periods=1)
+    low, high = window.quantile(0.1).to_numpy(), window.quantile(0.9).to_numpy()
+    swing = np.maximum(high - low, 0.35 * np.ptp(np.quantile(y, [0.05, 0.95])))
+    high_zone = y >= low + 0.80 * swing
+    low_zone = y <= high - 0.75 * swing
+    states = np.full(len(y), 999, np.int16)
+    zones = np.where(high_zone, 1, np.where(low_zone, -1, 0))
+    previous, leave = 0, 0
+    for a, b in _spans(zones):
+        zone = zones[a]
+        if not zone:
+            continue
+        if previous and previous != zone:
+            if zone == -1:
+                # Inspiration at the descending 65%-of-plateau crossing.
+                k = (
+                    leave
+                    + np.flatnonzero(y[leave : a + 1] <= low[leave : a + 1] + 0.65 * swing[leave : a + 1])[
+                        0
+                    ]
+                )
+            else:
+                # Preserve expiration at the foot of the CO2 upstroke.
+                k = a
+                while k and slope_states[k - 1] == -1:
+                    k -= 1
+            states[leave:k] = 2 if zone == 1 else 0
+            states[k : a + 1] = -zone
+            end = a + 1
+            while end < b and slope_states[end] == -zone:
+                end += 1
+            states[a + 1 : end] = -zone
+            states[end:b] = 0 if zone == 1 else 2
+        else:
+            states[leave:b] = 0 if zone == 1 else 2
+        previous, leave = zone, b
+    return states
 
 
 def _rsa(y, t, fs, cardiac, rate, origin, is_ppg):
@@ -344,7 +429,7 @@ def extract_landmarks(
     """Extract complete cycles. Capnogram peaks denote the plateau before CO2 fall.
 
     With capno delay compensation all output times use the corrected gas clock.
-    Explicit masks supplement native fault detection. Unknown-polarity cycle
+    Finite bounded flatlines with cyclic recovery can clear a loose flag. Unknown-polarity cycle
     times remain usable as instrument phase but have no anatomical sign.
     """
     x, t = _inputs(signal, fs, sensor, time_s)
@@ -378,6 +463,8 @@ def extract_landmarks(
             continue
         v, y = _velocity(x[a:b] * (p.polarity or 1), fs, sensor, compensate_lag)
         st = _states(v, fs, sensor)
+        if sensor == "capnogram":
+            st = _capno_states(y, st, fs)
         states[a:b] = st
         # Join interruptions of the same movement, e.g. a swallow or
         # interrupted expansion. Only an opposing lobe starts a new phase.

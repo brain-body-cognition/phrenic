@@ -2,6 +2,15 @@
 
 *Living scientific map of where `phrenic`'s detection and landmarking stand against real human ground truth. Updated when our physical understanding or visual evidence actually changes—never a software test-pass checklist.*
 
+## Two-Tier Architecture (Keeping Claims Honest)
+
+- **Tier 1 — Fast physiology-informed detection (current `landmarks.py` & `detect.py`):** Transparent, zero-training signal rules guided by physical knowledge of sensors and physiology (AC high-pass decay direction, surge-and-taper envelope shape with soft pre-burst dip support, recovery-breath + SpO₂ confirmation, and cardiac RSA phase alignment). Fast enough to run across thousands of hours of HARP recordings and inspect directly on Visual Sniff Sheets. We name this honestly as physiology-informed detection—not forward-model inference.
+- **Tier 2 — True forward-model hypothesis scoring (future, targeted generative inference):** Scoring competing `phrenic` forward-model hypotheses (such as true breath-hold vs. post-sigh AC-filter decay vs. loose strap, or clipped-sigh reconstruction) under `phrenic`'s generative likelihood or an amortised posterior, strictly on ambiguous sensor blind spots where Tier 1 rules hit a ceiling.
+
+### Decoupling Fast Neural/Arousal Events from CO₂ Feedback
+
+- Isolated sighs and arousal-triggered bursts (such as task-release tapers or `MCAP-A3` micro-arousals) can launch directly from baseline with zero preceding hypoventilation. Isolated sighs never require a prior dip, and any ~10 s shallow pre-burst dip acts strictly as soft supporting evidence boosting burst confidence—never a mandatory gate.
+
 ## Focus Rings
 
 Natural awake and resting breathing is our core scientific problem. Clinical sleep recordings serve as **out-of-domain stress tests** for our physics and failure modes—we are not building a clinical PSG scorer to compete with hospital sleep software.
