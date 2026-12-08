@@ -14,19 +14,19 @@
     return String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
   }
 
-  function formatApa(p) {
-    var parts = [p.authors + " (" + p.year + "). " + p.title + "."];
-    if (p.journal) parts.push("<em>" + esc(p.journal) + "</em>.");
-    else if (p.venue) parts.push(esc(p.venue) + ".");
-    if (p.doi) parts.push("https://doi.org/" + esc(p.doi));
-    return parts.join(" ");
-  }
-
-  function formatApaPlain(p) {
-    var parts = [p.authors + " (" + p.year + "). " + p.title + "."];
-    if (p.journal) parts.push(p.journal + ".");
-    else if (p.venue) parts.push(p.venue + ".");
-    if (p.doi) parts.push("https://doi.org/" + p.doi);
+  function formatCitation(p, html) {
+    var parts = [];
+    if (p.style === "ama") {
+      parts.push((html ? esc(p.authors) : p.authors) + ". " + (html ? esc(p.title) : p.title) + ".");
+      if (p.journal) parts.push((html ? "<em>" + esc(p.journal) + "</em>. " : p.journal + ". ") + p.year + ".");
+      else if (p.venue) parts.push((html ? esc(p.venue) : p.venue) + ". " + p.year + ".");
+      if (p.doi) parts.push("doi:" + (html ? esc(p.doi) : p.doi));
+    } else {
+      parts.push((html ? esc(p.authors) : p.authors) + " (" + p.year + "). " + (html ? esc(p.title) : p.title) + ".");
+      if (p.journal) parts.push(html ? "<em>" + esc(p.journal) + "</em>." : p.journal + ".");
+      else if (p.venue) parts.push((html ? esc(p.venue) : p.venue) + ".");
+      if (p.doi) parts.push("https://doi.org/" + (html ? esc(p.doi) : p.doi));
+    }
     return parts.join(" ");
   }
 
@@ -200,7 +200,7 @@
         '<div class="comp-eyebrow-row"><span class="comp-eyebrow">' + esc(sp.eyebrow) + '</span>' + statusBadge(p) + '</div>' +
         '<h2>' + esc(sp.headline) + '</h2>' +
         '<p>' + esc(sp.hook) + '</p>' +
-        '<div class="comp-idx-cit">' + formatApa(p) + '</div>' +
+        '<div class="comp-idx-cit">' + formatCitation(p, true) + '</div>' +
         '<div class="comp-idx-foot">' +
           '<span class="comp-eyebrow">' + sp.states.length + ' guided states</span>' +
           '<a class="comp-launch" href="?id=' + encodeURIComponent(id) + '">Open companion &rarr;</a>' +
@@ -320,11 +320,11 @@
       '<section class="comp-citation" id="compCitation" aria-label="Paper citation">' +
         '<div class="comp-cit-body">' +
           '<div class="comp-cit-lbl">Citation &amp; paper record</div>' +
-          '<p class="comp-cit-text">' + formatApa(p) + '</p>' +
+          '<p class="comp-cit-text">' + formatCitation(p, true) + '</p>' +
           (links.length ? '<div class="comp-cit-links">' + links.join("") + '</div>' : '') +
         '</div>' +
         '<div class="comp-cit-actions">' +
-          '<button type="button" class="btn sm" id="compCopyApa">Copy APA</button>' +
+          '<button type="button" class="btn sm" id="compCopyCit">Copy citation</button>' +
           '<button type="button" class="btn sm" id="compCopyBib">Copy BibTeX</button>' +
           '<span class="comp-copy-msg" id="compCopyMsg"></span>' +
         '</div>' +
@@ -430,7 +430,7 @@
       if (spec.onStateChange) spec.onStateChange(ctx, true);
       dirty = true;
     });
-    $("compCopyApa").addEventListener("click", function () { copyText(formatApaPlain(p), $("compCopyMsg"), "APA copied"); });
+    $("compCopyCit").addEventListener("click", function () { copyText(formatCitation(p, false), $("compCopyMsg"), "Citation copied"); });
     $("compCopyBib").addEventListener("click", function () { copyText(formatBibtex(spec), $("compCopyMsg"), "BibTeX copied"); });
     $("compCliCopy").addEventListener("click", function () {
       var b = $("compCliCopy");

@@ -1,5 +1,5 @@
 /* Offline support: network first, falling back to the last cached copy. */
-var CACHE = "phrenic-v15";
+var CACHE = "phrenic-v16";
 var SHELL = ["./", "index.html", "styles.css", "theme.js", "plot.js", "sim.js", "ci.js", "stream.js", "catalog.js", "anatomy2d.js", "subject2d-body.js", "subject2d.js", "anatomy.js",
   "companions/", "companions/index.html", "companions/companions.css", "companions/runner.js", "companions/vitaldb-sedation.js", "companions/fmri-pseudomotion.js",
   "domains-extra.js", "reconstruct_data.js", "reconstruct.js", "lab-plots.js", "spectral.js", "monitors.js", "explore.js", "compare.js", "lab.js", "architecture.js", "shell.js", "boot.js",

@@ -292,7 +292,8 @@
     readoutTitle: "Live vs. cohort readout",
     chartTitle: "Capnographic irregularity vs. respiratory rate",
     paper: {
-      authors: "Janowski, M., & Lindsay, S.",
+      style: "ama",
+      authors: "Janowski M, Lindsay S",
       authorsBib: "Janowski, Molly and Lindsay, Shane",
       year: "2026",
       title: "Differential capnographic and plethysmographic responses during propofol–remifentanil sedation",
