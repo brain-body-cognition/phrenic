@@ -285,10 +285,10 @@
   root.PhrenicCompanions.register({
     id: "vitaldb-sedation",
     shortTitle: "Propofol–Remifentanil Sedation",
-    eyebrow: "Paper companion · Perioperative physiology",
+    eyebrow: "Perioperative physiology",
     simNotice: "Illustrative forward simulation · calibrated to VitalDB (N = 50)",
     headline: "Differential Capnographic and Plethysmographic Responses During Propofol–Remifentanil Sedation",
-    hook: "Explore how remifentanil disrupts breath-to-breath timing beyond respiratory rate, why propofol vasodilation lowers apparent ΔPOP on a quantised pulse oximeter without lowering phase-locked modulation, and how >2 s capnograph auto-zeroing plateaus appear.",
+    hook: "Simulated capnography and pulse oximetry under propofol–remifentanil sedation, showing opioid breath-timing irregularity, digital vasodilation under quantisation, and capnograph auto-zeroing.",
     readoutTitle: "Live vs. cohort readout",
     chartTitle: "Capnographic irregularity vs. respiratory rate",
     paper: {

@@ -175,10 +175,10 @@
   root.PhrenicCompanions.register({
     id: "fmri-pseudomotion",
     shortTitle: "fMRI Respiratory Pseudomotion",
-    eyebrow: "Paper companion · Neuroimaging methods",
+    eyebrow: "Neuroimaging methods",
     simNotice: "Illustrative forward simulation · calibrated to HCP 3T (N = 1,041) & 7T (N = 184)",
     headline: "Respiratory Magnetic Field Shifts in fMRI Realignment Parameters",
-    hook: "See how normal breathing shifts echo-planar images along the phase-encoding axis, reverses sign under opposite-polarity scans, inflates BMI-linked framewise displacement censoring, and encodes belt-free breath timing below the TR Nyquist limit.",
+    hook: "Simulated respiratory magnetic field shifts in fMRI realignment parameters, showing opposite-polarity sign reversal, BMI-linked framewise displacement censoring, and TR aliasing.",
     readoutTitle: "FD censoring & timing impact",
     chartTitle: "Framewise Displacement (FD) & 0.20 mm censoring bands",
     splitTop: true,

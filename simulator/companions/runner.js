@@ -202,15 +202,14 @@
         '<p>' + esc(sp.hook) + '</p>' +
         '<div class="comp-idx-cit">' + formatCitation(p, true) + '</div>' +
         '<div class="comp-idx-foot">' +
-          '<span class="comp-eyebrow">' + sp.states.length + ' guided states</span>' +
-          '<a class="comp-launch" href="?id=' + encodeURIComponent(id) + '">Open companion &rarr;</a>' +
+          '<a class="comp-launch" href="?id=' + encodeURIComponent(id) + '">Open &rarr;</a>' +
         '</div>' +
       '</article>';
     }).join("");
     $("compRoot").innerHTML =
       '<div class="comp-idx-head">' +
-        '<h1>Interactive paper companions</h1>' +
-        '<p>Focused mechanistic explainers built on the shared <code>phrenic</code> engine. Each companion isolates one paper&rsquo;s exact levers, hardware artefacts, and empirical cohort benchmarks without cluttering the main workbench.</p>' +
+        '<h1>Paper companions</h1>' +
+        '<p>Interactive simulations accompanying papers from the Brain&ndash;Body&ndash;Cognition group, built on <code>phrenic</code>.</p>' +
       '</div>' +
       '<div class="comp-idx-grid">' + cards + '</div>';
   }
@@ -300,7 +299,7 @@
       '</div>' +
       '<div class="comp-grid">' +
         '<aside class="comp-rail">' +
-          '<section class="comp-card"><h2>Paper levers</h2><div class="comp-levers">' + buildLeversHtml() + '</div>' + eventsHtml + '</section>' +
+          '<section class="comp-card"><h2>Controls</h2><div class="comp-levers">' + buildLeversHtml() + '</div>' + eventsHtml + '</section>' +
           '<section class="comp-card">' +
             '<h2>' + esc(spec.readoutTitle) + '</h2>' +
             '<div class="comp-metrics" id="compMetrics"></div>' +
