@@ -2,6 +2,18 @@
 
 All notable changes to `phrenic` are documented in this file.
 
+## [Unreleased]
+
+### Added
+
+- **Dual-belt fusion and clipped-belt rescue (`src/phrenic/fusion.py`, `src/phrenic/detect.py`):** Added quality-weighted Konno–Mead dual-strap fusion (`fuse_rip_straps`, `FusionResult`), MRI B0 depth rescue on clipped belt windows, and 5-fold CV human-consensus probability calibration with short-window abstention.
+- **Optional ArviZ interop (`src/phrenic/inverse.py`):** Added `SimulationPosterior.to_arviz()` and top-level `phrenic.to_arviz()` supporting both ArviZ 0.x and 1.x (`DataTree`) with zero new hard dependencies.
+- **Two-timescale autonomic pupil model with Watson–Yellott scaling, PLR, and 1/f wander (`src/phrenic/pupil.py`):** Replaced the single 1.1 s kernel + flow-lead hack with fast parasympathetic respiratory timing (~0.50 s) and slow sympathetic/arousal dynamics (~1.1 s), exported `watson_yellott_diameter_mm()`, added asymmetric time-varying luminance PLR (`luminance_mode="linear"` or `"step"`), cue/arousal inputs, smooth anatomical bounds `[1.8, D_max(age)]` mm, preserved shared pupil/EOG blink onsets on `sim["state"]`, and added optional broadband 1/f spontaneous wander (`pupil_wander_frac`, `pupil_wander_exponent`).
+
+### Changed
+
+- **Public documentation:** Updated `README.md`, `docs/detection.md`, `docs/pupil.md`, `docs/model.md`, and `docs/sensors.md` with a `phrenic` vs. `neuroresp` guide, dual-belt fusion examples, verified references, and removal of dead internal benchmark links.
+
 ## [0.6.0] - 2026-12-07
 
 ### Added

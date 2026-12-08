@@ -124,7 +124,7 @@ phrenic detect demo/sub-sim_task-rest_desc-acbelt_physio.tsv.gz \
   --sensor ac_belt --ecg demo/ecg.npz --out demo-detect
 ```
 
-Pass `--tier2` on AC-belt runs (or call `refine_with_forward_model()` in Python) to run opt-in forward-model hypothesis checks on ambiguous clipped breaths, flat segments, and bursts. See [Landmarks & Event Detection](https://brain-body-cognition.github.io/phrenic/docs/detection/) and [Benchmarks & Status](https://brain-body-cognition.github.io/phrenic/docs/DETECTION_STATUS/) for API usage and real-cohort accuracy.
+For dual-belt recordings (chest and abdomen straps), pass both straps through `fuse_rip_straps()` before calling `annotate_respiration()` so noisier straps are automatically down-weighted while both raw straps stay available for pause and effort checks. Pass `--tier2` on AC-belt runs (or call `refine_with_forward_model()` in Python) for opt-in forward-model checks on ambiguous clipped breaths, flat segments, and bursts. See [Landmarks & Event Detection](https://brain-body-cognition.github.io/phrenic/docs/detection/) for CLI usage, Python examples, and limits.
 
 ---
 

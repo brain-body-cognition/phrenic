@@ -1,11 +1,18 @@
 # Respiratory Landmarks & Event Detection
 
-`phrenic` extracts within-breath landmarks, infers unknown breathing-belt polarity from simultaneous heartbeats, and annotates respiratory events and sensor faults on real or simulated recordings.
+`phrenic` extracts within-breath landmarks, fuses dual chest/abdomen belts, infers unknown belt polarity from simultaneous heartbeats, and annotates respiratory events and sensor faults on real or simulated recordings.
+
+## When to use `phrenic` vs. `neuroresp`
+
+- **Use `phrenic`** when you already have a direct respiratory waveform (spirometry airflow, capnogram, single or dual chest/abdomen belts, thermistor, thoracic impedance, or MRI B0) and want **within-breath landmarks, dual-belt quality-weighted fusion, cardiac-RSA polarity checks, event annotation (sighs, deep breaths, pauses/holds, bursts, periodic breathing, faults), or forward-model checks**.
+- **Use [`neuroresp`](https://github.com/brain-body-cognition/neuroresp)** when you need to **extract breathing indirectly from neuroimaging or cardiac recordings** (fMRI motion/BOLD, MEG head coils, fNIRS, PPG) or build respiratory nuisance regressors to denoise fMRI and fNIRS scans.
 
 ## How detection works
 
-- **Default detector (`phrenic.landmarks`, `phrenic.detect`):** Uses physiology-informed signal rules to find breath onsets and dwells, infer belt polarity from respiratory sinus arrhythmia, annotate sighs, bursts, holds, periodic breathing, and motion transients, and export HARP-compatible event tables.
-- **Optional forward-model checks (`phrenic.hypotheses`, opt-in):** Compares explicit forward models on ambiguous AC-belt segments—clipped breaths (`score_clipped_breath`), AC decay versus strap dropout on flat segments (`score_flat_belt`), bursts versus slow waves (`score_burst_window`), and batch refinement (`refine_with_forward_model`). Kept opt-in because real scanner belts exhibit non-Gaussian drift and strap creep that make local Gaussian likelihood checks best suited to inspecting individual ambiguous events.
+- **Dual-belt fusion (`fuse_rip_straps`):** Scores each strap by its respiratory-band (0.08–0.70 Hz) power fraction, estimates inter-strap phase lag and coherence, aligns the lagging strap when coherence is adequate (`>= 0.35`), and forms a quality-weighted Konno–Mead sum that down-weights or drops a degraded strap while keeping both raw straps attached for downstream effort checks.
+- **Within-breath landmarking (`extract_landmarks`, `infer_polarity`):** Detects rail clipping and loose-strap flatlines, optionally resolves unknown belt polarity from simultaneous ECG or PPG respiratory sinus arrhythmia (`polarity="auto"`), and segments complete breaths into inspiration start, inspiratory/expiratory peaks, end-of-breath, dwell times, and excursions (with tidal volume `vt_l` populated only on calibrated airflow).
+- **Event annotation (`annotate_respiration`, `to_harp_event_tables`):** Annotates sighs/deep breaths, tapering bursts, pauses/holds, periodic breathing, and motion/swallow transients, supports auxiliary dual RIP, SpO₂, cardiac, and MRI B0 channels (including clipped-belt depth rescue from MRI B0), and exports HARP-compatible event tables.
+- **Optional forward-model checks (`phrenic.hypotheses`, opt-in):** Compares explicit forward models on ambiguous AC-belt segments—clipped breaths (`score_clipped_breath`), AC decay versus strap dropout on flat segments (`score_flat_belt`), bursts versus slow waves (`score_burst_window`), and batch refinement (`refine_with_forward_model`). Kept opt-in because real scanner belts exhibit non-Gaussian drift and strap creep.
 
 ---
 
@@ -43,7 +50,34 @@ Each run writes five files to `--out`:
 
 ## Python API
 
-### Breath landmarks and polarity inference
+### Dual-belt fusion and event annotation
+
+When you record two belts (chest and abdomen) where one strap is cleaner than the other, fuse them first with `fuse_rip_straps()` and pass the resulting `FusionResult` straight into `annotate_respiration()`:
+
+```python
+from phrenic import annotate_respiration, fuse_rip_straps, simulate_respiration
+
+sim = simulate_respiration(
+    duration_s=120, preset="quiet_rest",
+    sigh_times_s=(30.0,), hold_intervals_s=((70.0, 10.0),), hold_phase="trough", seed=1,
+)
+
+# Both straps must be expansion-positive; noisier straps are automatically down-weighted
+fused = fuse_rip_straps(sim["rip_chest"], sim["rip_abdomen"], sim["fs"])
+print(round(fused.chest_weight, 2), fused.coherence, fused.used_channels)
+
+# Annotate breaths, deep breaths/sighs, and pauses while retaining both raw straps for effort checks
+ann = annotate_respiration(
+    fused, fused.fs,
+    sensor="rip",
+    polarity=1,          # pass polarity="auto" with ecg/ppg when belt sign is unknown
+    run_id="dual_belt_demo",
+)
+print(ann.breaths[["start_s", "duration_s", "ti_s", "te_s", "excursion"]].head())
+print(ann.events[["onset_s", "end_s", "event_type", "subtype", "confidence"]])
+```
+
+### Single-sensor landmarks and polarity inference
 
 ```python
 from phrenic import extract_landmarks, infer_polarity, simulate_respiration
@@ -103,6 +137,17 @@ resp_events, sensor_events = to_harp_event_tables(ann, run_id="demo_run", source
 
 ---
 
+## Key parameters and return objects
+
+| Function | Key arguments | Main returned fields |
+| :--- | :--- | :--- |
+| `fuse_rip_straps(chest, abdomen, fs, ...)` | `time_s`, `weight` (`None` = adaptive), `align_phase=True`, `calibrated=False` | `FusionResult`: `signal`, `time_s`, `fs`, `chest_weight`, `phase_lag_s`, `coherence`, `used_channels`, `notes` |
+| `infer_polarity(signal, fs, ...)` | `sensor`, `ecg`, `ecg_fs`, `ppg`, `ppg_fs` | `PolarityEstimate`: `polarity` (`+1`/`-1`/`0`), `status`, `confidence` |
+| `extract_landmarks(signal, fs, ...)` | `sensor`, `polarity="auto"`, `clip_mask`, `loose_mask`, `ecg`/`ppg`, `compensate_lag=False` | `LandmarkResult`: `breaths` DataFrame, `polarity`, `clip_mask`, `loose_mask` |
+| `annotate_respiration(signal, fs, ...)` | `signal` (1D array or `FusionResult`), `sensor`, `polarity`, `rip_chest`/`rip_abdomen`, `mri_b0`, `spo2`, `ecg`/`ppg`, `motion`, `run_id` | `AnnotationResult`: `breaths`, `events`, `polarity`, `summary`, `diagnostics` |
+
+---
+
 ## Annotated event families
 
 | `event_type` | Common `subtype` values | Primary cues and scope |
@@ -113,3 +158,11 @@ resp_events, sensor_events = to_harp_event_tables(ann, run_id="demo_run", source
 | `periodic_breathing` | `periodic_breathing` | Low-frequency cyclic waxing and waning in the breath-amplitude envelope |
 | `swallow_or_motion` | `transient_motion`, `cough_exploratory` | Sharp transient spikes rejected as motion on single belts; sharp expiratory airflow/thermistor spikes tagged as exploratory coughs |
 
+---
+
+## Practical limits and caveats
+
+- **Strap polarity:** `fuse_rip_straps()` expects both straps to be expansion-positive. When belt sign is unknown on a single belt, pass `polarity="auto"` alongside ECG or PPG so polarity is inferred from respiratory sinus arrhythmia; without a cardiac channel, unknown-polarity cycles keep valid timing but have no anatomical inhalation/exhalation sign.
+- **Sensor choice matters:** Pass `sensor="ac_belt"` for AC-coupled scanner belts (which decay exponentially during holds), `sensor="rip"` for DC-coupled inductance straps (or `FusionResult`), and `sensor="belt"` for generic displacement belts.
+- **Relative vs. physical depth:** Only calibrated `sensor="airflow"` (L/s) populates physical tidal volume (`vt_l`); belts report relative excursion units unless calibrated straps are fused with `calibrated=True`.
+- **Short-window abstention and clinical events:** Event confidence and clinical pause subtypes (`central_pause`, `obstructive_apnoea`) depend on recording support and available auxiliary channels (dual RIP + SpO₂); inspect flagged events on real cohort traces before treating subtypes as clinical diagnoses.
