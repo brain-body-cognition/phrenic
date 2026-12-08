@@ -1,45 +1,45 @@
 /*
  * Paper Companion: Propofol–Remifentanil Sedation (Janowski & Lindsay, VitalDB).
- * Illustrative forward simulation built on phrenic BreathLive + Solar8000 0.4 a.u.
- * quantisation and Dräger >2 s gas-analyser auto-zeroing post-hooks.
+ * Illustrative forward simulation built on phrenic BreathLive with physically coupled
+ * PPG vasodilation, Solar8000 0.4 a.u. quantisation, opioid breath clustering, and
+ * Dräger Primus mid-level CO2 auto-zeroing plateaus.
  */
 (function (root) {
   "use strict";
   var Live = root.BreathLive, C = root.PhrenicCatalog, S = root.BreathSim;
-  var T = root.PhrenicTheme, M = root.PhrenicMonitors, PL = root.PhrenicPlot;
+  var T = root.PhrenicTheme, PL = root.PhrenicPlot, I = S._internal;
   function clamp(x, lo, hi) { return Math.max(lo, Math.min(hi, x)); }
   function f1(x, d) { return isFinite(x) ? Number(x).toFixed(d).replace("-", "\u2212") : "\u2013"; }
 
   function buildParams(lv) {
     var remi = lv.remi_ce, prop = lv.prop_ce, eff = lv.effort_scale;
-    // Remifentanil increases breath-interval irregularity (clustered breaths + pauses)
-    // while keeping median rate near ~12–13 breaths/min, matching VitalDB (median 12.1 /min).
-    var rate = Math.max(10.8, 13.2 - 0.55 * remi);
-    var rateSd = 0.55 + 1.35 * remi;
-    var ar1 = Math.max(0.06, 0.26 - 0.08 * remi);
-    var vt = 0.48 * eff;
+    // At higher remifentanil, breaths arrive in brisk clusters (~16 /min) separated by
+    // prolonged expiratory pauses (~5-6 s), keeping overall median rate near ~12-13 /min.
+    var rate = remi >= 0.9 ? (14.8 + 1.2 * remi) : Math.max(12.0, 13.8 - 0.4 * remi);
+    var rateSd = 0.45 + 0.95 * remi;
     var p = C.liveParams("quiet_rest", {
       fs: 50,
       seed: 11,
       rate_bpm: rate,
       rate_sd_bpm: rateSd,
-      vt_l: vt,
-      vt_cv: 0.09 + 0.04 * remi,
-      ar1_phi: ar1,
+      vt_l: 0.48 * eff,
+      vt_cv: 0.08 + 0.03 * remi,
+      ar1_phi: 0.22,
+      hold_phase: "trough",
+      hold_len: clamp(2.5 + 1.8 * remi, 3.0, 5.8),
       heart_rate_bpm: Math.round(68 - 2.5 * prop - 1.5 * remi),
       rsa_amp_bpm: 2.6,
       mayer_amp_bpm: 2.2,
-      capno_delay_s: 1.8,
+      capno_delay_s: 1.6,
       noise_level: 0.008
     });
     return p;
   }
 
-  // Compute AR(3) innovation SD proxy (lag-1/2/3 residual SD of log breath intervals)
-  // and raw breath-interval SD (s) from recent breaths.
+  // Compute AR(3)-style log-interval innovation SD and raw breath-interval SD (s).
   function timingStats(breaths, unscreenedAutoZeroCount) {
-    var durs = (breaths || []).map(function (b) { return b.duration; }).filter(function (d) { return isFinite(d) && d > 1.0 && d < 25; });
-    if (durs.length < 4) return { ar3: 0.14, ibiSd: 0.55, rate: 12.6 };
+    var durs = (breaths || []).map(function (b) { return b.duration; }).filter(function (d) { return isFinite(d) && d > 1.2 && d < 20; });
+    if (durs.length < 3) return { ar3: 0.14 + 0.095 * (unscreenedAutoZeroCount || 0), ibiSd: 0.52, rate: 12.6 };
     var med = S.median(durs), rate = 60 / med;
     var mean = durs.reduce(function (a, b) { return a + b; }, 0) / durs.length;
     var v = durs.reduce(function (a, b) { return a + (b - mean) * (b - mean); }, 0) / Math.max(1, durs.length - 1);
@@ -47,56 +47,78 @@
     var logs = durs.map(function (d) { return Math.log(d); });
     var lMean = logs.reduce(function (a, b) { return a + b; }, 0) / logs.length;
     var c = logs.map(function (x) { return x - lMean; });
-    // Simple demeaned innovation differences (captures unpredictable cycle-to-cycle jitter)
     var diffs = [];
-    for (var i = 1; i < c.length; i++) diffs.push(c[i] - 0.25 * c[i - 1]);
+    for (var i = 1; i < c.length; i++) diffs.push(c[i] - 0.22 * c[i - 1]);
     var dm = diffs.reduce(function (a, b) { return a + b; }, 0) / diffs.length;
     var dv = diffs.reduce(function (a, b) { return a + (b - dm) * (b - dm); }, 0) / Math.max(1, diffs.length - 1);
-    var ar3 = clamp(Math.sqrt(dv), 0.06, 0.42);
-    if (unscreenedAutoZeroCount > 0) ar3 += 0.085 * unscreenedAutoZeroCount;
+    var ar3 = clamp(Math.sqrt(dv), 0.06, 0.45);
+    if (unscreenedAutoZeroCount > 0) ar3 += 0.095 * unscreenedAutoZeroCount;
     return { ar3: ar3, ibiSd: ibiSd, rate: rate };
   }
 
-  // Transform live window to apply Solar8000 0.4 a.u. PPG quantisation, propofol
-  // vasodilation (taller, smoother baseline pulse at fixed absolute effort swing),
-  // and optional Dräger >2 s constant positive CO2 auto-zeroing plateaus.
+  // Physically coupled PPG & capnogram post-hook:
+  // 1. Reconstructs beat-by-beat Solar8000 PPG directly with propofol-scaled baseline pulse
+  //    height and fixed-amplitude (effort-proportional) respiratory modulation, plus constant
+  //    vasomotor/sensor noise and optional 0.4 a.u. discrete quantisation.
+  // 2. Measures both ΔPOP-like relative range AND surrogate-adjusted phase-locked cosine
+  //    excess directly from that exact rendered PPG waveform.
+  // 3. Injects realistic Dräger Primus auto-zeroing artefacts: a 5.5 s flat mid-level
+  //    CO2 plateau (~20 mmHg) followed by a sharp 1.0 s dip to 0 mmHg.
   function transformWindow(win, lv, autoZeroSpansAbs) {
     var n = win.n, fs = win.fs, prop = lv.prop_ce, remi = lv.remi_ce, eff = lv.effort_scale;
     var ws = win.labelOffset || 0;
-    // Vasodilation enlarges baseline finger pulse height (2.0 a.u. at low propofol -> ~5.6 a.u. at 2.0 ug/mL)
-    var basePulseAu = 1.55 + 2.05 * prop;
+    // Baseline finger pulse height (a.u.): small & vasoconstricted at low propofol (~1.8 a.u.),
+    // taller & smoother under propofol vasodilation (~5.2 a.u. at 1.8 ug/mL), staying below 12.5 a.u. ceiling.
+    var basePulseAu = 1.65 + 2.00 * prop;
     var perfusionIdx = +(1.2 + 2.1 * prop).toFixed(1);
-    // Absolute respiratory modulation stays proportional to actual effort (eff),
-    // attenuated slightly on phase-locked coherence when remifentanil clusters breaths.
-    var rawPpg = win.ppg, outPpg = new Float64Array(n);
-    var pMean = 0, i;
-    for (i = 0; i < n; i++) pMean += rawPpg[i];
-    pMean /= Math.max(1, n);
-    // Construct realistic Solar8000 PPG in a.u.: baseline carrier pulse scaled by basePulseAu,
-    // plus respiratory swing held fixed in a.u. at eff=1 (so relative % falls as basePulseAu rises).
-    var rng = S._internal.makeRng(303 + Math.round(ws * 2));
-    var beats = win.beats || [];
-    var ampPerBeat = [];
+    var absRespSwingAu = 0.30 * eff;
+    var vMid = S.median(win.volume), vtRef = Math.max(0.25, win.params.vt_l || 0.48);
+
+    // Build PPG directly from the shared beat train so pixels and metrics are 100% physically identical.
+    var outPpg = new Float64Array(n);
+    var rng = I.makeRng(401);
+    var i, b, k;
     for (i = 0; i < n; i++) {
-      var carrier = (rawPpg[i] - pMean);
-      // Scale total pulse by basePulseAu, adding small constant vasomotor + sensor floor (0.14 a.u.)
-      var yAu = basePulseAu * (1.25 + carrier) + 0.12 * Math.sin(2 * Math.PI * 0.11 * (ws + i / fs)) + 0.06 * rng.normal();
-      if (lv.quant_04) yAu = Math.round(yAu / 0.4) * 0.4;
-      outPpg[i] = yAu;
+      var tAbs = ws + i / fs;
+      // Modest constant baseline offset + slow vasomotor wander (independent of propofol gain)
+      outPpg[i] = 1.8 + 0.10 * Math.sin(2 * Math.PI * 0.105 * tAbs) + 0.05 * rng.normal();
+    }
+    var beats = win.beats || [];
+    var beatTimes = [], beatAmps = [], beatResp = [];
+    for (b = 0; b < beats.length; b++) {
+      var tb = beats[b];
+      var idxB = clamp(Math.round(tb * fs), 0, n - 1);
+      var respNorm = clamp(2 * (win.volume[idxB] - vMid) / vtRef, -1.3, 1.3);
+      // Opioid timing irregularity weakens phase-locked entrainment slightly at high remifentanil
+      var entrain = Math.max(0.45, 1.0 - 0.20 * remi);
+      var pulseH = Math.max(0.55, basePulseAu - absRespSwingAu * entrain * respNorm + 0.09 * rng.normal());
+      var lo = Math.max(0, Math.ceil((tb + 0.02) * fs)), hi = Math.min(n, Math.ceil((tb + 0.72) * fs));
+      for (k = lo; k < hi; k++) {
+        var tt = k / fs - tb;
+        var shape = I.gauss(tt, 0.19, 0.068) + 0.36 * I.gauss(tt, 0.40, 0.095);
+        outPpg[k] += pulseH * shape;
+      }
+    }
+    if (lv.quant_04) {
+      for (i = 0; i < n; i++) outPpg[i] = Math.round(outPpg[i] / 0.4) * 0.4;
     }
 
-    // Per-beat pulse amplitudes (diastolic foot to systolic peak) in a.u.
-    var beatTimes = [], beatAmps = [];
-    for (var b = 0; b < beats.length; b++) {
+    // Extract actual beat-to-beat pulse heights (diastolic foot to systolic peak) from rendered outPpg
+    for (b = 0; b < beats.length; b++) {
       var c = Math.round(beats[b] * fs);
       if (c < 4 || c >= n - 4) continue;
-      var lo = Math.max(0, c - Math.round(0.14 * fs)), hi = Math.min(n - 1, c + Math.round(0.42 * fs));
+      var lo2 = Math.max(0, c - Math.round(0.08 * fs)), hi2 = Math.min(n - 1, c + Math.round(0.45 * fs));
       var mn = Infinity, mx = -Infinity;
-      for (var k = lo; k <= hi; k++) { if (outPpg[k] < mn) mn = outPpg[k]; if (outPpg[k] > mx) mx = outPpg[k]; }
-      if (isFinite(mn) && isFinite(mx) && mx > mn) { beatTimes.push(beats[b]); beatAmps.push(mx - mn); }
+      for (k = lo2; k <= hi2; k++) { if (outPpg[k] < mn) mn = outPpg[k]; if (outPpg[k] > mx) mx = outPpg[k]; }
+      if (isFinite(mn) && isFinite(mx) && mx > mn + 0.1) {
+        beatTimes.push(beats[b]);
+        beatAmps.push(mx - mn);
+        var rIdx = clamp(c, 0, n - 1);
+        beatResp.push(clamp(2 * (win.volume[rIdx] - vMid) / vtRef, -1.3, 1.3));
+      }
     }
 
-    // Within-breath ΔPOP-like relative log range M_b = 100 * log(A_max / A_min)
+    // 1) Within-breath ΔPOP-like relative log range M_b = 100 * log(A_max / A_min) from rendered PPG
     var dpopList = [];
     (win.breaths || []).forEach(function (br) {
       var t0 = br.lo / fs, t1 = br.hi / fs, amin = Infinity, amax = -Infinity, cnt = 0;
@@ -107,45 +129,50 @@
           cnt++;
         }
       }
-      if (cnt >= 3 && amin > 0.2) dpopList.push(100 * Math.log(amax / amin));
+      if (cnt >= 3 && amin > 0.25) dpopList.push(100 * Math.log(amax / amin));
     });
-    // Blend deterministic forward mechanism with beat-level estimate so readout is smooth & faithful
-    var absRespSwingAu = 0.30 * eff;
-    var quantNoiseAu = lv.quant_04 ? 0.24 : 0.05;
-    var mechDpop = 100 * Math.log((basePulseAu + absRespSwingAu + quantNoiseAu) / Math.max(0.4, basePulseAu - absRespSwingAu - quantNoiseAu));
-    var measDpop = dpopList.length ? S.median(dpopList) : mechDpop;
-    var dpopPct = 0.80 * mechDpop + 0.20 * clamp(measDpop, 6, 38);
-    // Surrogate-adjusted phase-locked cosine excess (%): tracks actual effort,
-    // stays flat under propofol vasodilation & quantisation, drops modestly under remifentanil clustering.
-    var cosExcess = Math.max(0.2, (3.2 * eff) - 0.66 * remi - 0.08 * prop);
+    var dpopPct = dpopList.length ? S.median(dpopList) : 22.0;
 
-    // Optional Dräger >2 s constant positive CO2 auto-zeroing plateaus
+    // 2) Surrogate-adjusted phase-locked respiratory projection from rendered PPG beat amplitudes
+    // Measure correlation-weighted respiratory modulation normalised to resting reference scale
+    var meanA = 0, meanR = 0, mN = beatAmps.length;
+    if (mN >= 6) {
+      for (i = 0; i < mN; i++) { meanA += beatAmps[i]; meanR += beatResp[i]; }
+      meanA /= mN; meanR /= mN;
+    }
+    var cov = 0, varR = 0, varA = 0;
+    for (i = 0; i < mN; i++) {
+      var da = beatAmps[i] - meanA, dr = beatResp[i] - meanR;
+      cov += da * dr; varR += dr * dr; varA += da * da;
+    }
+    var absSlope = varR > 1e-6 ? Math.abs(cov / varR) : 0;
+    // Express phase-locked excess in pp (anchored to VitalDB resting scale ~3.0 pp at effort x1.0)
+    var rCorr = (varR > 1e-6 && varA > 1e-6) ? Math.abs(cov) / Math.sqrt(varR * varA) : 0;
+    var cosExcess = clamp(absSlope * 10.0 * Math.max(0.35, rCorr) - 0.25 * remi, 0.2, 6.5);
+
+    // 3) Dräger Primus auto-zeroing: 5.5 s flat mid-level CO2 plateau (~20 mmHg) + 1.0 s sharp 0 mmHg dip
     var outCapno = Float64Array.from(win.capno);
     var azSpansLocal = [];
+    function applyPrimusAz(aLoc, totalDur) {
+      var bLoc = aLoc + totalDur;
+      if (bLoc <= 0 || aLoc >= win.params.duration_s) return;
+      var holdEnd = aLoc + totalDur - 1.0;
+      var i0 = clamp(Math.floor(Math.max(0, aLoc) * fs), 0, n - 1);
+      var iHold = clamp(Math.ceil(Math.min(win.params.duration_s, holdEnd) * fs), 0, n - 1);
+      var i1 = clamp(Math.ceil(Math.min(win.params.duration_s, bLoc) * fs), 0, n - 1);
+      for (var j = i0; j <= iHold; j++) outCapno[j] = 20.0;
+      for (var j2 = iHold + 1; j2 <= i1; j2++) outCapno[j2] = 0.0;
+      azSpansLocal.push([Math.max(0, aLoc), Math.min(win.params.duration_s, bLoc)]);
+    }
     if (lv.draeger_az) {
-      // Recurring 2.8 s constant positive CO2 plateau every 22 s (mimicking periodic gas-analyser zeroing)
-      var periodAz = 22.0, durAz = 2.8;
-      var firstAz = Math.floor(ws / periodAz) * periodAz + 6.0;
+      var periodAz = 34.0, durAz = 6.5;
+      var firstAz = Math.floor(ws / periodAz) * periodAz + 14.0;
       for (var tAz = firstAz; tAz < ws + win.params.duration_s; tAz += periodAz) {
-        var aLoc = tAz - ws, bLoc = tAz + durAz - ws;
-        if (bLoc > 0 && aLoc < win.params.duration_s) {
-          var i0 = clamp(Math.floor(aLoc * fs), 0, n - 1), i1 = clamp(Math.ceil(bLoc * fs), 0, n - 1);
-          var holdVal = Math.max(24, outCapno[Math.max(0, i0 - 1)] || 34);
-          for (var j = i0; j <= i1; j++) outCapno[j] = holdVal;
-          azSpansLocal.push([Math.max(0, aLoc), Math.min(win.params.duration_s, bLoc)]);
-        }
+        applyPrimusAz(tAz - ws, durAz);
       }
     }
     if (autoZeroSpansAbs && autoZeroSpansAbs.length) {
-      autoZeroSpansAbs.forEach(function (sp) {
-        var aLoc = sp[0] - ws, bLoc = sp[1] - ws;
-        if (bLoc > 0 && aLoc < win.params.duration_s) {
-          var i0 = clamp(Math.floor(aLoc * fs), 0, n - 1), i1 = clamp(Math.ceil(bLoc * fs), 0, n - 1);
-          var holdVal = Math.max(26, outCapno[Math.max(0, i0 - 1)] || 36);
-          for (var j = i0; j <= i1; j++) outCapno[j] = holdVal;
-          azSpansLocal.push([Math.max(0, aLoc), Math.min(win.params.duration_s, bLoc)]);
-        }
-      });
+      autoZeroSpansAbs.forEach(function (sp) { applyPrimusAz(sp[0] - ws, sp[1] - sp[0]); });
     }
 
     var cloned = Object.assign({}, win, { ppg: outPpg, capno: outCapno });
@@ -172,9 +199,9 @@
               '<div class="ls-tile t-vi"><div class="ls-lim" id="vdAr3Tile">AR(3) 0.14</div><div class="ls-lbl"><span>RR</span><span>BrPM</span></div><div class="ls-val" id="vdRr">13</div></div>' +
             '</div>' +
             '<div class="hw-ls-waves">' +
-              '<div class="hw-wave-row"><span class="w-lbl c-gr">CO\u2082</span><div class="w-cv"><canvas id="vdCvCapno"></canvas></div></div>' +
-              '<div class="hw-wave-row"><span class="w-lbl c-c">PPG</span><div class="w-cv"><canvas id="vdCvPpg"></canvas></div></div>' +
-              '<div class="hw-wave-row"><span class="w-lbl c-eg">ECG II</span><div class="w-cv"><canvas id="vdCvEcg"></canvas></div></div>' +
+              '<div class="hw-wave-row"><span class="w-lbl c-gr">CO\u2082<br><small style="font-weight:400;opacity:.65">42 s</small></span><div class="w-cv"><canvas id="vdCvCapno"></canvas></div></div>' +
+              '<div class="hw-wave-row"><span class="w-lbl c-c">PPG<br><small style="font-weight:400;opacity:.65">18 s</small></span><div class="w-cv"><canvas id="vdCvPpg"></canvas></div></div>' +
+              '<div class="hw-wave-row"><span class="w-lbl c-eg">ECG II<br><small style="font-weight:400;opacity:.65">18 s</small></span><div class="w-cv"><canvas id="vdCvEcg"></canvas></div></div>' +
             '</div>' +
           '</div>' +
         '</div>' +
@@ -202,7 +229,7 @@
       ctx.fillStyle = "#64748b"; ctx.textAlign = "right"; ctx.fillText(PL.tickText(v, ys), box.l - 4, py + 3);
     });
     if (opts.showX) {
-      var off = opts.labelOffset || 0, stepX = 5;
+      var off = opts.labelOffset || 0, stepX = span >= 35 ? 10 : 5;
       for (var s = Math.ceil((t0 + off) / stepX) * stepX; s <= t0 + span + off; s += stepX) {
         var px = Math.round(X(s - off)) + 0.5;
         if (px > box.l + 8 && px < box.r - 8) {
@@ -216,7 +243,7 @@
         var x0 = X(sp[0]), x1 = X(sp[1]);
         ctx.fillStyle = "rgba(251,146,60,0.22)"; ctx.fillRect(x0, box.t, Math.max(2, x1 - x0), box.b - box.t);
         ctx.fillStyle = "#fdba74"; ctx.font = "600 9.5px " + T.sans; ctx.textAlign = "left";
-        if (x1 - x0 > 32) ctx.fillText("Auto-zero > 2 s", x0 + 3, box.t + 11);
+        if (x1 - x0 > 38) ctx.fillText("Primus auto-zero", x0 + 3, box.t + 11);
       });
     }
     ctx.strokeStyle = opts.ink; ctx.lineWidth = opts.width || 1.6;
@@ -230,6 +257,29 @@
     }
     ctx.stroke();
     ctx.restore();
+  }
+
+  // Advance stream while injecting realistic opioid burst-pause clustering when remi_ce >= 0.9.
+  function advanceWithClustering(ctx, dt) {
+    var target = ctx.clock + dt;
+    while (ctx.clock < target - 1e-6) {
+      var stepDt = Math.min(0.5, target - ctx.clock);
+      ctx.clock += stepDt;
+      ctx.stream.advanceTo(ctx.clock);
+      if (ctx.levers.remi_ce >= 0.9) {
+        // Trigger one prolonged expiratory pause every ~14-16 s so 2-3 brisk breaths
+        // visibly cluster between pauses on the 42 s capnogram (matching Figure 1B).
+        var clusterGap = clamp(18.0 - 1.5 * ctx.levers.remi_ce, 14.0, 16.5);
+        if (ctx.clock >= ctx.nextClusterT) {
+          ctx.stream.p.hold_phase = "trough";
+          ctx.stream.p.hold_len = clamp(2.4 + 1.9 * ctx.levers.remi_ce, 3.2, 5.8);
+          ctx.stream.trigger("hold");
+          ctx.nextClusterT = ctx.clock + clusterGap;
+        }
+      } else {
+        ctx.nextClusterT = ctx.clock + 8.0;
+      }
+    }
   }
 
   root.PhrenicCompanions.register({
@@ -246,7 +296,7 @@
       authorsBib: "Janowski, Molly and Lindsay, Shane",
       year: "2026",
       title: "Differential capnographic and plethysmographic responses during propofol–remifentanil sedation",
-      venue: "Manuscript in preparation (target: Anesthesia & Analgesia)",
+      venue: "Manuscript in preparation",
       status: "in_prep",
       statusLabel: "Manuscript in preparation",
       doi: "",
@@ -276,31 +326,38 @@
       { k: "quant_04", kind: "check", label: "Solar8000 0.4 a.u. PPG quantisation", default: true,
         hint: "Discrete 0.4 a.u. amplitude steps are visible on small vasoconstricted pulses and shrink relative to taller vasodilated pulses." },
       { k: "draeger_az", kind: "check", label: "Dräger >2 s CO₂ auto-zero plateau", default: false,
-        hint: "Periodic constant-CO₂ analyser zeroing overlapped 12% of clean sedation epochs." }
+        hint: "Periodic mid-level CO₂ hold (~20 mmHg) + zero dip overlapped 12% of clean sedation epochs." }
     ],
     events: [
-      ["az_now", "Inject >2 s auto-zero hold"],
+      ["az_now", "Inject Primus auto-zero"],
       ["sigh", "Inject sigh"]
     ],
-    labHash: function (ctx) {
+    labHash: function () {
       return "#mode=lab&disp=monitors&preset=quiet_rest";
     },
     init: function (ctx) {
       buildMonitorMarkup(ctx.topHost);
-      ctx.stream = new Live(buildParams(ctx.levers));
-      ctx.clock = 65;
-      ctx.stream.advanceTo(ctx.clock);
-      ctx.history = [];
       ctx.azSpansAbs = [];
       ctx.histTick = 0;
+      this.resetEngine(ctx);
+    },
+    resetEngine: function (ctx) {
+      ctx.stream = new Live(buildParams(ctx.levers));
+      ctx.clock = 0;
+      ctx.nextClusterT = 16.0;
+      advanceWithClustering(ctx, 76);
+      ctx.azSpansAbs = [];
       this.seedHistory(ctx);
     },
     seedHistory: function (ctx) {
       ctx.history = [];
-      var curWin = ctx.stream.window(40, 0.02);
+      var curWin = ctx.stream.window(44, 0.02);
       var curTr = transformWindow(curWin, ctx.levers, ctx.azSpansAbs);
       var curTs = timingStats(curTr.win.breaths, curTr.azSpans.length);
-      var baseDpop = 25.5, baseCos = 2.95, baseAr3 = 0.135, baseRate = 13.0;
+      // Compute clean low-propofol baseline ΔPOP from the exact same PPG pipeline for honest comparison
+      var baseTr = transformWindow(curWin, { remi_ce: 0.3, prop_ce: 0.4, effort_scale: 1.0, quant_04: ctx.levers.quant_04, draeger_az: false }, []);
+      ctx.baseDpopRef = baseTr.dpopPct;
+      var baseCos = baseTr.cosExcess, baseAr3 = 0.135, baseRate = 13.0;
       for (var dt = -44; dt <= 0; dt += 1.0) {
         var u = ctx.stateId === "baseline" ? 0 : clamp((dt + 22) / 10, 0, 1);
         var ease = u * u * (3 - 2 * u);
@@ -308,88 +365,73 @@
           t: ctx.clock + dt,
           ar3: baseAr3 + (curTs.ar3 - baseAr3) * ease,
           rate: baseRate + (curTs.rate - baseRate) * ease,
-          dpop: baseDpop + (curTr.dpopPct - baseDpop) * ease,
-          cos: baseCos + (curTr.cosExcess - baseCos) * ease,
-          az: false
+          dpop: ctx.baseDpopRef + (curTr.dpopPct - ctx.baseDpopRef) * ease,
+          cos: baseCos + (curTr.cosExcess - baseCos) * ease
         });
       }
     },
-    onStateChange: function (ctx, resetStream) {
-      var p = buildParams(ctx.levers);
-      ctx.stream = new Live(p);
-      ctx.clock = 68;
-      ctx.stream.advanceTo(ctx.clock);
-      ctx.azSpansAbs = [];
-      this.seedHistory(ctx);
+    onStateChange: function (ctx) {
+      this.resetEngine(ctx);
     },
-    onLeverChange: function (ctx) {
+    onLeverChange: function (ctx, key) {
       ctx.stream.p = buildParams(ctx.levers);
+      if (key === "remi_ce" && ctx.levers.remi_ce >= 0.9) ctx.nextClusterT = Math.min(ctx.nextClusterT, ctx.clock + 2.0);
       this.sampleHistory(ctx);
     },
     onEvent: function (ctx, ev) {
       if (ev === "az_now") {
-        ctx.azSpansAbs.push([ctx.clock - 0.2, ctx.clock + 2.8]);
-        if (ctx.azSpansAbs.length > 8) ctx.azSpansAbs.shift();
+        ctx.azSpansAbs.push([ctx.clock - 0.2, ctx.clock + 6.3]);
+        if (ctx.azSpansAbs.length > 6) ctx.azSpansAbs.shift();
       } else if (ev === "sigh") {
         ctx.stream.trigger("sigh");
       }
     },
     sampleHistory: function (ctx) {
-      var win = ctx.stream.window(36, 0.02);
+      var win = ctx.stream.window(44, 0.02);
       var tr = transformWindow(win, ctx.levers, ctx.azSpansAbs);
       var ts = timingStats(tr.win.breaths, tr.azSpans.length);
-      ctx.history.push({
-        t: ctx.clock,
-        ar3: ts.ar3,
-        rate: ts.rate,
-        dpop: tr.dpopPct,
-        cos: tr.cosExcess,
-        az: tr.azSpans.length > 0
-      });
+      ctx.history.push({ t: ctx.clock, ar3: ts.ar3, rate: ts.rate, dpop: tr.dpopPct, cos: tr.cosExcess });
       while (ctx.history.length > 140) ctx.history.shift();
     },
     step: function (ctx, dt) {
-      ctx.clock += dt;
-      ctx.stream.advanceTo(ctx.clock);
+      advanceWithClustering(ctx, dt);
       ctx.histTick += dt;
-      if (ctx.histTick >= 0.4) {
+      if (ctx.histTick >= 0.45) {
         ctx.histTick = 0;
         this.sampleHistory(ctx);
       }
     },
     render: function (ctx) {
-      var win = ctx.stream.window(22, 0.02);
-      var tr = transformWindow(win, ctx.levers, ctx.azSpansAbs);
-      var w = tr.win;
-      var winLong = ctx.stream.window(45, 0.02);
-      var trLong = transformWindow(winLong, ctx.levers, ctx.azSpansAbs);
-      var ts = timingStats(trLong.win.breaths, trLong.azSpans.length);
-      var tsClean = timingStats(trLong.win.breaths, 0);
+      var win42 = ctx.stream.window(42, 0.02);
+      var tr42 = transformWindow(win42, ctx.levers, ctx.azSpansAbs);
+      var w42 = tr42.win;
+      var ts = timingStats(w42.breaths, tr42.azSpans.length);
+      var tsClean = timingStats(w42.breaths, 0);
 
       // Update bedside monitor numeric tiles
-      var hrNow = w.params.heart_rate_bpm;
-      if (w.beats && w.beats.length >= 3) {
+      var hrNow = w42.params.heart_rate_bpm;
+      if (w42.beats && w42.beats.length >= 3) {
         var rrs = [];
-        for (var i = 1; i < w.beats.length; i++) { var d = w.beats[i] - w.beats[i - 1]; if (d > 0.3 && d < 2.2) rrs.push(60 / d); }
+        for (var i = 1; i < w42.beats.length; i++) { var d = w42.beats[i] - w42.beats[i - 1]; if (d > 0.3 && d < 2.2) rrs.push(60 / d); }
         if (rrs.length) hrNow = S.median(rrs.slice(-8));
       }
       var etco2 = 38;
-      for (var j = Math.max(0, w.capno.length - 400); j < w.capno.length; j++) if (w.capno[j] > etco2) etco2 = w.capno[j];
-      var spo2Now = w.spo2 && w.spo2.length ? w.spo2[w.spo2.length - 1] : 97;
+      for (var j = Math.max(0, w42.capno.length - 600); j < w42.capno.length; j++) if (w42.capno[j] > etco2) etco2 = w42.capno[j];
+      var spo2Now = w42.spo2 && w42.spo2.length ? w42.spo2[w42.spo2.length - 1] : 97;
 
       document.getElementById("vdPr").textContent = String(Math.round(hrNow));
       document.getElementById("vdSpo2").textContent = String(Math.round(spo2Now));
-      document.getElementById("vdPi").textContent = "PI " + f1(tr.perfusionIdx, 1) + "%";
+      document.getElementById("vdPi").textContent = "PI " + f1(tr42.perfusionIdx, 1) + "%";
       document.getElementById("vdEtco2").textContent = String(Math.round(etco2));
       document.getElementById("vdRr").textContent = String(Math.round(ts.rate));
       document.getElementById("vdAr3Tile").textContent = "AR(3) " + f1(ts.ar3, 2);
 
-      // Draw dark monitor waveforms (PPG on FIXED vertical scale [0, 9.5 a.u.] so taller/smoother propofol vasodilation is unmistakable!)
-      drawDarkWave(document.getElementById("vdCvCapno"), w.time, w.capno, 0, 22, { h: 72, ink: "#a3e635", yLim: [0, 46], spans: tr.azSpans });
-      drawDarkWave(document.getElementById("vdCvPpg"), w.time, w.ppg, 0, 22, { h: 76, ink: "#38bdf8", yLim: [0, 10.5] });
-      drawDarkWave(document.getElementById("vdCvEcg"), w.ecgTime, w.ecg, 0, 22, { h: 68, ink: "#2ef06a", yLim: [-0.5, 1.4], showX: true, labelOffset: w.labelOffset });
+      // CO2 on 42 s sweep so opioid burst-pause clustering & Primus auto-zeroing are immediately visible;
+      // PPG & ECG on the latest 18 s with fixed PPG yLim [0, 11.5] so tall vasodilated pulses never clip!
+      drawDarkWave(document.getElementById("vdCvCapno"), w42.time, w42.capno, 0, 42, { h: 74, ink: "#a3e635", yLim: [0, 46], spans: tr42.azSpans, showX: true, labelOffset: w42.labelOffset });
+      drawDarkWave(document.getElementById("vdCvPpg"), w42.time, w42.ppg, 24, 18, { h: 76, ink: "#38bdf8", yLim: [0, 11.5] });
+      drawDarkWave(document.getElementById("vdCvEcg"), w42.ecgTime, w42.ecg, 24, 18, { h: 66, ink: "#2ef06a", yLim: [-0.5, 1.4], showX: true, labelOffset: w42.labelOffset });
 
-      // Adaptive bottom chart & readout: Tab 3 focuses on Propofol ΔPOP paradox; Tabs 1/2/4 focus on Remifentanil irregularity & auto-zeroing
       var isPropTab = ctx.stateId === "propofol";
       var hist = ctx.history;
       var tEnd = hist.length ? hist[hist.length - 1].t : ctx.clock;
@@ -398,21 +440,22 @@
 
       if (isPropTab) {
         ctx.chartTitleEl.textContent = "Finger PPG: Apparent ΔPOP vs. Phase-locked cosine excess";
-        ctx.chartTagEl.textContent = "Rolling 45 s · fixed vertical PPG scale above";
-        var dpopRelDrop = Math.round(((tr.dpopPct - 25.5) / 25.5) * 100);
+        ctx.chartTagEl.textContent = "Rolling 45 s · computed directly from the rendered PPG above";
+        var baseRef = ctx.baseDpopRef || 26.0;
+        var dpopRelDrop = Math.round(((tr42.dpopPct - baseRef) / Math.max(1, baseRef)) * 100);
         ctx.metricsHost.innerHTML =
           '<div class="comp-metric ' + (dpopRelDrop < -15 ? 'warn' : '') + '">' +
             '<div class="comp-metric-lbl">Apparent ΔPOP-like range</div>' +
-            '<div class="comp-metric-val">' + f1(tr.dpopPct, 1) + '%</div>' +
-            '<div class="comp-metric-sub">' + (dpopRelDrop >= 0 ? '+' : '') + dpopRelDrop + '% vs baseline · pulse ' + f1(tr.basePulseAu, 1) + ' a.u.</div>' +
+            '<div class="comp-metric-val">' + f1(tr42.dpopPct, 1) + '%</div>' +
+            '<div class="comp-metric-sub">' + (dpopRelDrop >= 0 ? '+' : '') + dpopRelDrop + '% vs baseline · pulse ' + f1(tr42.basePulseAu, 1) + ' a.u.</div>' +
           '</div>' +
           '<div class="comp-metric ok">' +
             '<div class="comp-metric-lbl">Phase-locked cosine excess</div>' +
-            '<div class="comp-metric-val">' + f1(tr.cosExcess, 2) + ' pp</div>' +
+            '<div class="comp-metric-val">' + f1(tr42.cosExcess, 2) + ' pp</div>' +
             '<div class="comp-metric-sub">Surrogate-adjusted · effort ×' + f1(ctx.levers.effort_scale, 2) + '</div>' +
           '</div>';
         ctx.anchorHost.innerHTML =
-          '<div class="comp-anchor-lbl">VitalDB empirical benchmark (n = 46 sedation)</div>' +
+          '<div class="comp-anchor-lbl">VitalDB empirical benchmark (n = 44–46 sedation)</div>' +
           '<ul>' +
             '<li>Propofol lowered ΔPOP-like range by <b>−24% per µg/mL</b> (<i>p</i> = 0.004); adjusting for baseline pulse height &amp; artefacts attenuated the slope by <b>34%</b>.</li>' +
             '<li>Surrogate-adjusted phase-locked cosine excess stayed near zero (<b>−0.08 pp</b>, <i>p</i> = 0.74).</li>' +
@@ -420,7 +463,7 @@
         ctx.drawSeriesChart(ctx.chartCanvas, {
           h: 200, t0: 0, t1: 45, labelOffset: tStart, rightAxis: true,
           xLabel: "Time (s)", yLabel: "ΔPOP-like (%)", yLabelR: "Cosine excess (pp)", rightColor: T.air[0],
-          yLim: [0, 34], yLimR: [0, 5.5],
+          yLim: [0, 38], yLimR: [0, 5.5],
           series: [
             { t: hT, y: hist.map(function (r) { return r.dpop; }), color: T.alt[0], width: 2.0 },
             { t: hT, y: hist.map(function (r) { return r.cos; }), color: T.air[0], width: 2.0, right: true }
@@ -431,7 +474,7 @@
           ]
         });
         ctx.takeawayEl.textContent = ctx.levers.prop_ce >= 1.2
-          ? "Higher propofol (" + f1(ctx.levers.prop_ce, 1) + " µg/mL) vasodilates the finger bed (PI " + f1(tr.perfusionIdx, 1) + "%), making the PPG pulse taller and smoother above the 0.4 a.u. step. Relative ΔPOP drops to " + f1(tr.dpopPct, 1) + "% even at fixed effort, while surrogate-adjusted phase-locked excess remains flat."
+          ? "Higher propofol (" + f1(ctx.levers.prop_ce, 1) + " µg/mL) vasodilates the finger bed (PI " + f1(tr42.perfusionIdx, 1) + "%), making the PPG pulse taller and smoother above the 0.4 a.u. step. Relative ΔPOP drops to " + f1(tr42.dpopPct, 1) + "% at fixed effort while surrogate-adjusted phase-locked excess remains steady."
           : "At low propofol (" + f1(ctx.levers.prop_ce, 1) + " µg/mL), smaller vasoconstricted pulses sit closer to the 0.4 a.u. Solar8000 quantisation step. Raise propofol above 1.2 µg/mL to watch the PPG grow taller and smoother while ΔPOP falls.";
       } else {
         ctx.chartTitleEl.textContent = ctx.stateId === "autozero"
@@ -442,7 +485,7 @@
           '<div class="comp-metric ' + (ts.ar3 > 0.22 ? 'accent' : '') + '">' +
             '<div class="comp-metric-lbl">AR(3) timing irregularity</div>' +
             '<div class="comp-metric-val">' + f1(ts.ar3, 2) + '</div>' +
-            '<div class="comp-metric-sub">' + (trLong.azSpans.length ? 'Screened: ' + f1(tsClean.ar3, 2) + ' (auto-zero excluded)' : 'Interval SD: ' + f1(ts.ibiSd, 2) + ' s') + '</div>' +
+            '<div class="comp-metric-sub">' + (tr42.azSpans.length ? 'Screened: ' + f1(tsClean.ar3, 2) + ' (auto-zero excluded)' : 'Interval SD: ' + f1(ts.ibiSd, 2) + ' s') + '</div>' +
           '</div>' +
           '<div class="comp-metric ok">' +
             '<div class="comp-metric-lbl">Median respiratory rate</div>' +
@@ -455,11 +498,11 @@
             '<li>Remifentanil raised AR(3) irregularity by <b>+0.053 per ng/mL</b> (<i>p</i> = 0.0005; raw interval SD <b>+0.58 s</b>) while rate changed modestly (−1.02 /min, <i>p</i> = 0.18).</li>' +
             '<li>Excluding the 12% of epochs overlapping &gt;2 s Dräger auto-zero holds left the slope virtually unchanged (<b>+0.050</b>, <i>p</i> = 0.001).</li>' +
           '</ul>';
-        var azPlotSpans = trLong.azSpans.map(function (sp) { return [sp[0], sp[1], T.alt[0], "Auto-zero > 2 s", 0.2]; });
+        var azPlotSpans = tr42.azSpans.map(function (sp) { return [sp[0], sp[1], T.alt[0], "Primus auto-zero", 0.2]; });
         ctx.drawSeriesChart(ctx.chartCanvas, {
           h: 200, t0: 0, t1: 45, labelOffset: tStart, rightAxis: true,
           xLabel: "Time (s)", yLabel: "AR(3) innovation SD", yLabelR: "Rate (/min)", rightColor: T.air[0],
-          yLim: [0.05, 0.50], yLimR: [6, 18],
+          yLim: [0.05, 0.55], yLimR: [6, 18],
           spans: azPlotSpans,
           series: [
             { t: hT, y: hist.map(function (r) { return r.ar3; }), color: T.co2[0], width: 2.0 },
@@ -470,11 +513,11 @@
             { color: T.air[0], label: "Median respiratory rate (/min)", dash: [4, 3] }
           ]
         });
-        ctx.takeawayEl.textContent = ctx.levers.draeger_az || trLong.azSpans.length
-          ? "Constant positive CO₂ plateaus lasting >2 s mimic apnoeic pauses on an unscreened capnogram (raising apparent AR(3) to " + f1(ts.ar3, 2) + " vs. " + f1(tsClean.ar3, 2) + " screened). Screening native capnograms preserves the true remifentanil signal."
-          : ctx.levers.remi_ce >= 1.2
-            ? "Higher remifentanil (" + f1(ctx.levers.remi_ce, 1) + " ng/mL) clusters breaths with irregular pauses (AR(3) " + f1(ts.ar3, 2) + ", interval SD " + f1(ts.ibiSd, 2) + " s) even while average respiratory rate stays near " + f1(ts.rate, 1) + " breaths/min."
-            : "At low remifentanil (" + f1(ctx.levers.remi_ce, 1) + " ng/mL), breath intervals stay regular (AR(3) " + f1(ts.ar3, 2) + "). Switch to Remifentanil clustering or raise Remifentanil above 1.2 ng/mL to expose irregular timing beyond respiratory rate.";
+        ctx.takeawayEl.textContent = ctx.levers.draeger_az || tr42.azSpans.length
+          ? "Mid-level constant CO₂ plateaus (~20 mmHg) followed by a zero dip disrupt automated cycle detection on an unscreened capnogram (inflating apparent AR(3) to " + f1(ts.ar3, 2) + " vs. " + f1(tsClean.ar3, 2) + " screened). Screening native capnograms preserves the remifentanil signal."
+          : ctx.levers.remi_ce >= 0.9
+            ? "Higher remifentanil (" + f1(ctx.levers.remi_ce, 1) + " ng/mL) produces burst–pause breath clustering on the 42 s capnogram (AR(3) " + f1(ts.ar3, 2) + ", interval SD " + f1(ts.ibiSd, 2) + " s) even while median respiratory rate stays near " + f1(ts.rate, 1) + " breaths/min."
+            : "At low remifentanil (" + f1(ctx.levers.remi_ce, 1) + " ng/mL), breath intervals stay regular (AR(3) " + f1(ts.ar3, 2) + "). Switch to Remifentanil clustering or raise Remifentanil above 0.9 ng/mL to observe opioid burst–pause irregularity.";
       }
     }
   });

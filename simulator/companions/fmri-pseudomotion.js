@@ -187,9 +187,9 @@
       authorsBib: "Lindsay, Shane",
       year: "2026",
       title: "Respiratory magnetic field shifts in fMRI realignment parameters: body size bias in motion censoring and belt-free breath timing",
-      venue: "Submitted to NeuroImage · software released in neuroresp",
+      venue: "Manuscript in preparation · software released in neuroresp",
       status: "in_prep",
-      statusLabel: "Under review / NeuroImage",
+      statusLabel: "Manuscript in preparation",
       doi: "",
       preprintUrl: "",
       codeUrl: "https://github.com/brain-body-cognition/neuroresp"
