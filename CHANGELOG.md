@@ -8,11 +8,11 @@ All notable changes to `phrenic` are documented in this file.
 
 - **Dual-belt fusion and clipped-belt rescue (`src/phrenic/fusion.py`, `src/phrenic/detect.py`):** Added quality-weighted Konno–Mead dual-strap fusion (`fuse_rip_straps`, `FusionResult`), MRI B0 depth rescue on clipped belt windows, and 5-fold CV human-consensus probability calibration with short-window abstention.
 - **Optional ArviZ interop (`src/phrenic/inverse.py`):** Added `SimulationPosterior.to_arviz()` and top-level `phrenic.to_arviz()` supporting both ArviZ 0.x and 1.x (`DataTree`) with zero new hard dependencies.
-- **Two-timescale autonomic pupil model with Watson–Yellott scaling, PLR, and 1/f wander (`src/phrenic/pupil.py`):** Replaced the single 1.1 s kernel + flow-lead hack with fast parasympathetic respiratory timing (~0.50 s) and slow sympathetic/arousal dynamics (~1.1 s), exported `watson_yellott_diameter_mm()`, added asymmetric time-varying luminance PLR (`luminance_mode="linear"` or `"step"`), cue/arousal inputs, smooth anatomical bounds `[1.8, D_max(age)]` mm, preserved shared pupil/EOG blink onsets on `sim["state"]`, and added optional broadband 1/f spontaneous wander (`pupil_wander_frac`, `pupil_wander_exponent`).
+- **Two-timescale autonomic pupil model with Watson–Yellott scaling, PLR, and 1/f wander (`src/phrenic/pupil.py`):** Replaced the single 1.1 s kernel and flow-lead term with separate fast parasympathetic respiratory timing (~0.50 s) and slow sympathetic/arousal dynamics (~1.1 s), exported `watson_yellott_diameter_mm()`, added asymmetric time-varying luminance PLR (`luminance_mode="linear"` or `"step"`), cue/arousal inputs, smooth anatomical bounds `[1.8, D_max(age)]` mm, preserved shared pupil/EOG blink onsets on `sim["state"]`, and added optional broadband 1/f spontaneous wander (`pupil_wander_frac`, `pupil_wander_exponent`).
 
 ### Changed
 
-- **Public documentation:** Updated `README.md`, `docs/detection.md`, `docs/pupil.md`, `docs/model.md`, and `docs/sensors.md` with a `phrenic` vs. `neuroresp` guide, dual-belt fusion examples, verified references, and removal of dead internal benchmark links.
+- **Public documentation:** Updated `README.md`, `docs/detection.md`, `docs/pupil.md`, `docs/model.md`, and `docs/sensors.md` with a `phrenic` vs. `neuroresp` guide, dual-belt fusion examples, verified references, and aligned documentation links.
 
 ## [0.6.0] - 2026-12-07
 
@@ -30,7 +30,7 @@ All notable changes to `phrenic` are documented in this file.
 
 - **Core physiology and broadband sensor realism:** Implemented true causal breath-by-breath lung-CO₂ coupling in `drive.py`/`gas.py`, 4 s SpO₂ oximeter probe smoothing before 1% quantisation, a broadband VLF/LF autonomic HRV continuum, calibrated PPG Mayer baseline and stiffness-coupled pulse morphology, `< 0.05` Hz arterial BP slow vasomotor drift, and widened `quiet_rest` preset variability (`rate_sd_bpm = 2.0`, `vt_cv = 0.12`).
 - **Evidence tiers synced to multi-cohort HARP benchmarks:** Updated `SENSOR_SPECS` in `registry.py` and `docs/sensors.md` to reflect multi-cohort HARP Stage B and sealed holdout spectral benchmarks across airway, RIP, AC belt, capnogram, impedance, ECG, PPG, MRI B0, BP, and SpO₂.
-- **Documentation:** Added [Landmarks & Event Detection](docs/detection.md) and [Benchmarks & Status](docs/DETECTION_STATUS.md) under a new `Detection` section in `mkdocs.yml`, and updated `README.md`, `docs/index.md`, `docs/model.md`, `docs/sensors.md`, and `docs/sbi-and-extensibility.md` for `0.6.0`.
+- **Documentation:** Added [Landmarks & Event Detection](docs/detection.md) under `mkdocs.yml`, and updated `README.md`, `docs/index.md`, `docs/model.md`, `docs/sensors.md`, and `docs/sbi-and-extensibility.md` for `0.6.0`.
 
 ## [0.5.1] - 2026-12-06
 

@@ -45,18 +45,22 @@ To test different baseline diameters, sampling rates, blink rates, or optional s
 
 ```python
 import numpy as np
-from phrenic import Hardware, pupil_from_state
+from phrenic import Hardware, Physiology, Protocol, pupil_from_state, simulate
+
+base = simulate(Physiology.from_preset("quiet_rest"), Protocol(duration_s=120.0), Hardware(sensors=("pupil",)), seed=1)
+movie_time_s = np.array([0.0, 40.0, 80.0, 120.0])
+movie_lum_cd_m2 = np.array([5.0, 60.0, 10.0, 10.0])       # scene luminance steps (cd/m^2)
+movie_arousal_frac = np.array([0.0, 0.0, 0.06, 0.02])     # slow fractional sympathetic arousal
 
 alt_hw = Hardware(
     sensors=("pupil",),
     pupil_fs_hz=40.0,
-    pupil_luminance_cd_m2=15.0,
     pupil_age_years=65.0,
     pupil_sigh_frac=0.024,
     pupil_blink_rate_per_min=0.0,
 )
 alt_pupil = pupil_from_state(
-    sim["state"], alt_hw, np.random.default_rng(2),
+    base["state"], alt_hw, np.random.default_rng(2),
     luminance_cd_m2=(movie_time_s, movie_lum_cd_m2),
     luminance_mode="step",  # frame-held scene cuts (or "linear" for continuous traces)
     arousal_drive=(movie_time_s, movie_arousal_frac),
@@ -124,7 +128,7 @@ Every key below is returned in the Python dictionary and written to `pupil.csv` 
 The adapter uses a **two-timescale autonomic pupil model** with an independent asymmetric pupillary light reflex (PLR) and smooth anatomical excursion bounds (it adds filtered diameter changes rather than simulating antagonistic iris muscle force balance; see Usui & Hirata, 1995 and Fan & Yao, 2011 for full mechanical plants):
 
 1. **Steady-state baseline and asymmetric PLR:** Defaults to `pupil_baseline_mm = 4.06` mm when luminance and age are omitted. When `pupil_luminance_cd_m2` or `pupil_age_years` is set, equilibrium diameter follows the unified Watson & Yellott (2012) formula (`watson_yellott_diameter_mm()`, applying the adult age slope from 20 y upward and extrapolating above 83 y). When a time-varying `luminance_cd_m2` trace is passed to `pupil_from_state()`, the equilibrium target passes through an asymmetric PLR filter (0.20 s retinal conduction delay, 0.22 s sphincter-recruitment constriction vs. 0.65 s dark redilation; Loewenfeld, 1993). Use `luminance_mode="step"` for frame-held movie scene cuts so transitions do not ramp ahead of cut timestamps.
-2. **Fast parasympathetic respiratory pathway:** Normalised lung expansion `(2 * (volume - v_floor) / vt_l - 1) / 0.91` (matching cardiac RSA phase in `sensors.py`) routes by default (`pupil_symp_resp_share = 0.0`) through a unit-area gamma kernel peaking at `pupil_para_peak_s = 0.50` s (`order = 4.0`; consistent with fast parasympathetic dilation timing in Marumo & Nakano, 2021). Because the transfer latency is fixed in seconds (~0.50 to 0.58 s behind peak expansion), faster breathing automatically rotates peak cycle phase forward while keeping time-domain lag near constant. Optional timing-comparator drives (`"pmus"`, `"flow"`) use whole-record quantile scaling, so use fixed physical scaling for cross-condition amplitude contrasts. To reproduce the legacy pre-0.6 single-kernel model, set both `pupil_resp_drive="volume_flow"` and `pupil_symp_resp_share=1.0`.
+2. **Fast parasympathetic respiratory pathway:** Normalised lung expansion `(2 * (volume - v_floor) / vt_l - 1) / 0.91` (matching cardiac RSA phase in `sensors.py`) routes by default (`pupil_symp_resp_share = 0.0`) through a unit-area gamma kernel peaking at `pupil_para_peak_s = 0.50` s (`order = 4.0`; consistent with fast parasympathetic dilation timing in Marumo & Nakano, 2021). Because the transfer latency is fixed in seconds (~0.50 to 0.58 s behind peak expansion), faster breathing automatically rotates peak cycle phase forward while keeping time-domain lag near constant. Optional timing-comparator drives (`"pmus"`, `"flow"`) use whole-record quantile scaling, so use fixed physical scaling for cross-condition amplitude contrasts. To match the earlier single-kernel expansion-plus-flow configuration, set both `pupil_resp_drive="volume_flow"` and `pupil_symp_resp_share=1.0`.
 3. **Slow sympathetic/arousal pathway:** Shared ~0.10 Hz vasomotor fluctuations (`pupil_hippus_frac * state.mayer`, used as a convenient hippus proxy), slow tonic arousal drift (`pupil_drift_frac` times 0.035 Hz low-passed `state.depth_drift`, or a 0.025 Hz sinusoid in analytic runs), optional continuous `arousal_drive`, optional sigh pulses (`pupil_sigh_frac`), and optional cue-evoked responses (`pupil_cue_frac` on `Protocol.cue_times_s`) pass through a slow gamma kernel (`pupil_symp_peak_s = 1.1` s, `order = 10.1`, Hoeks & Levelt, 1993 shape).
 4. **Anatomical excursion bounds and shared blinks:** Equilibrium diameter is kept separate from the anatomical ceiling `min(8.5, D_dark(age) + 0.55)` mm so dark-room arousal dilation retains realistic headroom while all outputs remain strictly inside `[1.8, D_max(age)]` mm via `delta / (1 + (delta / h)^4)^0.25`. Homogeneous Poisson blink onsets mask `pupil_diameter_mm` to `NaN` for `clip(N(0.15, 0.03), 0.08, 0.24)` s and add a fixed post-blink rebound (+0.9% at 0.75 s, -1.0% at 1.25 s; lid closure does not alter simulated retinal luminance). When `"pupil"` and `"eeg"` render together via `simulate()`, the shared blink onsets are stored on `sim["state"].blink_onsets_s` so subsequent `pupil_from_state()` replays preserve exact alignment with EOG.
 

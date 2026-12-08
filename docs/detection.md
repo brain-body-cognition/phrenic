@@ -63,7 +63,7 @@ sim = simulate_respiration(
 )
 
 # Both straps must be expansion-positive; noisier straps are automatically down-weighted
-fused = fuse_rip_straps(sim["rip_chest"], sim["rip_abdomen"], sim["fs"])
+fused = fuse_rip_straps(sim["rip_chest_volume"], sim["rip_abdomen_volume"], sim["fs"])
 print(round(fused.chest_weight, 2), fused.coherence, fused.used_channels)
 
 # Annotate breaths, deep breaths/sighs, and pauses while retaining both raw straps for effort checks
@@ -142,9 +142,9 @@ resp_events, sensor_events = to_harp_event_tables(ann, run_id="demo_run", source
 | Function | Key arguments | Main returned fields |
 | :--- | :--- | :--- |
 | `fuse_rip_straps(chest, abdomen, fs, ...)` | `time_s`, `weight` (`None` = adaptive), `align_phase=True`, `calibrated=False` | `FusionResult`: `signal`, `time_s`, `fs`, `chest_weight`, `phase_lag_s`, `coherence`, `used_channels`, `notes` |
-| `infer_polarity(signal, fs, ...)` | `sensor`, `ecg`, `ecg_fs`, `ppg`, `ppg_fs` | `PolarityEstimate`: `polarity` (`+1`/`-1`/`0`), `status`, `confidence` |
-| `extract_landmarks(signal, fs, ...)` | `sensor`, `polarity="auto"`, `clip_mask`, `loose_mask`, `ecg`/`ppg`, `compensate_lag=False` | `LandmarkResult`: `breaths` DataFrame, `polarity`, `clip_mask`, `loose_mask` |
-| `annotate_respiration(signal, fs, ...)` | `signal` (1D array or `FusionResult`), `sensor`, `polarity`, `rip_chest`/`rip_abdomen`, `mri_b0`, `spo2`, `ecg`/`ppg`, `motion`, `run_id` | `AnnotationResult`: `breaths`, `events`, `polarity`, `summary`, `diagnostics` |
+| `infer_polarity(signal, fs, ...)` | `sensor`, `ecg`, `ecg_fs`, `ppg`, `ppg_fs` | `PolarityEstimate`: `polarity` (`+1`/`-1`/`None`), `status`, `confidence`, `evidence` |
+| `extract_landmarks(signal, fs, ...)` | `sensor`, `polarity="auto"`, `clip_mask`, `loose_mask`, `ecg`/`ppg`, `compensate_lag=False` | `LandmarkResult`: `breaths`, `states`, `state_runs`, `polarity`, `clip_mask`, `loose_mask`, `summary` |
+| `annotate_respiration(signal, fs, ...)` | `signal` (1D array or `FusionResult`), `sensor`, `polarity`, `rip_chest`/`rip_abdomen`, `mri_b0`, `spo2`, `ecg`/`ppg`, `motion`, `run_id` | `AnnotationResult`: `landmarks`, `breaths`, `events`, `resp_events`, `sensor_events`, `scores`, `traces`, `polarity`, `summary` |
 
 ---
 
