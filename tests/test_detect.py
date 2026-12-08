@@ -691,3 +691,139 @@ def test_belt_cardiogenic_ripples_do_not_split_breaths_while_fast_breathing_surv
     imp_land = extract_landmarks(imp_noisy, imp_sim["fs"], sensor="impedance", polarity=1)
     assert int((imp_land.breaths["duration_s"] < 1.5).sum()) == 0
     assert 13.0 <= 60.0 / float(imp_land.breaths["duration_s"].median()) <= 15.0
+
+
+def test_fuse_rip_straps_excludes_inverted_second_strap():
+    fs = 25.0
+    t = np.arange(120 * fs) / fs
+    chest = np.sin(2.0 * np.pi * 0.25 * t)
+    abdomen_inv = -0.85 * np.sin(2.0 * np.pi * 0.25 * (t - 0.1))
+    fused = fuse_rip_straps(chest, abdomen_inv, fs, time_s=t)
+    assert len(fused.used_channels) == 1
+    assert fused.inverted_strap in {"chest", "abdomen"}
+    assert fused.strap_correlation is not None and fused.strap_correlation < -0.5
+    assert fused.raw_straps is None
+    assert any("inverted" in n.lower() for n in fused.notes)
+    # Signal must NOT be cancelled.
+    assert float(np.std(fused.signal)) > 0.5
+
+
+def test_rip_cardiogenic_ripple_does_not_trigger_false_swallows():
+    sim = simulate_respiration(duration_s=120.0, fs=50.0, seed=4)
+    t = sim["time_s"]
+    amp = float(np.ptp(np.quantile(sim["rip_volume"], [0.05, 0.95])))
+    cardio_rip = sim["rip_volume"] + 0.08 * amp * np.sin(2.0 * np.pi * 1.15 * t)
+    ann = annotate_respiration(cardio_rip, 50.0, sensor="rip", polarity=1)
+    assert len(ann.events.query("subtype == 'swallow'")) == 0
+
+
+def test_timing_hdis_reflect_signal_physics_and_rail_censoring():
+    sim = simulate_respiration(duration_s=120.0, fs=50.0, sigh_times_s=(55.0,), seed=11)
+    af = extract_landmarks(sim["flow_l_s"], 50.0, sensor="airflow", polarity=1)
+    b_af = af.breaths
+    assert np.all(b_af["start_s_hdi_lo"] <= b_af["start_s"])
+    assert np.all(b_af["start_s"] <= b_af["start_s_hdi_hi"])
+    af_hw = float(np.median(0.5 * (b_af["start_s_hdi_hi"] - b_af["start_s_hdi_lo"])))
+    assert af_hw < 0.08
+
+    # Slow-TR MRI B0 must have much wider timing HDIs than 50 Hz airflow.
+    mri = extract_landmarks(
+        sim["mri_vol_pe_mm"],
+        1.0 / float(np.median(np.diff(sim["mri_vol_time_s"]))),
+        sensor="mri_b0",
+        time_s=sim["mri_vol_time_s"],
+        polarity=1,
+    )
+    mri_hw = float(np.median(0.5 * (mri.breaths["start_s_hdi_hi"] - mri.breaths["start_s_hdi_lo"])))
+    assert mri_hw > 4.0 * af_hw
+
+    # Rail-clipped peak must produce a timing HDI spanning the clipped plateau and Tobit depth HDI.
+    from phrenic import score_clipped_breath
+
+    belt = sim["ac_belt"].copy()
+    clip_level = float(np.quantile(belt, 0.88))
+    belt_clipped = np.minimum(belt, clip_level)
+    clip_mask = belt_clipped >= clip_level - 1e-12
+    l_clip = extract_landmarks(belt_clipped, 50.0, sensor="ac_belt", clip_mask=clip_mask, polarity=1)
+    clipped_rows = l_clip.breaths[l_clip.breaths["clipped"].astype(bool)]
+    assert len(clipped_rows) >= 1
+    row = clipped_rows.iloc[0]
+    assert row["insp_end_s_hdi_hi"] > row["insp_end_s_hdi_lo"]
+    h = score_clipped_breath(
+        belt_clipped, 50.0, float(row["start_s"]), float(row["end_s"]), clip_mask=clip_mask
+    )
+    assert h.estimates["reconstructed_depth_hdi_lo"] <= h.estimates["reconstructed_depth_ratio"]
+    assert h.estimates["reconstructed_depth_ratio"] <= h.estimates["reconstructed_depth_hdi_hi"]
+
+
+def test_standalone_cardiac_respiration_and_honest_abstention():
+    from phrenic import detect_respiration, extract_cardiac_respiration
+
+    sim = simulate_respiration(duration_s=120.0, fs=50.0, rate_bpm=14.0, seed=5)
+    ecg_fs = float(1.0 / np.median(np.diff(sim["ecg_time_s"])))
+    cr = extract_cardiac_respiration(sim["ecg"], ecg_fs, sensor="ecg", time_s=sim["ecg_time_s"])
+    assert cr.status == "timing_and_rate"
+    assert not cr.timing_abstained
+    assert cr.rate_bpm is not None and 11.0 <= cr.rate_bpm <= 17.0
+    assert cr.rate_bpm_hdi_lo <= cr.rate_bpm <= cr.rate_bpm_hdi_hi
+    assert len(cr.landmarks.breaths) >= 15
+
+    # Pure white noise ECG must honestly abstain.
+    rng = np.random.default_rng(19)
+    bad = extract_cardiac_respiration(rng.normal(size=120 * 100), 100.0, sensor="ecg")
+    assert bad.timing_abstained
+    assert bad.status == "abstained"
+    assert bad.landmarks.breaths.empty
+    assert bad.abstention_reason is not None
+
+    # Unified detect_respiration falls back cleanly to standalone ECG.
+    ures = detect_respiration({"ecg": (sim["ecg"], ecg_fs, sim["ecg_time_s"])})
+    assert ures.primary_channel == "ecg (derived)"
+    assert ures.cardiac_resp is not None
+    assert any("tidal volume" in a.lower() for a in ures.abstentions)
+
+
+def test_detect_respiration_multichannel_and_qc_report(tmp_path):
+    import time
+
+    from phrenic import detect_respiration, save_detection_report
+    from phrenic.cli import main
+
+    sim = simulate_respiration(
+        duration_s=120.0, fs=50.0, sigh_times_s=(40.0,), hold_intervals_s=((80.0, 10.0),), seed=8
+    )
+    ecg_fs = float(1.0 / np.median(np.diff(sim["ecg_time_s"])))
+    # Supply inverted abdomen strap alongside chest strap + ECG.
+    res = detect_respiration(
+        {
+            "rip_chest": (sim["rip_volume"], 50.0),
+            "rip_abdomen": (-0.85 * sim["rip_volume"], 50.0),
+            "ecg": (sim["ecg"], ecg_fs, sim["ecg_time_s"]),
+        },
+        run_id="dual_inv",
+    )
+    assert res.fusion is not None and res.fusion.inverted_strap is not None
+    assert any("inverted" in w.lower() for w in res.warnings)
+    assert any("tidal volume" in a.lower() for a in res.abstentions)
+    assert len(res.breaths) >= 15
+
+    # Routine HTML QC report renders fast and self-contained.
+    t0 = time.perf_counter()
+    report_path = save_detection_report(res, tmp_path / "qc.html")
+    elapsed = time.perf_counter() - t0
+    assert report_path.is_file()
+    html_text = report_path.read_text(encoding="utf-8")
+    assert "data:image/png;base64," in html_text
+    assert "inverted" in html_text.lower()
+    assert "90% timing hdi" in html_text.lower()
+    assert elapsed < 5.0
+
+    # CLI --report flag writes qc_report.html alongside TSV outputs.
+    sim_dir = tmp_path / "sim_cli"
+    assert main(["simulate", "--out", str(sim_dir), "--duration-s", "60", "--fs", "20", "--no-plot"]) == 0
+    det_dir = tmp_path / "det_cli"
+    assert main([
+        "detect", str(sim_dir / "flow.csv"), "--sensor", "airflow",
+        "--fs", "20", "--column", "flow_l_s", "--out", str(det_dir), "--report",
+    ]) == 0
+    assert (det_dir / "qc_report.html").is_file()

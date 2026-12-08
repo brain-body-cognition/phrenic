@@ -253,11 +253,26 @@ def _clipped_breath(signal, fs, onset_s, end_s, time_s, clip_mask, ac_highpass_h
     # Keep log_bf prior-free; the posterior and depth estimate include the odds.
     log_prior = np.array([0.0, -np.log(9)])
     logweights = likelihoods + np.where(normal, -np.log(normal.sum()), log_prior[1] - np.log((~normal).sum()))
+    post_w = softmax(logweights)
+    depths_arr = np.asarray(depths, float)
+    uniq_d, inv = np.unique(depths_arr, return_inverse=True)
+    uniq_w = np.bincount(inv, weights=post_w)
+    cdf = np.cumsum(uniq_w)
+    # Piecewise-uniform bin edges around the discrete depth grid preserve honest
+    # grid-resolution uncertainty even when posterior mass concentrates on one level.
+    mids = 0.5 * (uniq_d[:-1] + uniq_d[1:])
+    left_edge = max(1.0, float(uniq_d[0] - 0.5 * (uniq_d[1] - uniq_d[0]))) if len(uniq_d) > 1 else float(uniq_d[0])
+    right_edge = float(uniq_d[-1] + 0.5 * (uniq_d[-1] - uniq_d[-2])) if len(uniq_d) > 1 else float(uniq_d[-1])
+    edges = np.r_[left_edge, mids, right_edge]
+    depth_hdi_lo = float(np.interp(0.05, np.r_[0.0, cdf], edges))
+    depth_hdi_hi = float(np.interp(0.95, np.r_[0.0, cdf], edges))
     return _result(
         models,
         {"deep_breath"},
         {
-            "reconstructed_depth_ratio": float(softmax(logweights) @ depths),
+            "reconstructed_depth_ratio": float(post_w @ depths_arr),
+            "reconstructed_depth_hdi_lo": depth_hdi_lo,
+            "reconstructed_depth_hdi_hi": depth_hdi_hi,
             "duration_ratio": float(duration / period),
             "residual_phi": noise.phi,
         },

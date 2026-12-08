@@ -20,6 +20,8 @@ class FusionResult:
     # Retain the two original signals for effort classification independently
     # of volume normalisation and phase alignment.
     raw_straps: tuple[np.ndarray, np.ndarray] | None = field(default=None, repr=False, kw_only=True)
+    strap_correlation: float | None = field(default=None, kw_only=True)
+    inverted_strap: str | None = field(default=None, kw_only=True)
 
 
 def _spans(mask, t, fs):
@@ -63,6 +65,8 @@ def _strap_alignment(c, d, t, fs):
     correlation = np.zeros(2 * limit + 1)
     spectra = []
     n = max(8, round(20 * fs))
+    signed_num = 0.0
+    signed_den = 0.0
     for a, b in _spans(np.isfinite(c) & np.isfinite(d), t, fs):
         if b - a < max(8, 6 * fs, limit + 1):
             continue
@@ -70,15 +74,21 @@ def _strap_alignment(c, d, t, fs):
         rms = np.std(x) * np.std(y)
         if rms <= 0:
             continue
+        xm, ym = x - x.mean(), y - y.mean()
+        signed_num += float(np.dot(xm, ym))
+        signed_den += float(len(x) * rms)
         centre = len(x) - 1
-        ac = correlate(y - y.mean(), x - x.mean(), method="fft")
+        ac = correlate(ym, xm, method="fft")
         correlation += ac[centre - limit : centre + limit + 1] / rms
         if len(x) >= 2 * n:
             f, xx = welch(x, fs, nperseg=n)
             _, yy = welch(y, fs, nperseg=n)
             _, xy = csd(x, y, fs, nperseg=n)
             spectra.append(len(x) * np.stack([xx, yy, xy]))
-    lag = (int(correlation.argmax()) - limit) / fs if correlation.max() > 0 else None
+    signed_r = float(np.clip(signed_num / signed_den, -1.0, 1.0)) if signed_den > 0 else None
+    pos_peak = float(correlation.max()) if correlation.size else 0.0
+    neg_peak = float(correlation.min()) if correlation.size else 0.0
+    lag = (int(correlation.argmax()) - limit) / fs if pos_peak > 0 else None
     coherence = None
     if spectra:
         xx, yy, xy = np.sum(spectra, axis=0)
@@ -92,7 +102,7 @@ def _strap_alignment(c, d, t, fs):
                     1,
                 )
             )
-    return lag, coherence
+    return lag, coherence, signed_r, pos_peak, neg_peak
 
 
 def fuse_rip_straps(chest, abdomen, fs, *, time_s=None, weight=None, align_phase=True, calibrated=False):
@@ -148,7 +158,29 @@ def fuse_rip_straps(chest, abdomen, fs, *, time_s=None, weight=None, align_phase
         )
 
     raw_straps = c, d
-    lag, coh = _strap_alignment(cb, db, t, fs)
+    lag, coh, signed_r, pos_peak, neg_peak = _strap_alignment(cb, db, t, fs)
+    if signed_r is not None and signed_r < -0.35 and -neg_peak > 1.25 * max(pos_peak, 0.0):
+        # Persistently opposite-polarity straps cancel if summed; retain the cleaner strap
+        # and flag the inverted second strap rather than silently destroying tidal signal.
+        use_chest = cq >= dq
+        winner = "chest" if use_chest else "abdomen"
+        loser = "abdomen" if use_chest else "chest"
+        return FusionResult(
+            (c if use_chest else d).copy(),
+            t,
+            fs,
+            float(use_chest),
+            None,
+            coh,
+            (winner,),
+            (
+                "Single strap in native units",
+                f"Second strap ({loser}) inverted relative to {winner}; excluded from fusion",
+            ),
+            raw_straps=None,
+            strap_correlation=signed_r,
+            inverted_strap=loser,
+        )
     if weight is None:
         # A shared coherent rhythm favours the physiological weight. With
         # poorer agreement give more influence to the cleaner strap.
@@ -173,7 +205,17 @@ def fuse_rip_straps(chest, abdomen, fs, *, time_s=None, weight=None, align_phase
         np.where(np.isfinite(c), c, d),
     )
     return FusionResult(
-        fused, t, fs, float(weight), lag, coh, tuple(live), tuple(notes), raw_straps=raw_straps
+        fused,
+        t,
+        fs,
+        float(weight),
+        lag,
+        coh,
+        tuple(live),
+        tuple(notes),
+        raw_straps=raw_straps,
+        strap_correlation=signed_r,
+        inverted_strap=None,
     )
 
 

@@ -137,22 +137,36 @@ def _transients(x, fs, sensor, external):
     # discontinuity in slope for the single-sample motion criterion.
     jerk &= abs(np.diff(d, prepend=d[0])) > 0.08 * scale
     if sensor in {"airflow", "rip"}:
-        quiet = (
-            abs(x) < 0.035 * scale
-            if sensor == "airflow"
-            else abs(gaussian_filter1d(x, max(0.65, 0.05 * fs), order=1)) < 0.06 * scale / fs
-        )
+        if sensor == "airflow":
+            quiet = abs(x) < 0.035 * scale
+        else:
+            # Smooth enough to suppress ~1 Hz cardiogenic ripples on active
+            # flanks while preserving genuine glottic-closed swallow arrests.
+            vel = gaussian_filter1d(x, max(0.8, 0.08 * fs), order=1) * fs
+            quiet = abs(vel) < 0.06 * scale
         for a, b in _runs(quiet):
-            if a < 2 or b >= len(x) - 1 or not 0.08 <= (b - a) / fs < 2.5:
+            dur_s = (b - a) / fs
+            min_dur = 0.08 if sensor == "airflow" else 0.24
+            if a < 2 or b >= len(x) - 1 or not min_dur <= dur_s < 2.2:
                 continue
             w = _window(fs, 0.24)
             left, right = x[max(0, a - w) : a], x[b : b + w]
+            if len(left) < 2 or len(right) < 2:
+                continue
             if sensor == "airflow":
                 before, after = np.median(left), np.median(right)
                 notch = before * after > 0 and min(abs(before), abs(after)) > 0.12 * scale
             else:
                 before, after = left[-1] - left[0], right[-1] - right[0]
-                notch = before * after > 0 and min(abs(before), abs(after)) > 0.024 * scale
+                flank_speed = min(abs(before), abs(after)) / max(w / fs, 1 / fs)
+                quiet_span = float(np.ptp(x[a:b]))
+                quiet_speed = quiet_span / max(dur_s, 1 / fs)
+                notch = (
+                    before * after > 0
+                    and min(abs(before), abs(after)) > 0.045 * scale
+                    and quiet_span < 0.030 * scale
+                    and flank_speed > 4.0 * max(quiet_speed, 0.02 * scale)
+                )
             if notch:
                 swallow[a:b] = True
     if fs > 4 and len(x) > 18:
@@ -309,7 +323,10 @@ def _low_intervals(y, fs, period, sensor, ratio, base):
     # A centred range erodes the edges of a flat event by up to half a breath.
     # Short-window range localises a flat dwell independently of slow attenuation.
     short = _window(fs, 0.6)
-    flat = (maximum_filter1d(y, short) - minimum_filter1d(y, short)) < 0.035 * base
+    disp = sensor in {"belt", "rip", "impedance", "mri_b0"}
+    y_flat = gaussian_filter1d(y, max(0.5, 0.08 * fs), mode="nearest") if disp else y
+    flat_frac = 0.044 if disp else 0.035
+    flat = (maximum_filter1d(y_flat, short) - minimum_filter1d(y_flat, short)) < flat_frac * base
     if sensor == "airflow":
         flat &= abs(y) <= 0.08 * base
     flat_windows = []
@@ -318,6 +335,8 @@ def _low_intervals(y, fs, period, sensor, ratio, base):
             continue
         i, j = max(0, i - short // 2), min(len(y), j + short // 2)
         if (j - i) / fs < 4:
+            continue
+        if disp and float(np.ptp(y_flat[i:j])) > 0.22 * float(np.median(base[i:j])):
             continue
         flat_windows.append((i, j))
     intervals = [(i, j, True) for i, j in flat_windows]
@@ -1034,6 +1053,13 @@ def annotate_respiration(
                 else "belt_only_unconfirmed"
             )
             if flat and dur >= 4 - 1e-8:
+                # Reject shallow cycling segments that contain completed breaths inside
+                # the candidate window rather than a genuine respiratory arrest.
+                inner_breaths = int(
+                    ((breaths.start_s >= start + 0.3) & (breaths.end_s <= stop - 0.3)).sum()
+                )
+                if inner_breaths >= 1:
+                    continue
                 phase_sensor = "ac_belt" if (i, j, True) in pauses else sensor
                 sub = _hold_type(phase_sensor, land.polarity, y, i, j, fs)
                 if (j - i) / fs >= 8:
@@ -1189,6 +1215,8 @@ def annotate_respiration(
             "chest_weight": fusion.chest_weight if fusion.used_channels else None,
             "phase_lag_s": fusion.phase_lag_s, "coherence": fusion.coherence,
             "used_channels": fusion.used_channels, "notes": fusion.notes,
+            "strap_correlation": fusion.strap_correlation,
+            "inverted_strap": fusion.inverted_strap,
         }
     if belt and mri_b0 is not None:
         summary["b0_rescued_samples"] = int(rescue_mask.sum())

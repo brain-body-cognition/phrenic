@@ -52,9 +52,27 @@ LANDMARK_COLUMNS = (
     "etco2",
     "etco2_time_s",
     "phase3_slope",
+    "start_s_hdi_lo",
+    "start_s_hdi_hi",
+    "insp_end_s_hdi_lo",
+    "insp_end_s_hdi_hi",
 )
 FLOW_SENSORS = {"airflow", "nasal_pressure"}
 SENSORS = FLOW_SENSORS | {"capnogram", "rip", "belt", "ac_belt", "thermistor", "impedance", "mri_b0"}
+
+# Sensor-class scale factors for 90% timing HDIs, calibrated on local development splits
+# (CPAP, PEEP-dev, BIDMC, CapnoBase) and verified on held-out participants.
+_HDI_SCALE = {
+    "airflow": 1.75,
+    "nasal_pressure": 2.00,
+    "capnogram": 1.55,
+    "thermistor": 2.00,
+    "rip": 2.15,
+    "belt": 2.25,
+    "ac_belt": 2.00,
+    "impedance": 1.50,
+    "mri_b0": 1.80,
+}
 
 
 @dataclass
@@ -568,6 +586,147 @@ def _plateau(y, t, exp, end):
     return peak, slope
 
 
+def _timing_hdi(
+    t_mark: float,
+    dur_s: float,
+    raw: np.ndarray,
+    y: np.ndarray,
+    v: np.ndarray,
+    clock: np.ndarray,
+    rail_seg: np.ndarray,
+    fs: float,
+    sensor: str,
+    secondary_times: np.ndarray | None = None,
+) -> tuple[float, float]:
+    """Compute a physically grounded 90% timing HDI around one respiratory landmark."""
+    n = len(clock)
+    if n < 2 or not np.isfinite(t_mark):
+        return (np.nan, np.nan)
+    idx = int(np.clip(np.searchsorted(clock, t_mark), 0, n - 1))
+    if idx > 0 and abs(clock[idx - 1] - t_mark) < abs(clock[idx] - t_mark):
+        idx -= 1
+
+    # 1. Local amplitude noise: white HF jitter + high-frequency/cardiogenic ripple residual.
+    win = _window(fs, 4.0)
+    w0, w1 = max(0, idx - win), min(n, idx + win + 1)
+    seg_raw = raw[w0:w1]
+    seg_y = y[w0:w1]
+    local_swing = float(np.ptp(seg_y))
+    if local_swing <= 0:
+        local_swing = float(np.ptp(seg_raw))
+    local_swing = max(local_swing, 1e-12)
+    sigma_hf = (
+        float(np.median(np.abs(np.diff(seg_raw, n=2)))) / (0.6745 * np.sqrt(6.0))
+        if len(seg_raw) >= 3
+        else 0.0
+    )
+    resid = seg_raw - seg_y
+    sigma_rip = 1.4826 * float(np.median(np.abs(resid - np.median(resid))))
+    sigma_amp = max(float(np.hypot(sigma_hf, 0.65 * sigma_rip)), 0.008 * local_swing)
+
+    # 2. Local slope-to-noise ratio and turning-zone width.
+    if sensor in FLOW_SENSORS or sensor == "thermistor":
+        rad = _window(fs, 0.28)
+        s0, s1 = max(0, idx - rad), min(n, idx + rad + 1)
+        slope_arr = abs(np.gradient(y[s0:s1], clock[s0:s1])) if s1 - s0 >= 2 else np.array([0.0])
+        flank_slope = float(np.quantile(slope_arr, 0.85))
+        sigma_turn = sigma_amp / max(flank_slope, 1e-6 * local_swing)
+    elif sensor == "capnogram":
+        rad = _window(fs, 0.35)
+        s0, s1 = max(0, idx - rad), min(n, idx + rad + 1)
+        slope_arr = abs(np.gradient(y[s0:s1], clock[s0:s1])) if s1 - s0 >= 2 else np.array([0.0])
+        flank_slope = float(np.quantile(slope_arr, 0.85))
+        w_slope = sigma_amp / max(flank_slope, 1e-6 * local_swing)
+        # Corner timing uncertainty on a capnogram is governed by the Phase II /
+        # washout transition width (gas mixing and tubing dispersion), not just
+        # infrared baseline noise on the steep mid-flank.
+        t_rad = _window(fs, min(1.0, 0.40 * dur_s))
+        c0, c1 = max(0, idx - t_rad), min(n, idx + t_rad + 1)
+        seg_c = y[c0:c1]
+        lo_c, hi_c = float(np.quantile(seg_c, 0.05)), float(np.quantile(seg_c, 0.95))
+        span_c = max(hi_c - lo_c, 1e-12)
+        mid_mask = (seg_c >= lo_c + 0.15 * span_c) & (seg_c <= lo_c + 0.85 * span_c)
+        w_trans = 0.0
+        if mid_mask.any():
+            # Find the contiguous transition flank nearest to idx.
+            rel_idx = idx - c0
+            runs_m = _runs(mid_mask)
+            if runs_m:
+                a_m, b_m = min(runs_m, key=lambda ab: min(abs(ab[0] - rel_idx), abs(ab[1] - 1 - rel_idx)))
+                w_trans = float(clock[c0 + b_m - 1] - clock[c0 + a_m])
+        sigma_turn = max(w_slope, 0.32 * w_trans, 0.025)
+    else:
+        rad_v = _window(fs, 0.60)
+        s0, s1 = max(0, idx - rad_v), min(n, idx + rad_v + 1)
+        flank_slope = float(np.quantile(abs(v[s0:s1]), 0.85)) if s1 > s0 else 0.0
+        w_slope = sigma_amp / max(flank_slope, 1e-6 * local_swing)
+        rad_t = _window(fs, min(1.0, 0.35 * dur_s))
+        t0, t1 = max(0, idx - rad_t), min(n, idx + rad_t + 1)
+        y_ref = float(y[idx])
+        band = max(sigma_amp, 0.015 * local_swing)
+        near = abs(y[t0:t1] - y_ref) <= band
+        # Contiguous near-extremum plateau spanning idx.
+        rel = idx - t0
+        left = rel
+        while left > 0 and near[left - 1]:
+            left -= 1
+        right = rel
+        while right + 1 < len(near) and near[right + 1]:
+            right += 1
+        w_turn = 0.5 * float(clock[t0 + right] - clock[t0 + left])
+        sigma_turn = max(w_slope, 0.55 * w_turn)
+
+    # 3. Plateau and rail censoring bounds.
+    lo_plat = t_mark
+    hi_plat = t_mark
+    rail_rad = max(1, _window(fs, 0.15))
+    r_lo, r_hi = max(0, idx - rail_rad), min(n, idx + rail_rad + 1)
+    if rail_seg[r_lo:r_hi].any():
+        hit = r_lo + int(np.flatnonzero(rail_seg[r_lo:r_hi])[0])
+        a_r = hit
+        while a_r > 0 and rail_seg[a_r - 1]:
+            a_r -= 1
+        b_r = hit
+        while b_r + 1 < n and rail_seg[b_r + 1]:
+            b_r += 1
+        lo_plat = min(lo_plat, float(clock[a_r]))
+        hi_plat = max(hi_plat, float(clock[b_r]))
+    else:
+        # Quantized flat staircase plateau at raw[idx].
+        tol = 8.0 * np.finfo(float).eps * max(float(np.max(abs(seg_raw))), 1e-12)
+        a_q = idx
+        while a_q > 0 and abs(raw[a_q - 1] - raw[idx]) <= tol:
+            a_q -= 1
+        b_q = idx
+        while b_q + 1 < n and abs(raw[b_q + 1] - raw[idx]) <= tol:
+            b_q += 1
+        if b_q - a_q + 1 >= 3:
+            lo_plat = min(lo_plat, float(clock[a_q]))
+            hi_plat = max(hi_plat, float(clock[b_q]))
+
+    # 4. Sampling-clock resolution and optional cross-sensor disagreement.
+    sigma_fs = 0.5 / fs
+    sigma_cross = 0.0
+    if secondary_times is not None and len(secondary_times):
+        pos = int(np.searchsorted(secondary_times, t_mark))
+        cands = [
+            abs(float(secondary_times[k]) - t_mark)
+            for k in (pos - 1, pos)
+            if 0 <= k < len(secondary_times)
+        ]
+        if cands:
+            diff = min(cands)
+            if diff <= 1.0:
+                sigma_cross = 0.80 * diff
+
+    scale = _HDI_SCALE.get(sensor, 1.90)
+    half_w = scale * float(np.sqrt(sigma_turn**2 + sigma_fs**2 + sigma_cross**2))
+    half_w = float(np.clip(half_w, sigma_fs, max(sigma_fs, 0.45 * dur_s)))
+    hdi_lo = max(float(clock[0]), min(t_mark - half_w, lo_plat))
+    hdi_hi = min(float(clock[-1]), max(t_mark + half_w, hi_plat))
+    return hdi_lo, hdi_hi
+
+
 def _rsa(y, t, fs, cardiac, rate, origin, is_ppg):
     if rate <= 2 or fs <= 1.2 or len(y) < 20 * fs or len(cardiac) < 20 * rate:
         return None
@@ -684,6 +843,8 @@ def extract_landmarks(
     ppg: np.ndarray | None = None,
     ppg_fs: float | None = None,
     compensate_lag: bool = False,
+    secondary_starts_s: np.ndarray | None = None,
+    secondary_peaks_s: np.ndarray | None = None,
 ) -> LandmarkResult:
     """Extract complete cycles. Capnogram peaks denote the plateau before CO2 fall.
 
@@ -718,6 +879,16 @@ def extract_landmarks(
     states = np.full(len(x), 999, dtype=np.int16)
     records, runs = [], []
     status = "true" if p.status == "known" else p.status
+    sec_starts = (
+        np.sort(np.asarray(secondary_starts_s, float))
+        if secondary_starts_s is not None and len(secondary_starts_s)
+        else None
+    )
+    sec_peaks = (
+        np.sort(np.asarray(secondary_peaks_s, float))
+        if secondary_peaks_s is not None and len(secondary_peaks_s)
+        else None
+    )
     segment_ids = np.full(len(x), -1, int)
     for seg, (a, b) in enumerate(_segments(t, ~loose, fs)):
         segment_ids[a:b] = seg
@@ -763,6 +934,12 @@ def extract_landmarks(
                                   qi, qe, np.log(qi / qe))
                     if sensor == "airflow":
                         vt = ai
+            s_lo, s_hi = _timing_hdi(
+                start, dur, raw, y, v, clock, rail[a:b], fs, sensor, sec_starts
+            )
+            p_lo, p_hi = _timing_hdi(
+                ie, dur, raw, y, v, clock, rail[a:b], fs, sensor, sec_peaks
+            )
             records.append(
                 (
                     start,
@@ -791,6 +968,10 @@ def extract_landmarks(
                     etco2,
                     etco2_time,
                     slope,
+                    s_lo,
+                    s_hi,
+                    p_lo,
+                    p_hi,
                 )
             )
     # Faults and missing clock intervals break runs even if signs match.

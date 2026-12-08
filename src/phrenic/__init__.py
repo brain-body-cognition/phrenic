@@ -3,6 +3,7 @@
 __version__ = "0.6.0"
 
 from .api import simulate_respiration, simulate_sensors_from_flow
+from .cardiac_resp import CardiacRespResult, extract_cardiac_respiration
 from .cardiopulm import bp_from_state, imu_from_state, spo2_from_state
 from .detect import (
     EVENT_COLUMNS,
@@ -58,6 +59,7 @@ from .registry import (
     sensor_metadata,
 )
 from .replay import replay_sensor_array
+from .report import save_detection_report
 from .sensors import (
     apply_dc_rip_realism,
     bold_rrf_from_volume,
@@ -68,6 +70,7 @@ from .sensors import (
     thoracic_impedance_from_chest,
 )
 from .types import Hardware, PhysiologicalState, Physiology, Protocol
+from .unified import DetectionResult, detect_respiration
 
 __all__ = [
     "CLINICAL_DEVIANTS",
@@ -81,6 +84,8 @@ __all__ = [
     "SENSOR_SPECS",
     "AnnotationResult",
     "BlindPrior",
+    "CardiacRespResult",
+    "DetectionResult",
     "FusionResult",
     "Hardware",
     "HypothesisTestResult",
@@ -101,8 +106,10 @@ __all__ = [
     "capnogram_from_flow",
     "clinical_deviant",
     "demographic_prior_params",
+    "detect_respiration",
     "eda_from_state",
     "eeg_from_state",
+    "extract_cardiac_respiration",
     "extract_landmarks",
     "fnirs_from_state",
     "fuse_rip_straps",
@@ -117,6 +124,7 @@ __all__ = [
     "replay_sensor_array",
     "resolve_mechanics_params",
     "resp_emg_from_state",
+    "save_detection_report",
     "save_simulation_figure",
     "score_burst_window",
     "score_clipped_breath",

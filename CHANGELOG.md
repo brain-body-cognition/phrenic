@@ -6,12 +6,18 @@ All notable changes to `phrenic` are documented in this file.
 
 ### Added
 
+- **Unified multi-channel detector, calibrated 90% timing HDIs, standalone cardiac respiration, and routine HTML QC reports (`src/phrenic/unified.py`, `src/phrenic/landmarks.py`, `src/phrenic/hypotheses.py`, `src/phrenic/cardiac_resp.py`, `src/phrenic/report.py`, `src/phrenic/cli.py`):**
+  - Added `detect_respiration(channels, ...)` and `DetectionResult` orchestrating channel QC, dual-RIP triage, primary timing selection, cross-channel polarity/B0 rescue, cross-sensor timing disagreement, and plain-English warnings/abstentions.
+  - Added physically calibrated per-breath 90% timing HDIs (`start_s_hdi_lo/hi`, `insp_end_s_hdi_lo/hi`) and Tobit clipped-sigh 90% depth HDIs (`reconstructed_depth_hdi_lo/hi`).
+  - Added opt-in standalone `ecg`/`ppg` derived respiration (`extract_cardiac_respiration`, `CardiacRespResult`) with SNR-based honest abstention to run-level rate HDIs.
+  - Added `save_detection_report()` and `phrenic detect ... --report` generating self-contained visual QC HTML reports with full-run timelines, auto-flagged zoomed HDI windows, and summary distributions.
 - **Dual-belt fusion and clipped-belt rescue (`src/phrenic/fusion.py`, `src/phrenic/detect.py`):** Added quality-weighted Konno–Mead dual-strap fusion (`fuse_rip_straps`, `FusionResult`), MRI B0 depth rescue on clipped belt windows, and 5-fold CV human-consensus probability calibration with short-window abstention.
 - **Optional ArviZ interop (`src/phrenic/inverse.py`):** Added `SimulationPosterior.to_arviz()` and top-level `phrenic.to_arviz()` supporting both ArviZ 0.x and 1.x (`DataTree`) with zero new hard dependencies.
 - **Two-timescale autonomic pupil model with Watson–Yellott scaling, PLR, and 1/f wander (`src/phrenic/pupil.py`):** Replaced the single 1.1 s kernel and flow-lead term with separate fast parasympathetic respiratory timing (~0.50 s) and slow sympathetic/arousal dynamics (~1.1 s), exported `watson_yellott_diameter_mm()`, added asymmetric time-varying luminance PLR (`luminance_mode="linear"` or `"step"`), cue/arousal inputs, smooth anatomical bounds `[1.8, D_max(age)]` mm, preserved shared pupil/EOG blink onsets on `sim["state"]`, and added optional broadband 1/f spontaneous wander (`pupil_wander_frac`, `pupil_wander_exponent`).
 
 ### Changed
 
+- **Real-trace detector hardening (`src/phrenic/fusion.py`, `src/phrenic/detect.py`):** Added an opposite-polarity guard to `fuse_rip_straps()` excluding inverted second straps from fusion instead of cancelling tidal signal, hardened `sensor="rip"` swallow detection against ~1 Hz cardiogenic ripples, and refined quiet-pause detection on multi-second belt holds while rejecting shallow cycling segments.
 - **Cardiogenic- and ripple-resistant belt & impedance landmarking (`src/phrenic/landmarks.py`):** Added two-stage cycle confirmation (0.18 s velocity smoothing plus sigh-resistant median-excursion persistence pruning, keeping the 0.035 s foot-elbow timing pass) for `belt`, `ac_belt`, `rip`, and `impedance`, eliminating cardiogenic/piezo over-segmentation while preserving shallow breaths beside sighs and fast breathing up to 45+ bpm.
 - **Public documentation:** Updated `README.md`, `docs/detection.md`, `docs/pupil.md`, `docs/model.md`, and `docs/sensors.md` with a `phrenic` vs. `neuroresp` guide, dual-belt fusion examples, verified references, and aligned documentation links.
 

@@ -461,6 +461,17 @@ def _run_detect(args: argparse.Namespace) -> int:
     res.events.to_csv(out / "events.tsv", sep="\t", index=False)
     res.resp_events.to_csv(out / "resp_events.tsv", sep="\t", index=False)
     res.sensor_events.to_csv(out / "sensor_events.tsv", sep="\t", index=False)
+    if args.report:
+        from .report import save_detection_report
+
+        save_detection_report(
+            res,
+            out / "qc_report.html",
+            signal=sig,
+            fs=fs,
+            time_s=time_s,
+            title=f"Phrenic Detection QC — {run_id}",
+        )
     meta = _json_safe({
         "phrenic_version": __version__,
         "run_id": run_id,
@@ -547,6 +558,7 @@ def main(argv: list[str] | None = None) -> int:
     p_det.add_argument("--tier2", action="store_true", help="Run opt-in Tier 2 forward-model hypothesis refinement (AC belts only)")
     p_det.add_argument("--ac-highpass-hz", type=float, default=0.05, help="Assumed AC-belt high-pass cutoff in Hz for --tier2")
     p_det.add_argument("--run-id", type=str, default=None, help="Run identifier written into resp_events.tsv and sensor_events.tsv")
+    p_det.add_argument("--report", action="store_true", help="Write a self-contained routine HTML QC report (qc_report.html) to --out")
 
     args = parser.parse_args(argv)
     if args.command == "simulate":
