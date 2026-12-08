@@ -98,6 +98,20 @@ def _convolve_steady(signal: np.ndarray, kernel: np.ndarray) -> np.ndarray:
     return convolve(signal - signal[0], kernel, mode="full")[:signal.size] + signal[0]
 
 
+def _wander_wave(n: int, fs: float, rms_frac: float, exponent: float, rng: np.random.Generator) -> np.ndarray:
+    """Band-limited 1/f^exponent spontaneous pupillary wander normalised to rms_frac."""
+    if n < 2 or rms_frac <= 0.0:
+        return np.zeros(n, dtype=float)
+    f = np.fft.rfftfreq(n, 1.0 / fs)
+    shape = 1.0 / (np.power(0.02 + f, exponent) * (1.0 + np.power(f / 1.5, 4.0)))
+    shape[0] = 0.0
+    norm = 2.0 * float(shape.sum()) - (float(shape[-1]) if n % 2 == 0 else 0.0)
+    if norm <= 0.0:
+        return np.zeros(n, dtype=float)
+    spec = np.fft.rfft(rng.standard_normal(n)) * np.sqrt((rms_frac ** 2) * n * shape / norm)
+    return np.fft.irfft(spec, n=n)
+
+
 def _interp_validated(target_time: np.ndarray, t_in: np.ndarray, y_in: np.ndarray,
                       name: str, mode: str) -> np.ndarray:
     if t_in.ndim != 1 or y_in.ndim != 1 or t_in.size != y_in.size or t_in.size < 2:
@@ -221,7 +235,8 @@ def _render_pupil(hw, rng, duration, fs, latent_time, volume, flow, vt, floor,
     if not (_ANATOMICAL_MIN_MM <= hw.pupil_baseline_mm <= _ANATOMICAL_MAX_MM):
         raise ValueError(f"pupil_baseline_mm must lie in [{_ANATOMICAL_MIN_MM}, {_ANATOMICAL_MAX_MM}] mm")
     for name in ("pupil_resp_frac", "pupil_hippus_frac", "pupil_drift_frac",
-                 "pupil_sigh_frac", "pupil_cue_frac", "pupil_blink_rate_per_min"):
+                 "pupil_sigh_frac", "pupil_cue_frac", "pupil_wander_frac",
+                 "pupil_wander_exponent", "pupil_blink_rate_per_min"):
         if not 0 <= getattr(hw, name) < np.inf:
             raise ValueError(f"{name} must be finite and nonnegative")
     for name in ("pupil_para_peak_s", "pupil_para_order", "pupil_symp_peak_s", "pupil_symp_order"):
@@ -289,6 +304,10 @@ def _render_pupil(hw, rng, duration, fs, latent_time, volume, flow, vt, floor,
     symp_resp = _convolve_steady(symp_drive, symp_kernel) if np.any(symp_drive) else np.zeros_like(symp_drive)
 
     fraction = np.interp(t, latent_time, para_resp + symp_resp)
+    if hw.pupil_wander_frac:
+        fraction = fraction + _wander_wave(
+            t.size, hw.pupil_fs_hz, hw.pupil_wander_frac, hw.pupil_wander_exponent, rng
+        )
     if hw.pupil_sigh_frac:
         pulse_horizon = max(5.0, 5.0 * hw.pupil_symp_peak_s)
         for start, _ in sigh_windows:

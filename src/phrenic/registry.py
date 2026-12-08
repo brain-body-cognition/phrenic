@@ -314,7 +314,7 @@ _BUILTIN_SENSORS: tuple[tuple[str, SensorAdapter, SensorSpec], ...] = (
         name="pupil", domain="eye_autonomic_and_eeg", default_in_simulate=True,
         evidence_tier="summary_calibrated",
         calibration_setting="Direct-belt eye tracking (Synchrony n=27, BBBD n=34) and Tobii ds007537 (n=29 baseline)",
-        known_limits="Calibrated on resting respiratory harmonic and baseline; two-timescale autonomic filter, Watson-Yellott scaling, and asymmetric PLR are literature-parameterised; omits realistic 1/f wander and gaze foreshortening",
+        known_limits="Calibrated on resting respiratory harmonic and baseline; two-timescale autonomic filter, Watson-Yellott scaling, asymmetric PLR, and optional 1/f wander are literature/summary-parameterised; omits gaze foreshortening and near accommodation",
     )),
     ("bp", bp_from_state, SensorSpec(
         name="bp", domain="cardiovascular", default_in_simulate=False,

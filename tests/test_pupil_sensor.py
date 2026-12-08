@@ -299,3 +299,22 @@ def test_stimulus_validation_step_luminance_and_shared_blink_replay():
     with pytest.raises(ValueError, match="finite"):
         pupil_from_state(rec["state"], rec["hardware"], np.random.default_rng(1),
                          arousal_drive=bad_arousal)
+
+
+def test_broadband_1f_spontaneous_wander(recording):
+    quiet = render(recording, pupil_resp_frac=0, pupil_hippus_frac=0, pupil_drift_frac=0,
+                   pupil_blink_rate_per_min=0, pupil_wander_frac=0.0)
+    wander = render(recording, pupil_resp_frac=0, pupil_hippus_frac=0, pupil_drift_frac=0,
+                    pupil_blink_rate_per_min=0, pupil_wander_frac=0.04, pupil_wander_exponent=1.5)
+    np.testing.assert_array_equal(quiet["pupil_true_mm"], 4.06)
+    rel = wander["pupil_true_mm"] / 4.06 - 1.0
+    assert 0.025 < float(np.std(rel)) < 0.065
+    # Power decreases with frequency (true 1/f roll-off across 0.03-1.0 Hz) and stays bounded.
+    freqs = np.fft.rfftfreq(rel.size, 1.0 / 50.0)
+    psd = np.abs(np.fft.rfft(rel)) ** 2
+    low_p = float(np.mean(psd[(freqs >= 0.03) & (freqs <= 0.15)]))
+    mid_p = float(np.mean(psd[(freqs >= 0.20) & (freqs <= 0.50)]))
+    high_p = float(np.mean(psd[(freqs >= 0.80) & (freqs <= 1.50)]))
+    assert low_p > mid_p > high_p
+    assert np.all(wander["pupil_true_mm"] >= 1.8)
+    assert np.all(wander["pupil_true_mm"] <= 8.5)
