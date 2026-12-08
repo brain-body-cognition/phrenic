@@ -171,7 +171,7 @@ def _spectral_quality(
 
 
 def _estimate_rate_hdi(y: np.ndarray, fs: float, f_lo: float, f_hi: float) -> tuple[float | None, float | None, float | None]:
-    """Estimate run-level respiratory rate (bpm) and 90% credible interval."""
+    """Estimate run-level respiratory rate (bpm) and a spectral width estimate."""
     n = len(y)
     if n < round(16 * fs) or np.std(y) < 1e-12:
         return None, None, None
@@ -224,6 +224,7 @@ def extract_cardiac_respiration(
     *,
     sensor: str = "ecg",
     time_s: np.ndarray | None = None,
+    allow_timing: bool = False,
 ) -> CardiacRespResult:
     """Estimate derived respiration from standalone ECG or PPG with honest abstention.
 
@@ -231,7 +232,7 @@ def extract_cardiac_respiration(
     envelope or PPG pulse-wave amplitude) on a uniform 4 Hz grid. When respiratory
     modulation SNR is low (for example blunted RSA in older adults or motion-corrupted
     PPG) or aliased by the cardiac Nyquist rate, per-breath onset timing abstains and
-    only the run-level rate credible interval is returned.
+    only the run-level spectral rate interval is returned.
     """
     if sensor not in {"ecg", "ppg"}:
         raise ValueError("Standalone cardiac respiration requires sensor='ecg' or 'ppg'")
@@ -332,14 +333,26 @@ def extract_cardiac_respiration(
     candidates["rsa"] = (rsa_wave, snr_rsa, pc_rsa, pk_rsa)
 
     snr_amp, _bf_amp, pc_amp, pk_amp = _spectral_quality(amp_raw, amp_wave, fs_der, f_lo, f_hi)
+    # Spectral concentration alone can be high for numerical beat-sampling jitter.
+    # Require amplitude modulation above the sub-percent level of the pulse.
+    relative_sd = float(np.std(amp_wave)) / max(abs(amp_med), 1e-12)
+    snr_amp *= min(1.0, relative_sd / 0.01)
     candidates["amp"] = (amp_wave, snr_amp, pc_amp, pk_amp)
 
     if sensor == "ppg":
         ok = np.isfinite(x)
         x_clean = x if ok.all() else np.interp(np.arange(len(x)), np.flatnonzero(ok), x[ok])
-        riiv_raw = np.interp(t_der, t, x_clean)
+        # Filter on the acquisition clock before subsampling: pulse harmonics
+        # otherwise fold into the respiratory band at 4 Hz.
+        lowpass = butter(6, min(1.0, 0.4 * fs), fs=fs, output="sos")
+        baseline = sosfiltfilt(lowpass, x_clean)
+        riiv_raw = np.interp(t_der, t, baseline)
         riiv_wave = sosfiltfilt(sos, riiv_raw - np.median(riiv_raw))
         snr_riiv, _, pc_riiv, pk_riiv = _spectral_quality(riiv_raw, riiv_wave, fs_der, f_lo, f_hi)
+        interior = riiv_wave[round(4 * fs_der) : -round(4 * fs_der)]
+        pulse_span = float(np.quantile(x_clean, 0.95) - np.quantile(x_clean, 0.05))
+        modulation = float(np.median(np.abs(interior - np.median(interior))))
+        snr_riiv *= min(1.0, modulation / max(0.01 * pulse_span, 1e-12))
         candidates["riiv"] = (riiv_wave, snr_riiv, pc_riiv, pk_riiv)
 
     channel_scores = {k: round(v[1], 3) for k, v in candidates.items()}
@@ -372,7 +385,8 @@ def extract_cardiac_respiration(
 
     aliased = np.isfinite(fused_pk) and fused_pk > 0.40 * f_hr
     timing_ok = (
-        eff_snr >= 0.50
+        allow_timing
+        and eff_snr >= 0.50
         and max(best_pc, fused_pc) >= 0.45
         and (rsa_sd_bpm >= 0.45 or candidates["amp"][1] >= 0.52)
         and not aliased
@@ -389,15 +403,17 @@ def extract_cardiac_respiration(
             rate_bpm = rate_lo = rate_hi = None
         else:
             status = "rate_only"
-            if aliased:
+            if not allow_timing:
+                reason = "Standalone timing disabled; returning run-level spectral rate interval."
+            elif aliased:
                 reason = (
                     f"Standalone {sensor.upper()} onset timing abstained (breathing rate approaches "
-                    f"cardiac Nyquist); returning run-level rate HDI only."
+                    f"cardiac Nyquist); returning run-level spectral rate interval only."
                 )
             else:
                 reason = (
                     f"Standalone {sensor.upper()} onset timing abstained (low respiratory modulation SNR="
-                    f"{eff_snr:.2f}, RSA SD={rsa_sd_bpm:.2f} bpm); returning run-level rate HDI only."
+                    f"{eff_snr:.2f}, RSA SD={rsa_sd_bpm:.2f} bpm); returning run-level spectral rate interval only."
                 )
         return CardiacRespResult(
             sensor=sensor,

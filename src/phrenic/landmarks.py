@@ -60,8 +60,7 @@ LANDMARK_COLUMNS = (
 FLOW_SENSORS = {"airflow", "nasal_pressure"}
 SENSORS = FLOW_SENSORS | {"capnogram", "rip", "belt", "ac_belt", "thermistor", "impedance", "mri_b0"}
 
-# Sensor-class scale factors for 90% timing HDIs, calibrated on local development splits
-# (CPAP, PEEP-dev, BIDMC, CapnoBase) and verified on held-out participants.
+# Empirical Tier 1 width multipliers. Coverage depends on sensor, reference and cohort.
 _HDI_SCALE = {
     "airflow": 1.75,
     "nasal_pressure": 2.00,
@@ -598,7 +597,7 @@ def _timing_hdi(
     sensor: str,
     secondary_times: np.ndarray | None = None,
 ) -> tuple[float, float]:
-    """Compute a physically grounded 90% timing HDI around one respiratory landmark."""
+    """Estimate a heuristic timing interval around a detected landmark (nominal 90%)."""
     n = len(clock)
     if n < 2 or not np.isfinite(t_mark):
         return (np.nan, np.nan)
@@ -611,6 +610,10 @@ def _timing_hdi(
     w0, w1 = max(0, idx - win), min(n, idx + win + 1)
     seg_raw = raw[w0:w1]
     seg_y = y[w0:w1]
+    if sensor == "nasal_pressure":
+        # y is zero-corrected, square-root-linearised flow; raw is pressure.
+        seg_raw = seg_y
+        seg_y = v[w0:w1]  # smoothed flow on the same amplitude scale
     local_swing = float(np.ptp(seg_y))
     if local_swing <= 0:
         local_swing = float(np.ptp(seg_raw))
@@ -727,20 +730,15 @@ def _timing_hdi(
     return hdi_lo, hdi_hi
 
 
-def _rsa(y, t, fs, cardiac, rate, origin, is_ppg):
-    if rate <= 2 or fs <= 1.2 or len(y) < 20 * fs or len(cardiac) < 20 * rate:
-        return None
-    a = max(0, int(np.ceil((t[0] - origin) * rate)))
-    b = min(len(cardiac), int((t[-1] - origin) * rate) + 1)
-    pulse = cardiac[a:b]
-    if len(pulse) < 15 * rate or not np.isfinite(pulse).all():
+def _rsa(y, t, fs, pulse, rate, pulse_t, is_ppg):
+    if rate <= 2 or fs <= 1.2 or len(y) < 20 * fs or len(pulse) < 15 * rate:
         return None
     centred = pulse - np.median(pulse)
     if not is_ppg and abs(np.quantile(centred, 0.005)) > np.quantile(centred, 0.995):
         centred = -centred
     height = np.quantile(centred, 0.995)
     peaks = find_peaks(centred, distance=max(1, int(0.32 * rate)), prominence=0.24 * height)[0]
-    beats = origin + (peaks + a) / rate - (0.20 if is_ppg else 0.0)
+    beats = pulse_t[peaks] - (0.20 if is_ppg else 0.0)
     rr = np.diff(beats)
     ok = (rr > 0.32) & (rr < 1.8)
     if np.count_nonzero(ok) < 12 or ok.mean() < 0.8:
@@ -765,6 +763,8 @@ def infer_polarity(
     ecg_fs: float | None = None,
     ppg: np.ndarray | None = None,
     ppg_fs: float | None = None,
+    ecg_time_s: np.ndarray | None = None,
+    ppg_time_s: np.ndarray | None = None,
 ) -> PolarityEstimate:
     """Estimate orientation from movement asymmetry and optional cardiac timing.
 
@@ -791,7 +791,9 @@ def infer_polarity(
             duty.append(np.clip((fall - rise) / (fall + rise) * 7, -1, 1))
             peak, trough = (np.sum(lengths[k]) / len(lengths[1]) for k in (2, 0))
             dwell.append(np.clip((trough - peak) / max(0.32, trough + peak), -1, 1))
-        for values, rate, is_ppg in ((ecg, ecg_fs, False), (ppg, ppg_fs, True)):
+        for values, rate, timestamps, is_ppg in (
+            (ecg, ecg_fs, ecg_time_s, False), (ppg, ppg_fs, ppg_time_s, True)
+        ):
             if values is None:
                 continue
             rate = fs if rate is None else rate
@@ -801,9 +803,15 @@ def infer_polarity(
             # Thermal flow tracks volume velocity, while the cardiac
             # forward model couples heart rate to expansion.
             displacement = np.cumsum(v) / fs if sensor == "thermistor" else y
-            score = _rsa(displacement, t[a:b], fs, c, rate, t[0], is_ppg)
-            if score is not None:
-                cardiac.append(score)
+            ct = t[0] + np.arange(len(c)) / rate if timestamps is None else np.asarray(timestamps, float)
+            if ct.shape != c.shape or not np.isfinite(ct).all() or (np.diff(ct) <= 0).any():
+                raise ValueError("Invalid cardiac timestamps")
+            valid = np.isfinite(c) & (ct >= t[a]) & (ct <= t[b - 1])
+            for i, j in _segments(ct, valid, rate):
+                overlap = (t[a:b] >= ct[i]) & (t[a:b] <= ct[j - 1])
+                score = _rsa(displacement[overlap], t[a:b][overlap], fs, c[i:j], rate, ct[i:j], is_ppg)
+                if score is not None:
+                    cardiac.append(score)
     d = float(np.median(dwell)) if dwell else 0.0
     ie = float(np.median(duty)) if duty else 0.0
     rsa = float(np.median(cardiac)) if cardiac else 0.0
@@ -842,6 +850,8 @@ def extract_landmarks(
     ecg_fs: float | None = None,
     ppg: np.ndarray | None = None,
     ppg_fs: float | None = None,
+    ecg_time_s: np.ndarray | None = None,
+    ppg_time_s: np.ndarray | None = None,
     compensate_lag: bool = False,
     secondary_starts_s: np.ndarray | None = None,
     secondary_peaks_s: np.ndarray | None = None,
@@ -865,6 +875,8 @@ def extract_landmarks(
             time_s=t,
             ecg=ecg,
             ecg_fs=ecg_fs,
+            ecg_time_s=ecg_time_s,
+            ppg_time_s=ppg_time_s,
             ppg=ppg,
             ppg_fs=ppg_fs,
         )
@@ -1002,6 +1014,7 @@ def extract_landmarks(
             "source_sensor": sensor,
             "sampling_rate_hz": float(fs),
             "clock_shift_s": -shift,
+            "timing_interval_method": "tier1_heuristic",
             "clip_fraction": float(rail.mean()),
             "polarity_known": status,
             "loose_fraction": float(loose.mean()),

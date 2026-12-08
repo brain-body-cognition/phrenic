@@ -1,4 +1,4 @@
-"""Unified multi-channel respiratory detection entry point with provenance and HDIs."""
+"""Unified multi-channel respiratory detection entry point with provenance and timing intervals."""
 
 from __future__ import annotations
 
@@ -8,7 +8,6 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from scipy.signal import butter, sosfiltfilt
 
 from .cardiac_resp import CardiacRespResult, extract_cardiac_respiration
 from .detect import (
@@ -24,10 +23,10 @@ from .hypotheses import (
     score_clipped_breath,
 )
 from .landmarks import (
-    FLOW_SENSORS,
     LandmarkResult,
     PolarityEstimate,
     _faults,
+    _segments,
     extract_landmarks,
 )
 
@@ -63,7 +62,7 @@ _CHANNEL_ALIASES = {
 
 @dataclass
 class DetectionResult:
-    """Unified multi-channel detection output with provenance, QC, warnings, and HDIs."""
+    """Unified multi-channel detection output with provenance, QC, warnings, and timing intervals."""
 
     primary_channel: str
     primary_sensor: str
@@ -146,46 +145,14 @@ def _channel_qc_summary(sig: np.ndarray, fs: float, t: np.ndarray, sensor: str) 
     }
 
 
-def _resample_to_grid(sig: np.ndarray, t_src: np.ndarray, t_dst: np.ndarray) -> np.ndarray:
-    if sig.shape == t_dst.shape and np.allclose(t_src, t_dst, rtol=0.0, atol=1e-6):
+def _resample_to_grid(sig: np.ndarray, t_src: np.ndarray, t_dst: np.ndarray, fs: float) -> np.ndarray:
+    if t_src.shape == t_dst.shape and np.array_equal(t_src, t_dst):
         return sig
-    ok = np.isfinite(sig)
-    if ok.sum() < 2:
-        return np.full_like(t_dst, np.nan)
-    return np.interp(t_dst, t_src[ok], sig[ok], left=np.nan, right=np.nan)
-
-
-def _resolve_polarity_from_reference(
-    primary: np.ndarray,
-    t_pri: np.ndarray,
-    fs_pri: float,
-    ref_sig: np.ndarray,
-    t_ref: np.ndarray,
-    ref_sensor: str,
-) -> int | None:
-    """Resolve unknown belt polarity against a known-sign airflow or capnogram reference."""
-    aligned = _resample_to_grid(ref_sig, t_ref, t_pri)
-    ok = np.isfinite(primary) & np.isfinite(aligned)
-    if ok.sum() < max(16, round(15 * fs_pri)):
-        return None
-    hi = min(0.60, 0.45 * fs_pri)
-    if hi <= 0.10:
-        return None
-    sos = butter(2, [0.08, hi], fs=fs_pri, btype="bandpass", output="sos")
-    p = np.interp(np.arange(len(primary)), np.flatnonzero(ok), primary[ok])
-    r = np.interp(np.arange(len(aligned)), np.flatnonzero(ok), aligned[ok])
-    if ref_sensor in FLOW_SENSORS:
-        r = np.cumsum(r - np.median(r)) / fs_pri
-    elif ref_sensor == "capnogram":
-        r = -r
-    p_b = sosfiltfilt(sos, p - np.median(p))
-    r_b = sosfiltfilt(sos, r - np.median(r))
-    if np.std(p_b[ok]) < 1e-12 or np.std(r_b[ok]) < 1e-12:
-        return None
-    corr = float(np.corrcoef(p_b[ok], r_b[ok])[0, 1])
-    if abs(corr) >= 0.35:
-        return 1 if corr > 0 else -1
-    return None
+    aligned = np.full(t_dst.shape, np.nan)
+    for a, b in _segments(t_src, np.isfinite(sig), fs):
+        i, j = np.searchsorted(t_dst, t_src[a]), np.searchsorted(t_dst, t_src[b - 1], side="right")
+        aligned[i:j] = np.interp(t_dst[i:j], t_src[a:b], sig[a:b])
+    return aligned
 
 
 def _fold_cross_sensor_hdi(
@@ -195,7 +162,7 @@ def _fold_cross_sensor_hdi(
     sec_peaks: np.ndarray,
     scale: float,
 ) -> pd.DataFrame:
-    """Fold secondary-sensor timing disagreement into per-breath 90% timing HDIs."""
+    """Fold secondary-sensor timing disagreement into per-breath heuristic timing intervals."""
     if breaths.empty:
         return breaths
     b = breaths.copy()
@@ -205,8 +172,8 @@ def _fold_cross_sensor_hdi(
         if not len(ref):
             continue
         vals = b[col].to_numpy(float)
-        los = b[f"{col}_hdi_lo"].to_numpy(float)
-        his = b[f"{col}_hdi_hi"].to_numpy(float)
+        los = b[f"{col}_hdi_lo"].to_numpy(float, copy=True)
+        his = b[f"{col}_hdi_hi"].to_numpy(float, copy=True)
         durs = b["duration_s"].to_numpy(float)
         for idx, (t_m, lo_m, hi_m, dur) in enumerate(zip(vals, los, his, durs)):
             if not (np.isfinite(t_m) and np.isfinite(lo_m) and np.isfinite(hi_m)):
@@ -236,10 +203,10 @@ def detect_respiration(
     compensate_lag: bool = False,
     tier2: bool = False,
     ac_highpass_hz: float = 0.05,
-    allow_cardiac_derived: bool = True,
+    allow_cardiac_derived: bool = False,
     run_id: str = "run",
 ) -> DetectionResult:
-    """Unified multi-channel respiratory landmark, event, HDI, and QC detector.
+    """Unified multi-channel respiratory landmark, event, timing interval, and QC detector.
 
     Accepts a mapping of channel name -> (signal, fs) or (signal, fs, time_s).
     Recognised channels include airflow, nasal_pressure, capnogram,
@@ -276,14 +243,14 @@ def detect_respiration(
     )
     if has_dual_rip:
         c_sig, c_fs, c_t = parsed["rip_chest"]
-        a_sig, _a_fs, a_t = parsed["rip_abdomen"]
+        a_sig, a_fs, a_t = parsed["rip_abdomen"]
         if len(a_sig) != len(c_sig) or not np.allclose(a_t, c_t, rtol=0.0, atol=1e-6):
-            a_sig = _resample_to_grid(a_sig, a_t, c_t)
+            a_sig = _resample_to_grid(a_sig, a_t, c_t, a_fs)
         fusion = fuse_rip_straps(c_sig, a_sig, c_fs, time_s=c_t)
-        if fusion.inverted_strap is not None:
+        if fusion.opposed_straps:
             warnings.append(
-                f"Second strap ({fusion.inverted_strap}) inverted relative to "
-                f"{fusion.used_channels[0]} (r={fusion.strap_correlation:+.2f}) — excluded from fusion."
+                f"Opposed RIP straps (r={fusion.strap_correlation:+.2f}); "
+                f"using {fusion.used_channels[0]} for timing. Cause unresolved."
             )
         elif len(fusion.used_channels) == 1:
             dropped = "abdomen" if fusion.used_channels[0] == "chest" else "chest"
@@ -345,9 +312,12 @@ def detect_respiration(
                 run_id=run_id,
                 source_channel=first_key,
             )
-            abstentions.append("No usable respiratory channel available — landmark and event detection abstained.")
+            if cardiac_key is None:
+                abstentions.append("No usable respiratory channel available.")
+            else:
+                abstentions.append("Standalone cardiac-derived respiration requires allow_cardiac_derived=True.")
             return DetectionResult(
-                primary_channel=f"{first_key} (unusable)",
+                primary_channel=f"{first_key} (no timing)",
                 primary_sensor=f_sensor,
                 channels_supplied=tuple(raw_names),
                 secondary_channels=tuple(k for k in parsed if k != first_key),
@@ -366,12 +336,12 @@ def detect_respiration(
                 abstentions=tuple(abstentions),
                 fusion=fusion,
                 cardiac_resp=None,
-                primary_signal=f_sig,
+                primary_signal=np.full_like(f_sig, np.nan),
                 primary_time_s=f_t,
                 primary_fs=f_fs,
             )
         c_sig, c_fs, c_t = parsed[cardiac_key]
-        cr = extract_cardiac_respiration(c_sig, c_fs, sensor=cardiac_key, time_s=c_t)
+        cr = extract_cardiac_respiration(c_sig, c_fs, sensor=cardiac_key, time_s=c_t, allow_timing=True)
         if cr.abstention_reason:
             abstentions.append(cr.abstention_reason)
         abstentions.append("No calibrated airflow supplied — physical tidal volume (vt_l) omitted.")
@@ -451,31 +421,23 @@ def detect_respiration(
             primary_fs=cr.derived_fs,
         )
 
-    eff_polarity = polarity
-    if eff_polarity == "auto" and primary_sensor not in FLOW_SENSORS and primary_sensor != "capnogram":
-        for ref_key in ("airflow", "nasal_pressure", "capnogram"):
-            if ref_key in parsed and ref_key != primary_key and channel_qc[ref_key]["usable"]:
-                ref_sig, _, ref_t = parsed[ref_key]
-                inferred = _resolve_polarity_from_reference(
-                    primary_sig, primary_t, primary_fs, ref_sig, ref_t, ref_key
-                )
-                if inferred is not None:
-                    eff_polarity = inferred
-                    break
+    if rip_chest_arr is not None and primary_key != "rip_fused":
+        rip_chest_arr = _resample_to_grid(rip_chest_arr, fusion.time_s, primary_t, fusion.fs)
+        rip_abd_arr = _resample_to_grid(rip_abd_arr, fusion.time_s, primary_t, fusion.fs)
 
-    ecg_arr = ecg_fs = None
+    ecg_arr = ecg_fs = ecg_t = None
     if "ecg" in parsed and channel_qc["ecg"]["usable"]:
-        ecg_arr, ecg_fs, _ = parsed["ecg"]
-    ppg_arr = ppg_fs = None
+        ecg_arr, ecg_fs, ecg_t = parsed["ecg"]
+    ppg_arr = ppg_fs = ppg_t = None
     if "ppg" in parsed and channel_qc["ppg"]["usable"]:
-        ppg_arr, ppg_fs, _ = parsed["ppg"]
-    spo2_arr = spo2_fs = None
+        ppg_arr, ppg_fs, ppg_t = parsed["ppg"]
+    spo2_arr = spo2_fs = spo2_t = None
     if "spo2" in parsed and channel_qc["spo2"]["usable"]:
-        spo2_arr, spo2_fs, _ = parsed["spo2"]
+        spo2_arr, spo2_fs, spo2_t = parsed["spo2"]
     motion_arr = None
     if "motion" in parsed and np.isfinite(parsed["motion"][0]).any():
-        m_sig, _, m_t = parsed["motion"]
-        motion_arr = np.nan_to_num(_resample_to_grid(m_sig, m_t, primary_t), nan=0.0)
+        m_sig, m_fs, m_t = parsed["motion"]
+        motion_arr = np.nan_to_num(_resample_to_grid(m_sig, m_t, primary_t, m_fs), nan=0.0)
     b0_arr = b0_fs = b0_start_s = None
     if "mri_b0" in parsed and primary_sensor in {"belt", "ac_belt", "rip"} and channel_qc["mri_b0"]["usable"]:
         b0_arr, b0_fs, b0_t = parsed["mri_b0"]
@@ -487,7 +449,7 @@ def detect_respiration(
         primary_fs,
         sensor=primary_sensor,
         time_s=primary_t,
-        polarity=eff_polarity,
+        polarity=polarity,
         rip_chest=rip_chest_arr if primary_key != "rip_fused" else None,
         rip_abdomen=rip_abd_arr if primary_key != "rip_fused" else None,
         mri_b0=b0_arr,
@@ -495,10 +457,13 @@ def detect_respiration(
         b0_start_s=b0_start_s,
         spo2=spo2_arr,
         spo2_fs=spo2_fs,
+        spo2_time_s=spo2_t,
         ecg=ecg_arr,
         ecg_fs=ecg_fs,
+        ecg_time_s=ecg_t,
         ppg=ppg_arr,
         ppg_fs=ppg_fs,
+        ppg_time_s=ppg_t,
         motion=motion_arr,
         compensate_lag=compensate_lag,
         run_id=run_id,
@@ -512,8 +477,8 @@ def detect_respiration(
         secondary_keys.extend(["rip_chest", "rip_abdomen"])
         c_raw, a_raw = fusion.raw_straps
         pol_use = ann.polarity.polarity if ann.polarity.polarity in (-1, 1) else 1
-        l_ch = extract_landmarks(c_raw, primary_fs, sensor="rip", time_s=primary_t, polarity=pol_use)
-        l_ab = extract_landmarks(a_raw, primary_fs, sensor="rip", time_s=primary_t, polarity=pol_use)
+        l_ch = extract_landmarks(c_raw, fusion.fs, sensor="rip", time_s=fusion.time_s, polarity=pol_use)
+        l_ab = extract_landmarks(a_raw, fusion.fs, sensor="rip", time_s=fusion.time_s, polarity=pol_use)
         if not l_ch.breaths.empty and not l_ab.breaths.empty:
             sec_starts_list.extend([l_ch.breaths["start_s"].to_numpy(float), l_ab.breaths["start_s"].to_numpy(float)])
             sec_peaks_list.extend([l_ch.breaths["insp_end_s"].to_numpy(float), l_ab.breaths["insp_end_s"].to_numpy(float)])

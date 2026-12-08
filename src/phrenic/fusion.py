@@ -23,6 +23,11 @@ class FusionResult:
     strap_correlation: float | None = field(default=None, kw_only=True)
     inverted_strap: str | None = field(default=None, kw_only=True)
 
+    @property
+    def opposed_straps(self) -> bool:
+        """Relative opposition; the legacy inverted_strap field names the excluded timing channel."""
+        return self.inverted_strap is not None
+
 
 def _spans(mask, t, fs):
     """Contiguous valid samples, splitting even a finite series at clock gaps."""
@@ -159,9 +164,9 @@ def fuse_rip_straps(chest, abdomen, fs, *, time_s=None, weight=None, align_phase
 
     raw_straps = c, d
     lag, coh, signed_r, pos_peak, neg_peak = _strap_alignment(cb, db, t, fs)
-    if signed_r is not None and signed_r < -0.35 and -neg_peak > 1.25 * max(pos_peak, 0.0):
-        # Persistently opposite-polarity straps cancel if summed; retain the cleaner strap
-        # and flag the inverted second strap rather than silently destroying tidal signal.
+    if signed_r is not None and (signed_r <= -0.8 or (signed_r < -0.35 and -neg_peak > 1.25 * max(pos_peak, 0.0))):
+        # A half-cycle lag can make opposed signals correlate positively at fast rates.
+        # Without an independent reference, wiring and paradoxical effort are ambiguous.
         use_chest = cq >= dq
         winner = "chest" if use_chest else "abdomen"
         loser = "abdomen" if use_chest else "chest"
@@ -175,9 +180,9 @@ def fuse_rip_straps(chest, abdomen, fs, *, time_s=None, weight=None, align_phase
             (winner,),
             (
                 "Single strap in native units",
-                f"Second strap ({loser}) inverted relative to {winner}; excluded from fusion",
+                f"Opposed chest and abdominal motion; using {winner} for timing",
             ),
-            raw_straps=None,
+            raw_straps=raw_straps,
             strap_correlation=signed_r,
             inverted_strap=loser,
         )

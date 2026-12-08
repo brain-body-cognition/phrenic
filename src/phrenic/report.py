@@ -14,6 +14,7 @@ import pandas as pd
 
 from . import __version__
 from .detect import AnnotationResult
+from .landmarks import _segments
 
 if TYPE_CHECKING:
     from .unified import DetectionResult
@@ -40,24 +41,16 @@ def _downsample_minmax(t: np.ndarray, y: np.ndarray, max_points: int = 3600) -> 
     if n <= max_points:
         return t, y
     bins = max_points // 2
-    stride = n // bins
-    m = bins * stride
-    tb = t[:m].reshape(bins, stride)
-    yb = y[:m].reshape(bins, stride)
-    with np.errstate(all="ignore"):
-        imin = np.nanargmin(np.where(np.isfinite(yb), yb, np.inf), axis=1)
-        imax = np.nanargmax(np.where(np.isfinite(yb), yb, -np.inf), axis=1)
-    rows = np.arange(bins)
-    t_lo, y_lo = tb[rows, imin], yb[rows, imin]
-    t_hi, y_hi = tb[rows, imax], yb[rows, imax]
-    first_lo = imin <= imax
-    t_out = np.empty(2 * bins, dtype=float)
-    y_out = np.empty(2 * bins, dtype=float)
-    t_out[0::2] = np.where(first_lo, t_lo, t_hi)
-    y_out[0::2] = np.where(first_lo, y_lo, y_hi)
-    t_out[1::2] = np.where(first_lo, t_hi, t_lo)
-    y_out[1::2] = np.where(first_lo, y_hi, y_lo)
-    return t_out, y_out
+    edges = np.linspace(0, n, bins + 1, dtype=int)
+    extrema = [0]
+    for a, b in itertools.pairwise(edges):
+        values = y[a:b]
+        if np.isfinite(values).any():
+            extrema.extend(sorted((a + np.nanargmin(values), a + np.nanargmax(values))))
+        else:
+            extrema.append(a)
+    extrema.append(n - 1)
+    return t[extrema], y[extrema]
 
 
 def _mask_spans(mask: np.ndarray, t: np.ndarray, fs: float) -> list[tuple[float, float]]:
@@ -93,7 +86,7 @@ def _select_zoom_windows(
     def overlaps_existing(a: float, b: float) -> bool:
         return any(min(b, eb) - max(a, ea) > 0.45 * win for _, ea, eb in chosen)
 
-    # 1. Clean representative window (breath nearest median timing HDI half-width).
+    # 1. Clean representative window (breath nearest median timing interval half-width).
     if not breaths.empty and "start_s_hdi_lo" in breaths:
         hw = 0.5 * (breaths["start_s_hdi_hi"] - breaths["start_s_hdi_lo"])
         valid = np.isfinite(hw.to_numpy(float))
@@ -105,11 +98,21 @@ def _select_zoom_windows(
             c1 = t0 + 0.25 * total
     else:
         c1 = t0 + 0.25 * total
+    # Keep the whole displayed window within one fault-free, continuous span.
+    clean_centres = []
+    for i, j in _segments(t, ~(clip_mask | loose_mask), fs):
+        if t[j - 1] - t[i] >= win:
+            clean_centres.append(float(np.clip(c1, t[i] + win / 2, t[j - 1] - win / 2)))
+    if clean_centres:
+        c1 = min(clean_centres, key=lambda c: abs(c - c1))
+        label = "Representative fault-free window"
+    else:
+        label = "Representative window (no full fault-free span)"
     a1, b1 = clamp_window(c1)
-    chosen.append(("Clean representative window (median HDI)", a1, b1))
+    chosen.append((label, a1, b1))
 
     # 2. Automatic widest-uncertainty or flagged segment.
-    flag_label = "Widest timing uncertainty window"
+    flag_label = "Widest timing interval"
     c2 = t0 + 0.55 * total
     if not breaths.empty and "start_s_hdi_lo" in breaths:
         hw_s = 0.5 * (breaths["start_s_hdi_hi"] - breaths["start_s_hdi_lo"]).to_numpy(float)
@@ -118,7 +121,7 @@ def _select_zoom_windows(
         if np.isfinite(hw_max).any():
             best_i = int(np.nanargmax(hw_max))
             c2 = float(breaths["start_s"].iat[best_i])
-            flag_label = f"Auto-flagged: widest 90% timing HDI (+/-{1000 * hw_max[best_i]:.0f} ms)"
+            flag_label = f"Auto-flagged: widest Nominal 90% timing interval (+/-{1000 * hw_max[best_i]:.0f} ms)"
     if clip_mask.any():
         spans = _mask_spans(clip_mask, t, fs)
         if spans:
@@ -220,7 +223,7 @@ def _make_timeline_figure(
         bt = breaths["start_s"].to_numpy(float)
         ax_u.fill_between(bt, 0, hw_ms, color=_BLUE, alpha=0.18)
         ax_u.plot(bt, hw_ms, color=_BLUE, lw=1.0)
-        ax_u.set_ylabel("90% HDI (±ms)", fontsize=8, color=_SLATE)
+        ax_u.set_ylabel("Timing half-width (ms)", fontsize=8, color=_SLATE)
         ax_u.set_xlabel("Time (s)", fontsize=8.5, color=_SLATE)
         ax_u.spines[["top", "right"]].set_visible(False)
         ax_u.tick_params(labelsize=8, colors=_SLATE)
@@ -295,8 +298,8 @@ def _make_zoom_figure(
                             color=_VERMILION, alpha=0.14, lw=0, zorder=2,
                         )
                 if idx == 0:
-                    ax.axvspan(a, a, color=_BLUE, alpha=0.22, label="90% onset HDI")
-                    ax.axvspan(a, a, color=_VERMILION, alpha=0.20, label="90% peak HDI")
+                    ax.axvspan(a, a, color=_BLUE, alpha=0.22, label="Onset interval")
+                    ax.axvspan(a, a, color=_VERMILION, alpha=0.20, label="Peak interval")
 
         ax.set_title(f"{label}  ({a:.1f}–{b:.1f} s)", loc="left", fontsize=9.8, weight="bold", color=_INK)
         ax.set_ylabel("Signal", fontsize=8.5, color=_SLATE)
@@ -339,7 +342,7 @@ def _make_summary_figure(breaths: pd.DataFrame) -> str | None:
             ax2.hist(hw_s, bins=min(20, max(6, len(hw_s) // 3)), color=_BLUE, alpha=0.60, edgecolor="white", label=f"Onset (±{np.median(hw_s):.0f} ms)")
         if len(hw_p):
             ax2.hist(hw_p, bins=min(20, max(6, len(hw_p) // 3)), color=_VERMILION, alpha=0.45, edgecolor="white", label=f"Peak (±{np.median(hw_p):.0f} ms)")
-        ax2.set_title("90% timing HDI half-width", loc="left", fontsize=9.5, weight="bold", color=_INK)
+        ax2.set_title("Nominal 90% timing interval half-width", loc="left", fontsize=9.5, weight="bold", color=_INK)
         ax2.set_xlabel("Half-width (±ms)", fontsize=8.5, color=_SLATE)
         ax2.legend(fontsize=7.5, frameon=False)
 
@@ -532,14 +535,14 @@ def save_detection_report(
     if cardiac_resp is not None and cardiac_resp.rate_bpm is not None:
         extra_notes.append(
             f"Cardiac-derived respiratory rate: <strong>{cardiac_resp.rate_bpm:.1f} bpm</strong> "
-            f"(90% HDI [{cardiac_resp.rate_bpm_hdi_lo:.1f}, {cardiac_resp.rate_bpm_hdi_hi:.1f}] bpm; "
-            f"SNR {cardiac_resp.snr:.2f}, HR {fmt(cardiac_resp.heart_rate_bpm, '{:.0f}')} bpm)."
+            f"(spectral interval [{cardiac_resp.rate_bpm_hdi_lo:.1f}, {cardiac_resp.rate_bpm_hdi_hi:.1f}] bpm; "
+            f"modulation quality {cardiac_resp.snr:.2f}, HR {fmt(cardiac_resp.heart_rate_bpm, '{:.0f}')} bpm)."
         )
     for cd in result.summary.get("clipped_depth_hdis", []):
         extra_notes.append(
             f"Tobit clipped sigh ({cd['onset_s']:.1f}–{cd['end_s']:.1f} s): reconstructed depth "
             f"<strong>{cd['depth_ratio_mean']:.2f}×</strong> tidal "
-            f"(90% HDI [{cd['depth_ratio_hdi_lo']:.2f}×, {cd['depth_ratio_hdi_hi']:.2f}×], "
+            f"(90% equal-tailed interval [{cd['depth_ratio_hdi_lo']:.2f}×, {cd['depth_ratio_hdi_hi']:.2f}×], "
             f"P(deep)={cd['p_deep_breath']:.2f})."
         )
     extra_html = "".join(f"<p class='note'>{n}</p>" for n in extra_notes)
@@ -596,7 +599,7 @@ def save_detection_report(
     <div class="chip"><div class="k">Clipped / Loose / Motion</div><div class="v">{clip_pct:.1f}% / {loose_pct:.1f}% / {motion_pct:.1f}%</div></div>
     <div class="chip"><div class="k">Breaths</div><div class="v">{n_breaths}</div></div>
     <div class="chip"><div class="k">Median Rate</div><div class="v">{fmt(med_rate, '{:.1f} bpm')}</div></div>
-    <div class="chip"><div class="k">90% Timing HDI</div><div class="v">±{fmt(hdi_s_ms, '{:.0f}')} / ±{fmt(hdi_p_ms, '{:.0f}')} ms</div></div>
+    <div class="chip"><div class="k">Nominal 90% timing interval</div><div class="v">±{fmt(hdi_s_ms, '{:.0f}')} / ±{fmt(hdi_p_ms, '{:.0f}')} ms</div></div>
     <div class="chip"><div class="k">I:E / Dwell (pk, tr)</div><div class="v">{fmt(med_ie, '{:.2f}')} ({fmt(med_pk_dw, '{:.2f}')}, {fmt(med_tr_dw, '{:.2f}')} s)</div></div>
   </div>
 
@@ -606,7 +609,7 @@ def save_detection_report(
   <h2>Full-Run Overview</h2>
   {f'<div class="fig"><img src="data:image/png;base64,{timeline_b64}" alt="Full-run timeline"></div>' if timeline_b64 else '<p class="muted">Raw waveform not attached; pass signal=... to render timeline plots.</p>'}
 
-  <h2>Zoomed Trace Windows (Peaks, Troughs, &amp; 90% Timing HDIs)</h2>
+  <h2>Zoomed Trace Windows (Peaks, Troughs, &amp; Nominal 90% timing intervals)</h2>
   {f'<div class="fig"><img src="data:image/png;base64,{zoom_b64}" alt="Zoomed windows"></div>' if zoom_b64 else '<p class="muted">No waveform trace available for zoomed windows.</p>'}
 
   <h2>Breath &amp; Uncertainty Distributions</h2>

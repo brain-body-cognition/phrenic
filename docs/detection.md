@@ -7,6 +7,14 @@
 - **Use `phrenic`** when you already have a direct respiratory waveform (spirometry airflow, capnogram, single or dual chest/abdomen belts, thermistor, thoracic impedance, or MRI B0) and want **within-breath landmarks, dual-belt quality-weighted fusion, cardiac-RSA polarity checks, event annotation (sighs, deep breaths, pauses/holds, bursts, periodic breathing, faults), or forward-model checks**.
 - **Use [`neuroresp`](https://github.com/brain-body-cognition/neuroresp)** when you need to **extract breathing indirectly from neuroimaging or cardiac recordings** (fMRI motion/BOLD, MEG head coils, fNIRS, PPG) or build respiratory nuisance regressors to denoise fMRI and fNIRS scans.
 
+## Timing and uncertainty
+
+Pass each channel to `detect_respiration` as `(signal, fs, time_s)` when acquisition origins differ. Timestamps are seconds on a shared recording clock. A pair without timestamps starts at zero. Opposed RIP straps yield a single timing channel and both original waveforms for inspection. Relative opposition alone leaves wiring and physiological effort ambiguous.
+
+Tier 1 returns heuristic timing intervals with a nominal 90% target. Coverage depends on the sensor and reference landmark. The existing `start_s_hdi_lo/hi` and `insp_end_s_hdi_lo/hi` column names remain available for callers. The Tobit depth bounds are equal-tailed intervals under the clipped-breath model.
+
+Standalone cardiac-derived respiration requires `allow_cardiac_derived=True` in the unified detector. Calling `extract_cardiac_respiration` directly estimates rate by default. Request exploratory breath timing with `allow_timing=True`. Its run-level rate bounds describe spectral peak width and between-window variation. The legacy `rate_bpm_hdi_lo/hi` fields carry those bounds.
+
 ## How detection works
 
 - **Dual-belt fusion (`fuse_rip_straps`):** Scores each strap by its respiratory-band (0.08–0.70 Hz) power fraction, estimates inter-strap phase lag and coherence, aligns the lagging strap when coherence is adequate (`>= 0.35`), and forms a quality-weighted Konno–Mead sum that down-weights or drops a degraded strap while keeping both raw straps attached for downstream effort checks.

@@ -13,6 +13,7 @@ import pandas as pd
 from . import __version__
 from .api import simulate_respiration
 from .detect import annotate_respiration
+from .fusion import FusionResult, fuse_rip_straps
 from .hypotheses import refine_with_forward_model
 from .landmarks import SENSORS as _DETECT_SENSORS
 from .plot import save_simulation_figure
@@ -435,8 +436,11 @@ def _run_detect(args: argparse.Namespace) -> int:
         spo2, spo2_fs, _, _, _ = _load_signal_input(args.spo2, args.spo2_fs, args.spo2_column, default_npz_key="spo2")
 
     run_id = args.run_id or args.input.name.removesuffix(".gz").removesuffix(".tsv").removesuffix(".csv").removesuffix(".npz")
+    detector_signal = sig
+    if args.sensor == "rip" and rip_chest is not None and rip_abdomen is not None:
+        detector_signal = fuse_rip_straps(rip_chest, rip_abdomen, fs, time_s=time_s)
     res = annotate_respiration(
-        sig, fs,
+        detector_signal, fs,
         sensor=args.sensor,
         time_s=time_s,
         polarity=_parse_polarity(args.polarity),
@@ -450,7 +454,7 @@ def _run_detect(args: argparse.Namespace) -> int:
         ppg_fs=ppg_fs,
         compensate_lag=args.compensate_lag,
         run_id=run_id,
-        source_channel=args.column or args.sensor,
+        source_channel="rip_fused" if isinstance(detector_signal, FusionResult) else args.column or args.sensor,
     )
     if args.tier2:
         res = refine_with_forward_model(res, sig, fs, time_s=time_s, ac_highpass_hz=args.ac_highpass_hz)
@@ -467,7 +471,7 @@ def _run_detect(args: argparse.Namespace) -> int:
         save_detection_report(
             res,
             out / "qc_report.html",
-            signal=sig,
+            signal=detector_signal.signal if isinstance(detector_signal, FusionResult) else sig,
             fs=fs,
             time_s=time_s,
             title=f"Phrenic Detection QC — {run_id}",

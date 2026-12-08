@@ -702,8 +702,8 @@ def test_fuse_rip_straps_excludes_inverted_second_strap():
     assert len(fused.used_channels) == 1
     assert fused.inverted_strap in {"chest", "abdomen"}
     assert fused.strap_correlation is not None and fused.strap_correlation < -0.5
-    assert fused.raw_straps is None
-    assert any("inverted" in n.lower() for n in fused.notes)
+    assert fused.raw_straps is not None
+    assert any("opposed" in n.lower() for n in fused.notes)
     # Signal must NOT be cancelled.
     assert float(np.std(fused.signal)) > 0.5
 
@@ -761,7 +761,7 @@ def test_standalone_cardiac_respiration_and_honest_abstention():
 
     sim = simulate_respiration(duration_s=120.0, fs=50.0, rate_bpm=14.0, seed=5)
     ecg_fs = float(1.0 / np.median(np.diff(sim["ecg_time_s"])))
-    cr = extract_cardiac_respiration(sim["ecg"], ecg_fs, sensor="ecg", time_s=sim["ecg_time_s"])
+    cr = extract_cardiac_respiration(sim["ecg"], ecg_fs, sensor="ecg", time_s=sim["ecg_time_s"], allow_timing=True)
     assert cr.status == "timing_and_rate"
     assert not cr.timing_abstained
     assert cr.rate_bpm is not None and 11.0 <= cr.rate_bpm <= 17.0
@@ -777,7 +777,7 @@ def test_standalone_cardiac_respiration_and_honest_abstention():
     assert bad.abstention_reason is not None
 
     # Unified detect_respiration falls back cleanly to standalone ECG.
-    ures = detect_respiration({"ecg": (sim["ecg"], ecg_fs, sim["ecg_time_s"])})
+    ures = detect_respiration({"ecg": (sim["ecg"], ecg_fs, sim["ecg_time_s"])}, allow_cardiac_derived=True)
     assert ures.primary_channel == "ecg (derived)"
     assert ures.cardiac_resp is not None
     assert any("tidal volume" in a.lower() for a in ures.abstentions)
@@ -803,7 +803,7 @@ def test_detect_respiration_multichannel_and_qc_report(tmp_path):
         run_id="dual_inv",
     )
     assert res.fusion is not None and res.fusion.inverted_strap is not None
-    assert any("inverted" in w.lower() for w in res.warnings)
+    assert any("opposed" in w.lower() for w in res.warnings)
     assert any("tidal volume" in a.lower() for a in res.abstentions)
     assert len(res.breaths) >= 15
 
@@ -814,8 +814,8 @@ def test_detect_respiration_multichannel_and_qc_report(tmp_path):
     assert report_path.is_file()
     html_text = report_path.read_text(encoding="utf-8")
     assert "data:image/png;base64," in html_text
-    assert "inverted" in html_text.lower()
-    assert "90% timing hdi" in html_text.lower()
+    assert "opposed" in html_text.lower()
+    assert "90% timing interval" in html_text.lower()
     assert elapsed < 5.0
 
     # CLI --report flag writes qc_report.html alongside TSV outputs.
@@ -827,3 +827,146 @@ def test_detect_respiration_multichannel_and_qc_report(tmp_path):
         "--fs", "20", "--column", "flow_l_s", "--out", str(det_dir), "--report",
     ]) == 0
     assert (det_dir / "qc_report.html").is_file()
+
+
+@pytest.mark.parametrize("sensor", ["airflow", "capnogram"])
+def test_secondary_straps_and_helpers_use_acquisition_clocks(sensor, monkeypatch):
+    from phrenic import unified
+
+    t = 100 + np.arange(750) / 12.5
+    ct = 99 + np.arange(1500) / 25
+    at = 103 + np.arange(1500) / 25
+    def wave(clock):
+        return np.sin(2 * np.pi * clock / 4)
+    chest, abdomen = wave(ct), wave(at)
+    chest[500:550] = np.nan
+    actual = unified.annotate_respiration
+    seen = {}
+
+    def capture(*args, **kwargs):
+        seen.update(kwargs)
+        return actual(*args, **kwargs)
+
+    monkeypatch.setattr(unified, "annotate_respiration", capture)
+    result = unified.detect_respiration({
+        sensor: (wave(t), 12.5, t),
+        "rip_chest": (chest, 25, ct), "rip_abdomen": (abdomen, 25, at),
+        "ecg": (wave(ct), 25, ct), "ppg": (wave(at), 25, at),
+        "spo2": (96 + wave(at), 25, at),
+    })
+    assert result.primary_channel == sensor and len(result.breaths) > 5
+    assert np.isnan(seen["rip_chest"][(t >= ct[500]) & (t <= ct[549])]).all()
+    assert np.isnan(seen["rip_abdomen"][t < at[0]]).all()
+    assert np.allclose(seen["rip_chest"][:50], wave(t[:50]))
+    for key, clock in (("ecg", ct), ("ppg", at), ("spo2", at)):
+        np.testing.assert_array_equal(seen[key + "_time_s"], clock)
+
+
+def test_secondary_clock_gaps_are_missing_even_with_finite_values():
+    from phrenic.unified import _resample_to_grid
+
+    t = np.r_[np.arange(6), np.arange(10, 15)]
+    aligned = _resample_to_grid(t, t, np.arange(15), 1)
+    assert np.isnan(aligned[6:10]).all()
+    np.testing.assert_array_equal(aligned[t], t)
+
+
+def test_constant_pulse_train_never_supplies_a_respiratory_rate():
+    from phrenic import extract_cardiac_respiration
+
+    fs = 125
+    phase = (np.arange(120 * fs) / fs * 1.25) % 1
+    pulses = (phase / 0.12) ** 2 * np.exp(-phase / 0.065)
+    result = extract_cardiac_respiration(pulses, fs, sensor="ppg", allow_timing=True)
+    assert result.status == "abstained"
+    assert result.rate_bpm is None and result.landmarks.breaths.empty
+
+
+def test_derived_timing_requires_explicit_opt_in():
+    from phrenic import detect_respiration, extract_cardiac_respiration
+
+    sim = simulate_respiration(duration_s=90, seed=5)
+    ecg, t = sim["ecg"], sim["ecg_time_s"]
+    fs = 1 / np.median(np.diff(t))
+    result = extract_cardiac_respiration(ecg, fs, time_s=t)
+    assert result.status == "rate_only" and result.rate_bpm is not None
+    assert detect_respiration({"ecg": (ecg, fs, t)}).breaths.empty
+
+
+def test_nasal_pressure_interval_invariant_to_pressure_units():
+    fs = 25
+    flow = np.sin(2 * np.pi * np.arange(60 * fs) / fs / 4)
+    pressure = flow * abs(flow)
+    widths = []
+    for gain in (0.01, 1, 100):
+        b = extract_landmarks(gain * pressure, fs, sensor="nasal_pressure").breaths
+        widths.append(np.median(b.start_s_hdi_hi - b.start_s_hdi_lo))
+    np.testing.assert_allclose(widths, widths[1], rtol=1e-5)
+
+
+def test_fast_opposed_straps_preserve_evidence_without_half_cycle_alignment():
+    fs = 25
+    x = np.sin(2 * np.pi * 0.6 * np.arange(60 * fs) / fs)
+    result = fuse_rip_straps(x, -x, fs)
+    assert result.opposed_straps and len(result.used_channels) == 1
+    assert result.phase_lag_s is None
+    np.testing.assert_array_equal(result.raw_straps, [x, -x])
+
+
+def test_long_airflow_swallow_still_detected():
+    from phrenic.detect import _transients
+
+    fs = 50
+    x = np.sin(2 * np.pi * np.arange(3000) / fs / 4)
+    x[975:1025] = 0.8
+    x[1025:1140] = 0
+    x[1140:1190] = 0.8
+    swallow, _ = _transients(x, fs, "airflow", np.zeros(x.size, bool))
+    assert swallow[1080]
+
+
+def test_shallow_enclosed_cycles_veto_hold_but_retain_reduced_ventilation(monkeypatch):
+    from phrenic import detect
+
+    fs = 25
+    t = np.arange(100 * fs) / fs
+    x = np.sin(2 * np.pi * t / 4)
+    x *= np.interp(t, [0, 38, 42, 60, 64, 100], [1, 1, 0.30, 0.30, 1, 1])
+    # Isolate the downstream decision when flatness and cycle detection disagree.
+    monkeypatch.setattr(detect, "_low_intervals", lambda *args: [(43 * fs, 59 * fs, True)])
+    ann = annotate_respiration(x, fs, sensor="airflow", polarity=1)
+    assert ((ann.breaths.start_s >= 43.3) & (ann.breaths.end_s <= 58.7)).any()
+    events = ann.events[ann.events.onset_s == 43]
+    assert "pause_or_hold" not in events.event_type.values
+    assert "apnoea_hypopnoea" in events.event_type.values
+
+
+def test_qc_overview_includes_final_sample_and_zoom_is_fault_free():
+    from phrenic.report import _downsample_minmax, _select_zoom_windows
+
+    t = np.arange(5399) / 50
+    y = np.zeros(len(t))
+    y[-2] = 10
+    td, yd = _downsample_minmax(t, y)
+    assert td[-1] == t[-1] and yd.max() == 10
+    clip, loose = t < 30, (t >= 30) & (t < 45)
+    label, a, b = _select_zoom_windows(t, pd.DataFrame(), pd.DataFrame(), clip, loose, 50)[0]
+    assert "fault-free" in label
+    assert not ((clip | loose) & (t >= a) & (t <= b)).any()
+
+
+def test_cli_plots_the_fused_rip_input(tmp_path, monkeypatch):
+    from phrenic import report
+    from phrenic.cli import main
+
+    fs = 25
+    t = np.arange(60 * fs) / fs
+    chest = np.sin(t * np.pi / 2)
+    abdomen = 2 * np.sin((t - 0.2) * np.pi / 2)
+    source = tmp_path / "channels.csv"
+    pd.DataFrame({"display": np.ones(len(t)), "chest": chest, "abd": abdomen}).to_csv(source, index=False)
+    plotted = []
+    monkeypatch.setattr(report, "save_detection_report", lambda *a, **kw: plotted.append(kw["signal"]))
+    assert main(["detect", str(source), "--sensor", "rip", "--fs", "25", "--column", "display",
+                 "--rip-chest", "chest", "--rip-abdomen", "abd", "--report", "--out", str(tmp_path)]) == 0
+    np.testing.assert_allclose(plotted[0], fuse_rip_straps(chest, abdomen, fs).signal, atol=1e-10)

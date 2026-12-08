@@ -147,7 +147,8 @@ def _transients(x, fs, sensor, external):
         for a, b in _runs(quiet):
             dur_s = (b - a) / fs
             min_dur = 0.08 if sensor == "airflow" else 0.24
-            if a < 2 or b >= len(x) - 1 or not min_dur <= dur_s < 2.2:
+            max_dur = 2.5 if sensor == "airflow" else 2.2
+            if a < 2 or b >= len(x) - 1 or not min_dur <= dur_s < max_dur:
                 continue
             w = _window(fs, 0.24)
             left, right = x[max(0, a - w) : a], x[b : b + w]
@@ -745,10 +746,13 @@ def annotate_respiration(
     b0_start_s: float | None = None,
     spo2: np.ndarray | None = None,
     spo2_fs: float | None = None,
+    spo2_time_s: np.ndarray | None = None,
     ecg: np.ndarray | None = None,
     ecg_fs: float | None = None,
     ppg: np.ndarray | None = None,
     ppg_fs: float | None = None,
+    ecg_time_s: np.ndarray | None = None,
+    ppg_time_s: np.ndarray | None = None,
     motion: np.ndarray | None = None,
     compensate_lag: bool = False,
     run_id: str = "run",
@@ -762,7 +766,7 @@ def annotate_respiration(
     Both are physiology-informed indices. Plotting traces are bounded separately.
 
     Auxiliary RIP and motion use the primary grid. Separate-rate cardiac and
-    SpO2 channels start on the uncorrected primary clock. SpO2 is in percent.
+    SpO2 channels accept native timestamps and default to the primary origin. SpO2 is in percent.
 
     Dual RIP uses a Konno–Mead sum for landmarks and the original straps for
     effort. A precomputed FusionResult retains its chosen weight and clock.
@@ -803,6 +807,8 @@ def annotate_respiration(
         loose_mask=loose_mask,
         ecg=ecg,
         ecg_fs=ecg_fs,
+        ecg_time_s=ecg_time_s,
+        ppg_time_s=ppg_time_s,
         ppg=ppg,
         ppg_fs=ppg_fs,
         compensate_lag=compensate_lag,
@@ -810,11 +816,16 @@ def annotate_respiration(
 
     sat = None if spo2 is None else np.asarray(spo2, float)
     if sat is not None:
-        if sat.ndim != 1 or (spo2_fs is None and sat.shape != x.shape):
+        if sat.ndim != 1 or (spo2_time_s is None and spo2_fs is None and sat.shape != x.shape):
             raise ValueError("Supply spo2_fs for an independent saturation clock")
         if spo2_fs is not None and (not np.isfinite(spo2_fs) or spo2_fs <= 0):
             raise ValueError("Expected positive spo2_fs")
-        sat_t = t if spo2_fs is None else t[0] + np.arange(len(sat)) / spo2_fs
+        if spo2_time_s is None:
+            sat_t = t if spo2_fs is None else t[0] + np.arange(len(sat)) / spo2_fs
+        else:
+            sat_t = np.asarray(spo2_time_s, float)
+            if sat_t.shape != sat.shape or not np.isfinite(sat_t).all() or (np.diff(sat_t) <= 0).any():
+                raise ValueError("Invalid SpO2 timestamps")
     native_t = t
     t = t + land.summary["clock_shift_s"]
     observed = ~land.loose_mask
@@ -1058,14 +1069,13 @@ def annotate_respiration(
                 inner_breaths = int(
                     ((breaths.start_s >= start + 0.3) & (breaths.end_s <= stop - 0.3)).sum()
                 )
-                if inner_breaths >= 1:
-                    continue
-                phase_sensor = "ac_belt" if (i, j, True) in pauses else sensor
-                sub = _hold_type(phase_sensor, land.polarity, y, i, j, fs)
-                if (j - i) / fs >= 8:
-                    sustained_hold[a + i : a + j] = True
-                emit(start, stop, "pause_or_hold", sub, tier, 0.85 if supported else 0.55, r)
-                traces["pause_prob"][a + i : a + j] = 0.85 if supported else 0.55
+                if inner_breaths == 0:
+                    phase_sensor = "ac_belt" if (i, j, True) in pauses else sensor
+                    sub = _hold_type(phase_sensor, land.polarity, y, i, j, fs)
+                    if (j - i) / fs >= 8:
+                        sustained_hold[a + i : a + j] = True
+                    emit(start, stop, "pause_or_hold", sub, tier, 0.85 if supported else 0.55, r)
+                    traces["pause_prob"][a + i : a + j] = 0.85 if supported else 0.55
             if dur >= 10 - 1e-8 and r <= (0.70 if desat else 0.65):
                 cat = "apnoea" if r <= 0.15 else "hypopnoea"
                 sub = f"{effort}_{cat}" if effort else cat
@@ -1216,7 +1226,8 @@ def annotate_respiration(
             "phase_lag_s": fusion.phase_lag_s, "coherence": fusion.coherence,
             "used_channels": fusion.used_channels, "notes": fusion.notes,
             "strap_correlation": fusion.strap_correlation,
-            "inverted_strap": fusion.inverted_strap,
+            "opposed_straps": fusion.opposed_straps,
+            "inverted_strap": fusion.inverted_strap,  # legacy name for the excluded timing strap
         }
     if belt and mri_b0 is not None:
         summary["b0_rescued_samples"] = int(rescue_mask.sum())
