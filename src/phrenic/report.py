@@ -14,7 +14,7 @@ import pandas as pd
 
 from . import __version__
 from .detect import AnnotationResult
-from .landmarks import _segments
+from .landmarks import _rsa_ac_phase_warning, _segments
 
 if TYPE_CHECKING:
     from .unified import DetectionResult
@@ -406,6 +406,9 @@ def save_detection_report(
             warnings_list.append(f"Rail clipping on {clip_pct_raw:.1f}% of samples.")
         if loose_pct_raw > 1.0:
             warnings_list.append(f"Loose strap or signal dropout on {loose_pct_raw:.1f}% of recording.")
+        rsa_warn = _rsa_ac_phase_warning(sensor, result.polarity.polarity, result.polarity.evidence)
+        if rsa_warn is not None:
+            warnings_list.append(rsa_warn)
         if result.polarity.status == "unknown":
             abstentions_list.append("Belt polarity unresolved — cycle timing retained in instrument orientation.")
         if sensor != "airflow":
@@ -449,11 +452,14 @@ def save_detection_report(
 
     # Polarity display.
     rsa_val = pol.evidence.get("rsa_alignment") if pol.evidence else None
+    rsa_lag = pol.evidence.get("rsa_phase_lag_s") if pol.evidence else None
     pol_str = f"{pol.status} ({pol.polarity:+d})" if pol.polarity in (-1, 1) else pol.status
     if rsa_val is not None and rsa_val != 0.0:
         pol_str += f" · RSA {rsa_val:+.2f} (conf {pol.confidence:.2f})"
     elif pol.status == "inferred":
         pol_str += f" (conf {pol.confidence:.2f})"
+    if rsa_lag is not None and np.isfinite(rsa_lag):
+        pol_str += f" · RSA lag {1000.0 * rsa_lag:+.0f} ms"
 
     # Summary numbers.
     n_breaths = len(breaths)

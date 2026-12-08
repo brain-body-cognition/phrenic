@@ -7,6 +7,7 @@ All notable changes to `phrenic` are documented in this file.
 ### Added
 
 - **Unified multi-channel detector, heuristic timing intervals, standalone cardiac respiration, and routine HTML QC reports (`src/phrenic/unified.py`, `src/phrenic/landmarks.py`, `src/phrenic/hypotheses.py`, `src/phrenic/cardiac_resp.py`, `src/phrenic/report.py`, `src/phrenic/cli.py`):**
+  - Added `rsa_phase_lag_s`, `rsa_plv`, and `rsa_implied_ac_hp_hz` to `infer_polarity()` / `extract_landmarks()` evidence and summaries, plus an awake AC-belt phase-lead warning in `detect_respiration()` and `save_detection_report()` when belt peaks lead strong cardiac RSA by >150 ms.
   - Added `detect_respiration(channels, ...)` and `DetectionResult` orchestrating channel QC, dual-RIP triage, primary timing selection, cross-channel polarity/B0 rescue, cross-sensor timing disagreement, and plain-English warnings/abstentions.
   - Added per-breath Tier 1 timing intervals (nominal 90% target, coverage varies by sensor and reference) (`start_s_hdi_lo/hi`, `insp_end_s_hdi_lo/hi`) and Tobit clipped-sigh equal-tailed 90% depth intervals (`reconstructed_depth_hdi_lo/hi`).
   - Added opt-in standalone `ecg`/`ppg` derived respiration (`extract_cardiac_respiration`, `CardiacRespResult`) with explicit timing opt-in and spectral rate intervals.

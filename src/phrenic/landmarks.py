@@ -843,7 +843,8 @@ def _timing_hdi(
     return hdi_lo, hdi_hi
 
 
-def _rsa(y, t, fs, pulse, rate, pulse_t, is_ppg):
+def _rsa_stats(y, t, fs, pulse, rate, pulse_t, is_ppg):
+    """Compute cardiac RSA alignment and circular HR-minus-belt phase vector."""
     if rate <= 2 or fs <= 1.2 or len(y) < 20 * fs or len(pulse) < 15 * rate:
         return None
     centred = pulse - np.median(pulse)
@@ -860,10 +861,112 @@ def _rsa(y, t, fs, pulse, rate, pulse_t, is_ppg):
     sos = butter(2, [0.12, 0.55], fs=fs, btype="bandpass", output="sos")
     hr, belt = (sosfiltfilt(sos, z) for z in (hr, y))
     inner = slice(_window(fs, 3), -_window(fs, 3))
-    if np.std(hr[inner]) < 0.35 or np.std(belt[inner]) < 1e-12:
+    hr_sd = float(np.std(hr[inner]))
+    if hr_sd < 0.35 or np.std(belt[inner]) < 1e-12:
         return None
     phase = np.angle(hilbert(hr)[inner] * hilbert(belt)[inner].conj())
-    return float(np.mean(np.cos(phase)))
+    z_mean = complex(np.mean(np.exp(1j * phase)))
+    cos_align = float(np.real(z_mean))
+    plv = float(abs(z_mean))
+    seg_belt = belt[inner]
+    nperseg = min(len(seg_belt), max(8, round(30.0 * fs)))
+    f_psd, p_psd = welch(seg_belt, fs=fs, nperseg=nperseg, detrend="linear")
+    band = (f_psd >= 0.10) & (f_psd <= 0.55)
+    f_resp = float(f_psd[band][int(np.argmax(p_psd[band]))]) if band.any() and p_psd[band].sum() > 0 else 0.25
+    return cos_align, z_mean, plv, hr_sd, f_resp
+
+
+def _rsa(y, t, fs, pulse, rate, pulse_t, is_ppg):
+    stats = _rsa_stats(y, t, fs, pulse, rate, pulse_t, is_ppg)
+    return None if stats is None else stats[0]
+
+
+def _summarize_rsa_lag(cardiac_obs: list[tuple[float, complex, float, float, float]], polarity: int | None) -> dict[str, float]:
+    """Summarise oriented HR-minus-belt phase lag (positive = belt peaks lead HR)."""
+    if not cardiac_obs or polarity not in (-1, 1):
+        return {}
+    z_tot = complex(np.mean([polarity * z for _, z, _, _, _ in cardiac_obs]))
+    plv = float(abs(z_tot))
+    hr_sd = float(np.median([sd for _, _, _, sd, _ in cardiac_obs]))
+    f_resp = float(np.median([fr for _, _, _, _, fr in cardiac_obs]))
+    out: dict[str, float] = {"rsa_plv": plv, "rsa_sd_bpm": hr_sd, "rsa_resp_hz": f_resp}
+    if plv < 0.35 or f_resp <= 0.0:
+        return out
+    dphi = float(np.angle(z_tot))  # phase(HR) - phase(oriented_belt)
+    lag_s = float(-dphi / (2.0 * np.pi * f_resp))
+    out["rsa_phase_lag_s"] = lag_s
+    # One-pole causal high-pass phase lead theta = arctan(f_hp / f_resp) in (0, 77 deg).
+    if 0.0 < -dphi < 1.35 and plv >= 0.45 and hr_sd >= 0.50:
+        out["rsa_implied_ac_hp_hz"] = float(f_resp * np.tan(-dphi))
+    elif lag_s <= 0.0 and plv >= 0.45 and hr_sd >= 0.50:
+        out["rsa_implied_ac_hp_hz"] = 0.0
+    return out
+
+
+def _collect_rsa_obs(
+    x: np.ndarray,
+    t: np.ndarray,
+    fs: float,
+    sensor: str,
+    ecg,
+    ecg_fs,
+    ecg_time_s,
+    ppg,
+    ppg_fs,
+    ppg_time_s,
+) -> list[tuple[float, complex, float, float, float]]:
+    """Collect per-segment RSA circular-phase statistics against companion ECG/PPG."""
+    obs: list[tuple[float, complex, float, float, float]] = []
+    for a, b in _segments(t, np.isfinite(x), fs):
+        y = x[a:b]
+        if len(y) < 4 * fs or not np.ptp(y):
+            continue
+        displacement = np.cumsum(_velocity(y, fs, sensor)[0]) / fs if sensor == "thermistor" else y
+        for values, rate, timestamps, is_ppg in (
+            (ecg, ecg_fs, ecg_time_s, False),
+            (ppg, ppg_fs, ppg_time_s, True),
+        ):
+            if values is None:
+                continue
+            rate = fs if rate is None else rate
+            c = np.asarray(values, float)
+            if c.ndim != 1 or not np.isfinite(rate) or rate <= 0:
+                raise ValueError("Invalid cardiac waveform or sampling rate")
+            ct = t[0] + np.arange(len(c)) / rate if timestamps is None else np.asarray(timestamps, float)
+            if ct.shape != c.shape or not np.isfinite(ct).all() or (np.diff(ct) <= 0).any():
+                raise ValueError("Invalid cardiac timestamps")
+            valid = np.isfinite(c) & (ct >= t[a]) & (ct <= t[b - 1])
+            for i, j in _segments(ct, valid, rate):
+                overlap = (t[a:b] >= ct[i]) & (t[a:b] <= ct[j - 1])
+                stats = _rsa_stats(displacement[overlap], t[a:b][overlap], fs, c[i:j], rate, ct[i:j], is_ppg)
+                if stats is not None:
+                    obs.append(stats)
+    return obs
+
+
+def _rsa_ac_phase_warning(sensor: str, polarity: int | None, evidence: dict[str, float] | None) -> str | None:
+    """Flag likely AC-coupled belt phase lead (>150 ms) in awake spontaneous breathing."""
+    if sensor not in {"belt", "ac_belt", "rip"} or polarity not in (-1, 1) or not evidence:
+        return None
+    lag = evidence.get("rsa_phase_lag_s")
+    plv = evidence.get("rsa_plv")
+    hr_sd = evidence.get("rsa_sd_bpm")
+    f_resp = evidence.get("rsa_resp_hz")
+    cos_a = evidence.get("rsa_alignment")
+    if lag is None or plv is None or hr_sd is None or f_resp is None or cos_a is None:
+        return None
+    if plv < 0.45 or hr_sd < 0.50 or abs(cos_a) < 0.35:
+        return None
+    if not (0.15 < lag < 0.35 / max(f_resp, 0.1)):
+        return None
+    hp = evidence.get("rsa_implied_ac_hp_hz")
+    hp_clause = f", implied 1-pole AC high-pass ~{hp:.2f} Hz at {f_resp:.2f} Hz" if hp and hp > 0 else ""
+    return (
+        f"Belt peaks lead cardiac RSA by +{1000.0 * lag:.0f} ms (PLV {plv:.2f}{hp_clause}) — "
+        "in healthy awake spontaneous breathing this flags an AC-coupled belt phase lead that shifts "
+        "cross-correlations with pupil, EEG, or BOLD (interpret cautiously in ICU or mechanically "
+        "ventilated patients where baroreflex phase can shift)."
+    )
 
 
 def infer_polarity(
@@ -889,6 +992,7 @@ def infer_polarity(
     if sensor in FLOW_SENSORS or sensor == "capnogram":
         return PolarityEstimate(1, "known", 1.0, {})
     dwell, duty, cardiac = [], [], []
+    cardiac_obs: list[tuple[float, complex, float, float, float]] = []
     long_hold_spans = 0
     for a, b in _segments(t, np.isfinite(x), fs):
         y = x[a:b]
@@ -928,9 +1032,10 @@ def infer_polarity(
             valid = np.isfinite(c) & (ct >= t[a]) & (ct <= t[b - 1])
             for i, j in _segments(ct, valid, rate):
                 overlap = (t[a:b] >= ct[i]) & (t[a:b] <= ct[j - 1])
-                score = _rsa(displacement[overlap], t[a:b][overlap], fs, c[i:j], rate, ct[i:j], is_ppg)
-                if score is not None:
-                    cardiac.append(score)
+                stats = _rsa_stats(displacement[overlap], t[a:b][overlap], fs, c[i:j], rate, ct[i:j], is_ppg)
+                if stats is not None:
+                    cardiac.append(stats[0])
+                    cardiac_obs.append(stats)
     d = float(np.median(dwell)) if dwell else 0.0
     ie = float(np.median(duty)) if duty else 0.0
     rsa = float(np.median(cardiac)) if cardiac else 0.0
@@ -953,11 +1058,14 @@ def infer_polarity(
         else:
             correct, total = (128, 152) if confidence >= 0.80 else (73, 113)
         confidence = (correct + 0.5) / (total + 1)
+    resolved_pol = int(np.sign(score)) if confident else None
+    ev = {"dwell_asymmetry": d, "ie_asymmetry": ie, "rsa_alignment": rsa, "signed_vote": float(score)}
+    ev.update(_summarize_rsa_lag(cardiac_obs, resolved_pol))
     return PolarityEstimate(
-        int(np.sign(score)) if confident else None,
+        resolved_pol,
         "inferred" if confident else "unknown",
         confidence,
-        {"dwell_asymmetry": d, "ie_asymmetry": ie, "rsa_alignment": rsa, "signed_vote": float(score)},
+        ev,
     )
 
 
@@ -1005,7 +1113,16 @@ def extract_landmarks(
             ppg_fs=ppg_fs,
         )
     elif polarity in (1, -1):
-        p = PolarityEstimate(int(polarity), "known", 1.0, {})
+        ev_known: dict[str, float] = {}
+        if (ecg is not None or ppg is not None) and sensor in {"belt", "ac_belt", "rip", "thermistor"}:
+            obs = _collect_rsa_obs(
+                np.where(loose, np.nan, x), t, fs, sensor,
+                ecg, ecg_fs, ecg_time_s, ppg, ppg_fs, ppg_time_s,
+            )
+            if obs:
+                ev_known["rsa_alignment"] = float(np.median([s[0] for s in obs]))
+                ev_known.update(_summarize_rsa_lag(obs, int(polarity)))
+        p = PolarityEstimate(int(polarity), "known", 1.0, ev_known)
     elif polarity == "unknown":
         p = PolarityEstimate(None, "unknown", 0.0, {})
     else:
@@ -1133,6 +1250,18 @@ def extract_landmarks(
                 )
             )
     run_columns = ["state", "start_s", "end_s", "duration_s", "start_index", "stop_index", "segment"]
+    summary = {
+        "source_sensor": sensor,
+        "sampling_rate_hz": float(fs),
+        "clock_shift_s": -shift,
+        "timing_interval_method": "tier1_heuristic",
+        "clip_fraction": float(rail.mean()),
+        "polarity_known": status,
+        "loose_fraction": float(loose.mean()),
+    }
+    for k in ("rsa_phase_lag_s", "rsa_plv", "rsa_implied_ac_hp_hz"):
+        if k in p.evidence:
+            summary[k] = p.evidence[k]
     return LandmarkResult(
         pd.DataFrame.from_records(records, columns=LANDMARK_COLUMNS),
         states,
@@ -1140,13 +1269,5 @@ def extract_landmarks(
         p,
         rail,
         loose,
-        {
-            "source_sensor": sensor,
-            "sampling_rate_hz": float(fs),
-            "clock_shift_s": -shift,
-            "timing_interval_method": "tier1_heuristic",
-            "clip_fraction": float(rail.mean()),
-            "polarity_known": status,
-            "loose_fraction": float(loose.mean()),
-        },
+        summary,
     )

@@ -1072,3 +1072,62 @@ def test_stiction_backlash_operator_and_hardware_opt_in():
     )
     np.testing.assert_array_equal(base["rip_volume"], same["rip_volume"])
     assert float(np.mean(np.diff(sticky["rip_chest_volume"]) == 0.0)) > 0.20
+
+
+def test_rsa_phase_lag_flags_ac_belt_lead_and_respects_boundaries(tmp_path):
+    from phrenic import detect_respiration, save_detection_report
+
+    # 1. Clean DC RIP belt: near-zero RSA phase lag and no AC phase-lead warning.
+    dc_sim = simulate(
+        Physiology(rate_bpm=15.0, rsa_amp_bpm=4.0),
+        Protocol(duration_s=160.0, fs=50.0),
+        Hardware(sensors=("rip", "ecg")),
+        seed=7,
+    )
+    ecg_fs = float(1.0 / np.median(np.diff(dc_sim["ecg_time_s"])))
+    dc_res = detect_respiration(
+        {"rip": (dc_sim["rip_volume"], 50.0), "ecg": (dc_sim["ecg"], ecg_fs, dc_sim["ecg_time_s"])}
+    )
+    assert "rsa_phase_lag_s" in dc_res.summary
+    assert abs(dc_res.summary["rsa_phase_lag_s"]) < 0.08
+    assert not any("ac-coupled belt phase lead" in w.lower() for w in dc_res.warnings)
+
+    # 2. Heavily AC-coupled belt (0.24 Hz, PsPM-like): large positive lag, implied cutoff, warning + QC report.
+    ac_sim = simulate(
+        Physiology(rate_bpm=15.0, rsa_amp_bpm=4.0),
+        Protocol(duration_s=160.0, fs=50.0),
+        Hardware(sensors=("ac_belt", "ecg"), ac_highpass_hz=0.24),
+        seed=7,
+    )
+    ac_ecg_fs = float(1.0 / np.median(np.diff(ac_sim["ecg_time_s"])))
+    ac_res = detect_respiration(
+        {"ac_belt": (ac_sim["ac_belt"], 50.0), "ecg": (ac_sim["ecg"], ac_ecg_fs, ac_sim["ecg_time_s"])},
+        polarity=1,
+    )
+    assert ac_res.summary["rsa_phase_lag_s"] > 0.30
+    assert 0.15 <= ac_res.summary["rsa_implied_ac_hp_hz"] <= 0.45
+    assert any("ac-coupled belt phase lead" in w.lower() for w in ac_res.warnings)
+    html_path = save_detection_report(ac_res, tmp_path / "ac_qc.html")
+    html_text = html_path.read_text(encoding="utf-8")
+    assert "ac-coupled belt phase lead" in html_text.lower()
+    assert "rsa lag +" in html_text.lower()
+
+    # 3. Scope boundaries: weak/blunted RSA abstains, and ICU impedance never emits belt AC warning.
+    weak_sim = simulate(
+        Physiology(rate_bpm=15.0, rsa_amp_bpm=0.05),
+        Protocol(duration_s=160.0, fs=50.0),
+        Hardware(sensors=("ac_belt", "ecg"), ac_highpass_hz=0.24),
+        seed=9,
+    )
+    w_fs = float(1.0 / np.median(np.diff(weak_sim["ecg_time_s"])))
+    weak_res = detect_respiration(
+        {"ac_belt": (weak_sim["ac_belt"], 50.0), "ecg": (weak_sim["ecg"], w_fs, weak_sim["ecg_time_s"])},
+        polarity=1,
+    )
+    assert not any("ac-coupled belt phase lead" in w.lower() for w in weak_res.warnings)
+
+    imp_res = detect_respiration(
+        {"impedance": (ac_sim["ac_belt"], 50.0), "ecg": (ac_sim["ecg"], ac_ecg_fs, ac_sim["ecg_time_s"])},
+        polarity=1,
+    )
+    assert not any("ac-coupled belt phase lead" in w.lower() for w in imp_res.warnings)

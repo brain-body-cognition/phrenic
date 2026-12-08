@@ -26,6 +26,7 @@ from .landmarks import (
     LandmarkResult,
     PolarityEstimate,
     _faults,
+    _rsa_ac_phase_warning,
     _segments,
     extract_landmarks,
 )
@@ -609,6 +610,9 @@ def detect_respiration(
         warnings.append(f"Rail clipping on {clip_pct:.1f}% of samples{suffix}.")
     if loose_pct > 1.0:
         warnings.append(f"Loose strap or signal dropout on {loose_pct:.1f}% of recording.")
+    rsa_warn = _rsa_ac_phase_warning(primary_sensor, ann.polarity.polarity, ann.polarity.evidence)
+    if rsa_warn is not None:
+        warnings.append(rsa_warn)
     if ann.polarity.status == "unknown":
         abstentions.append(
             "Belt polarity unresolved (no strong cardiac RSA or airflow anchor) — "
