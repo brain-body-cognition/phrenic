@@ -305,10 +305,10 @@ def test_broadband_1f_spontaneous_wander(recording):
     quiet = render(recording, pupil_resp_frac=0, pupil_hippus_frac=0, pupil_drift_frac=0,
                    pupil_blink_rate_per_min=0, pupil_wander_frac=0.0)
     wander = render(recording, pupil_resp_frac=0, pupil_hippus_frac=0, pupil_drift_frac=0,
-                    pupil_blink_rate_per_min=0, pupil_wander_frac=0.04, pupil_wander_exponent=1.5)
+                    pupil_blink_rate_per_min=0, pupil_wander_frac=0.08, pupil_wander_exponent=2.0)
     np.testing.assert_array_equal(quiet["pupil_true_mm"], 4.06)
     rel = wander["pupil_true_mm"] / 4.06 - 1.0
-    assert 0.025 < float(np.std(rel)) < 0.065
+    assert 0.05 < float(np.std(rel)) < 0.12
     # Power decreases with frequency (true 1/f roll-off across 0.03-1.0 Hz) and stays bounded.
     freqs = np.fft.rfftfreq(rel.size, 1.0 / 50.0)
     psd = np.abs(np.fft.rfft(rel)) ** 2

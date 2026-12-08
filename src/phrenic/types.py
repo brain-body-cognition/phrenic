@@ -182,7 +182,7 @@ class Hardware:
     pupil_binocular: bool = True
     pupil_cue_frac: float = 0.0
     pupil_wander_frac: float = 0.0
-    pupil_wander_exponent: float = 1.5
+    pupil_wander_exponent: float = 2.0
     bp_fs_hz: float = 100.0
     bp_sbp_mmhg: float = 119.0
     bp_dbp_mmhg: float = 61.0
@@ -266,7 +266,7 @@ class Hardware:
             ectopic_rate_per_min=rng.uniform(0.3, 4.0) if rng.random() < 0.25 else 0.0,
             bp_mayer_mmhg=(np.exp(rng.uniform(np.log(0.25), np.log(1.1)))
                            if selected is not None and "bp" in selected else cls.bp_mayer_mmhg),
-            pupil_wander_frac=(float(np.exp(rng.uniform(np.log(0.015), np.log(0.065))))
+            pupil_wander_frac=(float(np.exp(rng.uniform(np.log(0.04), np.log(0.13))))
                                if selected is None or "pupil" in selected else 0.0),
         )
 

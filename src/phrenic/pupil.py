@@ -103,7 +103,7 @@ def _wander_wave(n: int, fs: float, rms_frac: float, exponent: float, rng: np.ra
     if n < 2 or rms_frac <= 0.0:
         return np.zeros(n, dtype=float)
     f = np.fft.rfftfreq(n, 1.0 / fs)
-    shape = 1.0 / (np.power(0.02 + f, exponent) * (1.0 + np.power(f / 1.5, 4.0)))
+    shape = 1.0 / (np.power(0.03 + f, exponent) * (1.0 + np.power(f / 3.0, 4.0)))
     shape[0] = 0.0
     norm = 2.0 * float(shape.sum()) - (float(shape[-1]) if n % 2 == 0 else 0.0)
     if norm <= 0.0:

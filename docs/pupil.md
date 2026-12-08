@@ -103,8 +103,8 @@ All eye-tracker and pupil coupling settings live on `Hardware` so biological par
 | `pupil_age_years` | `None` | `None` or `[5, 100]` | Optional participant age (years) for Watson & Yellott (2012) senile miosis (adult slope applied from 20 y upward; extrapolated above 83 y) |
 | `pupil_binocular` | `True` | `bool` | Binocular (`e = 1.0`) vs monocular (`e = 0.1`) viewing for Watson & Yellott (2012) |
 | `pupil_cue_frac` | `0.0` | Finite, `>= 0` | Optional task-evoked sympathetic dilation pulse triggered 0.15 s after `Protocol.cue_times_s` |
-| `pupil_wander_frac` | `0.0` | Finite, `>= 0` | Optional broadband 1/f spontaneous pupillary wander RMS (fractional diameter; e.g. `0.04` for ~4% RMS EyeLink background unrest; sampled in `Hardware.sample_nuisance()`) |
-| `pupil_wander_exponent` | `1.5` | Finite, `>= 0` | Spectral power-law slope of spontaneous 1/f wander across ~0.02 to 1.5 Hz |
+| `pupil_wander_frac` | `0.0` | Finite, `>= 0` | Optional broadband 1/f spontaneous pupillary wander RMS (fractional diameter; e.g. `0.08` for ~8% RMS EyeLink silent-rest unrest; sampled in `Hardware.sample_nuisance()`) |
+| `pupil_wander_exponent` | `2.0` | Finite, `>= 0` | Spectral power-law slope of spontaneous 1/f wander across ~0.03 to 3.0 Hz (Synchrony Exp 1 50 Hz silent-rest slope: 2.01) |
 
 ---
 
@@ -149,7 +149,7 @@ Keep three practical limits in mind when using simulated pupil traces:
 
 - **Small effect beside task-evoked responses:** In Synchrony (24 adults, 2,204 active trials across 221 blocks), conditioning pupil diameter on respiratory phase, large breaths, and beat-to-beat heart rate left held-out task-evoked pupillary response (TEPR) SNR essentially unchanged (0.450 to 0.448; paired mean change -0.0015, 95% bootstrap interval -0.0164 to +0.0116). In BBBD (29 viewers), inter-subject movie correlation was similarly unchanged (0.523 to 0.521; paired change -0.0024, 95% interval -0.0086 to +0.0038). The ~0.45% breath wave is replicable, yet tiny beside typical task responses (~3.16% mean, ~7.75% within-block trial SD), luminance shifts, and slow arousal drift. Use `pupil.py` to model physiological phase coupling, blink handling, and sensitivity analyses.
 - **Sigh-specific dilation is optional by default:** Because Synchrony's +2.44% peak at 1.25 s did not replicate against shifted or typical breaths in BBBD, `pupil_sigh_frac` defaults to `0.0`. Pass a positive value (such as `0.024`) only when explicitly testing a sigh-evoked impulse.
-- **Cross-cohort millimetre scaling and remaining unmodelled visual factors:** Neither direct-belt cohort measured its breath wave in millimetres, so the ~0.018 mm resting respiratory amplitude combines cohorts against the `ds007537` interaction-session baseline. While Watson–Yellott age/luminance baselines, asymmetric PLR, and cue/arousal sympathetic dilation are supported, near-response accommodation and gaze-angle foreshortening remain omitted (set `pupil_wander_frac` around `0.03` to `0.05` when realistic broadband 1/f background unrest is wanted).
+- **Cross-cohort millimetre scaling and remaining unmodelled visual factors:** Neither direct-belt cohort measured its breath wave in millimetres, so the ~0.018 mm resting respiratory amplitude combines cohorts against the `ds007537` interaction-session baseline. While Watson–Yellott age/luminance baselines, asymmetric PLR, and cue/arousal sympathetic dilation are supported, near-response accommodation and gaze-angle foreshortening remain omitted (set `pupil_wander_frac` around `0.07` to `0.10` when realistic broadband 1/f background unrest is wanted).
 
 ## References
 
