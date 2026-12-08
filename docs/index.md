@@ -8,7 +8,7 @@ Everything runs in pure NumPy and SciPy with no external binaries. You can explo
 
 - **[Physiological Model](model.md):** How the lung, chest-wall, gas-exchange, and heartbeat core works, how quiet rest compares against real human spirometry, and core solver equations.
 - **[Sensors & Evidence Tiers](sensors.md):** Master reference for all 19 registered sensors, entry-point defaults (`simulate()` vs `simulate_respiration()` vs CLI), four evidence tiers, parameters, and calibration limits.
-- **[Landmarks & Event Detection](detection.md):** `phrenic detect` CLI and Python API for breath landmarking, cardiac-RSA polarity inference, spontaneous sighs, bursts, holds, and opt-in Tier 2 forward-model hypothesis checks (with real-cohort numbers in [Benchmarks & Status](DETECTION_STATUS.md)).
+- **[Landmarks & Event Detection](detection.md):** `phrenic detect` CLI and Python API for breath landmarking, cardiac-RSA polarity inference, spontaneous sighs, bursts, holds, and opt-in Tier 2 forward-model hypothesis checks.
 - **[Optical fNIRS](fnirs.md):** Deep-dive on the two-layer scalp and cortical optical model, wavelength and optode geometry, cross-cohort ranges, and `neuroresp` integration.
 - **[Pupil Diameter](pupil.md):** Deep-dive on the eye-tracker pupil model, empirical breath-harmonic calibration, shared pupil/EOG blink handling, and task-pupillometry bounds.
 - **[Custom Sensors & Inference](sbi-and-extensibility.md):** How to separate biology from recording hardware, plug in a new sensor, sample age-free or demographic priors, and infer hidden parameters from waveforms.

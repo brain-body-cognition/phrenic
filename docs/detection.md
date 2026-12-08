@@ -7,7 +7,7 @@
 - **Tier 1 (`phrenic.landmarks` and `phrenic.detect`, default):** Fast, transparent physiology-informed rules covering breath onsets and dwells, cardiac-RSA polarity inference, spontaneous sighs and tapering bursts, voluntary or spontaneous holds, periodic breathing, motion/swallow transients, and HARP-compatible event table export.
 - **Tier 2 (`phrenic.hypotheses`, opt-in diagnostic):** Local forward-model hypothesis scoring for ambiguous AC-belt candidates: Tobit rail-censored likelihood for clipped breaths (`score_clipped_breath`), competing AC-decay vs. strap-dropout models for flat segments (`score_flat_belt`), burst vs. slow-wave models (`score_burst_window`), and batch refinement (`refine_with_forward_model`).
 
-In paired real-human benchmarks across 1,596 resting fMRI runs and 720 cued breath-holds, Tier 1 won as the default detector because real scanner belts contain non-Gaussian drift and strap creep. Tier 2 stays opt-in for inspecting individual clipped breaths or ambiguous holds. See [Benchmarks & Status](DETECTION_STATUS.md) for the full real-cohort validation tables.
+In paired real-human benchmarks across 1,596 resting fMRI runs and 720 cued breath-holds, Tier 1 won as the default detector because real scanner belts contain non-Gaussian drift and strap creep. Tier 2 stays opt-in for inspecting individual clipped breaths or ambiguous holds.
 
 ---
 
@@ -115,4 +115,3 @@ resp_events, sensor_events = to_harp_event_tables(ann, run_id="demo_run", source
 | `periodic_breathing` | `periodic_breathing` | Low-frequency cyclic waxing and waning in the breath-amplitude envelope |
 | `swallow_or_motion` | `transient_motion`, `cough_exploratory` | Sharp transient spikes rejected as motion on single belts; sharp expiratory airflow/thermistor spikes tagged as exploratory coughs |
 
-See [Benchmarks & Status](DETECTION_STATUS.md) for current real-cohort accuracy, cross-sensor transfer limits, and the Tier 1 vs. Tier 2 empirical comparison.
