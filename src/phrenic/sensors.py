@@ -651,7 +651,7 @@ def _synthesize_sensors(
             shared_blinks = _blink_onsets(duration_s, pupil_hw.pupil_blink_rate_per_min, rng)
         out.update(_render_pupil(pupil_hw, rng, duration_s, fs, latent_time, volume,
                                  flow, vt_l, v_floor, ecg_time, mayer, depth_drift, sigh_windows,
-                                 blink_onsets_s=shared_blinks))
+                                 pmus=pmus, blink_onsets_s=shared_blinks))
     if extra_sensors:
         from types import SimpleNamespace
 

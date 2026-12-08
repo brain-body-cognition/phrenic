@@ -170,6 +170,17 @@ class Hardware:
     pupil_drift_frac: float = 0.04
     pupil_sigh_frac: float = 0.0
     pupil_blink_rate_per_min: float = 15.0
+    pupil_para_peak_s: float = 0.50
+    pupil_para_order: float = 4.0
+    pupil_symp_peak_s: float = 1.1
+    pupil_symp_order: float = 10.1
+    pupil_resp_drive: str = "volume"
+    pupil_symp_resp_share: float = 0.0
+    pupil_luminance_cd_m2: float | None = None
+    pupil_field_area_deg2: float = 1000.0
+    pupil_age_years: float | None = None
+    pupil_binocular: bool = True
+    pupil_cue_frac: float = 0.0
     bp_fs_hz: float = 100.0
     bp_sbp_mmhg: float = 119.0
     bp_dbp_mmhg: float = 61.0

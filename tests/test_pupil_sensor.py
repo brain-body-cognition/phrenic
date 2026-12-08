@@ -14,6 +14,7 @@ from phrenic import (
     pupil_from_state,
     simulate,
     simulate_respiration,
+    watson_yellott_diameter_mm,
 )
 from phrenic.cli import main
 
@@ -130,3 +131,114 @@ def test_pupil_imports():
         if isinstance(node, ast.ImportFrom):
             allowed = {"sensors", "types"} if node.level else {"numpy", "scipy"}
             assert node.module.split(".")[0] in allowed
+
+
+def _measure_resp_timing(rec, **hw_overrides):
+    hw = replace(
+        rec["hardware"],
+        pupil_hippus_frac=0.0,
+        pupil_drift_frac=0.0,
+        pupil_blink_rate_per_min=0.0,
+        **hw_overrides,
+    )
+    out = pupil_from_state(rec["state"], hw, np.random.default_rng(7))
+    t = out["pupil_time_s"]
+    y = out["pupil_true_mm"]
+    phases, vals, lag_vol, lag_ons = [], [], [], []
+    for b in rec["truth"].itertuples():
+        if 12.0 < b.start_s and b.end_s < 110.0:
+            ix = (t >= b.start_s) & (t < b.end_s)
+            phases.extend(np.interp(t[ix], [b.start_s, b.insp_end_s, b.end_s], [0.0, np.pi, 2 * np.pi]))
+            vals.extend(y[ix] - float(np.mean(y)))
+            win = (t >= b.insp_end_s - 0.5) & (t <= b.insp_end_s + 2.2)
+            t_pk = t[win][int(np.argmax(y[win]))]
+            lag_vol.append(t_pk - b.insp_end_s)
+            lag_ons.append(t_pk - b.start_s)
+    design = np.column_stack([np.cos(phases), np.sin(phases), np.ones(len(phases))])
+    c, s, _ = np.linalg.lstsq(design, vals, rcond=None)[0]
+    deg = float(np.degrees(np.arctan2(s, c)) % 360.0)
+    return deg, float(np.median(lag_vol)), float(np.median(lag_ons))
+
+
+def test_two_muscle_pathways_and_rate_sweep_rotation():
+    slow = simulate(Physiology(rate_bpm=8.0, rate_sd_bpm=0.0, vt_cv=0.0),
+                    Protocol(duration_s=120.0), Hardware(sensors=("pupil", "rip")), seed=14)
+    fast = simulate(Physiology(rate_bpm=18.0, rate_sd_bpm=0.0, vt_cv=0.0),
+                    Protocol(duration_s=120.0), Hardware(sensors=("pupil", "rip")), seed=14)
+    deg_slow, lv_slow, lo_slow = _measure_resp_timing(slow, pupil_symp_resp_share=0.0)
+    deg_fast, lv_fast, lo_fast = _measure_resp_timing(fast, pupil_symp_resp_share=0.0)
+    # Fast parasympathetic sphincter keeps lag behind peak volume near ~0.55 s across 8->18 bpm,
+    # rotating peak cycle phase forward while onset-anchored lag shrinks with shorter inspiration.
+    assert 0.45 <= lv_slow <= 0.62
+    assert 0.48 <= lv_fast <= 0.65
+    assert abs(lv_fast - lv_slow) < 0.12
+    assert deg_fast - deg_slow > 45.0
+    assert lo_slow - lo_fast > 1.2
+    # Pure slow sympathetic dilator (Schaefer model) lags peak volume by ~1.1 s.
+    _, lv_symp, _ = _measure_resp_timing(fast, pupil_symp_resp_share=1.0)
+    assert 1.00 <= lv_symp <= 1.25
+    assert lv_symp - lv_fast > 0.45
+    # Inspiratory motor drive (pmus) peaks earlier than lung expansion at slow rates.
+    _, lv_pmus, _ = _measure_resp_timing(slow, pupil_resp_drive="pmus", pupil_symp_resp_share=0.0)
+    assert lv_pmus < lv_slow - 0.15
+
+
+def test_watson_yellott_luminance_age_and_mechanical_bounds(recording):
+    d_dark = watson_yellott_diameter_mm(0.0, age_years=28.58)
+    d_mid = watson_yellott_diameter_mm(10.0, age_years=28.58)
+    d_bright = watson_yellott_diameter_mm(100.0, age_years=28.58)
+    d_old = watson_yellott_diameter_mm(10.0, age_years=75.0)
+    assert d_dark == pytest.approx(7.75, abs=0.02)
+    assert d_dark > d_mid > d_bright > 2.0
+    assert d_old < d_mid - 0.7
+    # Scalar luminance and age on Hardware lower baseline diameter and dark ceiling.
+    young = render(recording, pupil_resp_frac=0, pupil_hippus_frac=0, pupil_drift_frac=0,
+                   pupil_blink_rate_per_min=0, pupil_luminance_cd_m2=10.0, pupil_age_years=25.0)
+    older = render(recording, pupil_resp_frac=0, pupil_hippus_frac=0, pupil_drift_frac=0,
+                   pupil_blink_rate_per_min=0, pupil_luminance_cd_m2=10.0, pupil_age_years=75.0)
+    assert float(older["pupil_true_mm"][0]) < float(young["pupil_true_mm"][0]) - 0.7
+    # Huge arousal drive smoothly saturates inside physical iris limits [2.0, d_max(age)].
+    d_max_old = watson_yellott_diameter_mm(0.0, age_years=75.0)
+    extreme = pupil_from_state(
+        recording["state"],
+        replace(recording["hardware"], pupil_luminance_cd_m2=10.0, pupil_age_years=75.0,
+                pupil_blink_rate_per_min=0),
+        np.random.default_rng(7),
+        arousal_drive=2.0,
+    )
+    assert np.all(extreme["pupil_true_mm"] >= 2.0)
+    assert np.all(extreme["pupil_true_mm"] < d_max_old)
+
+
+def test_movie_luminance_plr_asymmetry_and_task_cues():
+    rec = simulate(
+        Physiology(rate_sd_bpm=0, vt_cv=0),
+        Protocol(duration_s=30.0, cue_times_s=(10.0, 20.0)),
+        Hardware(sensors=("pupil",), pupil_resp_frac=0, pupil_hippus_frac=0,
+                 pupil_drift_frac=0, pupil_blink_rate_per_min=0),
+        seed=4,
+    )
+    # Step luminance: dim (0.5 cd/m^2) -> bright (80 cd/m^2) at 8 s -> dim (0.5 cd/m^2) at 18 s.
+    t_lum = np.linspace(0.0, 30.0, 301)
+    lum = np.where((t_lum >= 8.0) & (t_lum < 18.0), 80.0, 0.5)
+    plr = pupil_from_state(rec["state"], rec["hardware"], np.random.default_rng(1),
+                           luminance_cd_m2=(t_lum, lum))
+    t, y = plr["pupil_time_s"], plr["pupil_true_mm"]
+    d_dim = float(y[t < 7.5][-1])
+    d_bright = float(y[(t > 16.0) & (t < 17.5)].mean())
+    assert d_dim - d_bright > 2.0
+    # Constriction reaches halfway faster than dark redilation (asymmetric PLR).
+    mid = 0.5 * (d_dim + d_bright)
+    t_constrict = float(t[(t >= 8.0) & (y <= mid)][0] - 8.0)
+    t_redilate = float(t[(t >= 18.0) & (y >= mid)][0] - 18.0)
+    assert 0.25 < t_constrict < t_redilate
+    # Cue-evoked sympathetic dilation pulses peak ~1.25 s after cue times.
+    cued = pupil_from_state(
+        rec["state"],
+        replace(rec["hardware"], pupil_cue_frac=0.04),
+        np.random.default_rng(1),
+    )
+    rel = cued["pupil_true_mm"] / 4.06 - 1.0
+    win1 = (t >= 10.0) & (t <= 15.0)
+    assert float(t[win1][int(np.argmax(rel[win1]))] - 10.0) == pytest.approx(1.25, abs=0.06)
+    assert float(rel[win1].max()) == pytest.approx(0.04, abs=1e-4)

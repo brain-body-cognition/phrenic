@@ -46,7 +46,7 @@ from .priors import (
     clinical_deviant,
     demographic_prior_params,
 )
-from .pupil import pupil_from_state
+from .pupil import pupil_from_state, watson_yellott_diameter_mm
 from .registry import (
     EVIDENCE_TIERS,
     OPT_IN_SENSORS,
@@ -134,4 +134,5 @@ __all__ = [
     "thoracic_impedance_from_chest",
     "to_arviz",
     "to_harp_event_tables",
+    "watson_yellott_diameter_mm",
 ]
