@@ -198,7 +198,7 @@ def test_watson_yellott_luminance_age_and_mechanical_bounds(recording):
                    pupil_blink_rate_per_min=0, pupil_luminance_cd_m2=10.0, pupil_age_years=75.0)
     assert float(older["pupil_true_mm"][0]) < float(young["pupil_true_mm"][0]) - 0.7
     # Huge arousal drive smoothly saturates inside physical iris limits [2.0, d_max(age)].
-    d_max_old = watson_yellott_diameter_mm(0.0, age_years=75.0)
+    d_max_old = min(8.5, watson_yellott_diameter_mm(0.0, age_years=75.0) + 0.55)
     extreme = pupil_from_state(
         recording["state"],
         replace(recording["hardware"], pupil_luminance_cd_m2=10.0, pupil_age_years=75.0,
@@ -206,8 +206,23 @@ def test_watson_yellott_luminance_age_and_mechanical_bounds(recording):
         np.random.default_rng(7),
         arousal_drive=2.0,
     )
-    assert np.all(extreme["pupil_true_mm"] >= 2.0)
-    assert np.all(extreme["pupil_true_mm"] < d_max_old)
+    assert np.all(extreme["pupil_true_mm"] >= 1.8)
+    assert np.all(extreme["pupil_true_mm"] <= d_max_old)
+    # Zero luminance still allows dark-room arousal dilation without exceeding anatomical ceiling.
+    dark_ref = watson_yellott_diameter_mm(0.0, age_years=28.58)
+    dark_ceil = min(8.5, dark_ref + 0.55)
+    dark_dil = pupil_from_state(
+        recording["state"],
+        replace(recording["hardware"], pupil_resp_frac=0, pupil_hippus_frac=0, pupil_drift_frac=0,
+                pupil_luminance_cd_m2=0.0, pupil_age_years=28.58, pupil_blink_rate_per_min=0),
+        np.random.default_rng(7),
+        arousal_drive=0.10,
+    )
+    assert float(dark_dil["pupil_true_mm"][-1]) > dark_ref
+    assert np.all(dark_dil["pupil_true_mm"] <= dark_ceil)
+    # Reject unphysical baseline outside anatomical stops.
+    with pytest.raises(ValueError, match="pupil_baseline_mm"):
+        render(recording, pupil_baseline_mm=9.0)
 
 
 def test_movie_luminance_plr_asymmetry_and_task_cues():
@@ -242,3 +257,45 @@ def test_movie_luminance_plr_asymmetry_and_task_cues():
     win1 = (t >= 10.0) & (t <= 15.0)
     assert float(t[win1][int(np.argmax(rel[win1]))] - 10.0) == pytest.approx(1.25, abs=0.06)
     assert float(rel[win1].max()) == pytest.approx(0.04, abs=1e-4)
+
+
+def test_stimulus_validation_step_luminance_and_shared_blink_replay():
+    rec = simulate(
+        Physiology(rate_sd_bpm=0, vt_cv=0),
+        Protocol(duration_s=20.0),
+        Hardware(sensors=("pupil", "eeg"), pupil_resp_frac=0, pupil_hippus_frac=0,
+                 pupil_drift_frac=0, pupil_blink_rate_per_min=20.0),
+        seed=9,
+    )
+    # Shared blink onsets are preserved on returned state for re-rendering with luminance.
+    assert rec["state"].blink_onsets_s is not None and len(rec["state"].blink_onsets_s) > 0
+    # Frame-held step luminance does not start constricting before the cut + 0.20 s PLR delay.
+    t_cut = np.array([0.0, 8.0, 14.0, 20.0])
+    lum_cut = np.array([1.0, 80.0, 1.0, 1.0])
+    step_out = pupil_from_state(
+        rec["state"], replace(rec["hardware"], pupil_blink_rate_per_min=0.0),
+        np.random.default_rng(1), luminance_cd_m2=(t_cut, lum_cut), luminance_mode="step",
+    )
+    t, y = step_out["pupil_time_s"], step_out["pupil_true_mm"]
+    np.testing.assert_allclose(y[t < 8.18], y[0], atol=1e-12)
+    assert float(y[t > 9.0][0]) < float(y[0]) - 1.0
+    # Re-rendering on rec["state"] replays the same blink gap timestamps as the original render.
+    replayed = pupil_from_state(
+        rec["state"], rec["hardware"], np.random.default_rng(99),
+        luminance_cd_m2=(t_cut, lum_cut), luminance_mode="step",
+    )
+    orig_edges = np.flatnonzero(np.diff(rec["pupil_blink_mask"], prepend=False, append=False))[::2]
+    rep_edges = np.flatnonzero(np.diff(replayed["pupil_blink_mask"], prepend=False, append=False))[::2]
+    np.testing.assert_array_equal(orig_edges, rep_edges)
+    # Invalid timestamps or NaNs raise cleanly instead of poisoning output.
+    with pytest.raises(ValueError, match="strictly increasing"):
+        pupil_from_state(rec["state"], rec["hardware"], np.random.default_rng(1),
+                         luminance_cd_m2=(np.array([0.0, 10.0, 10.0]), np.array([1.0, 5.0, 10.0])))
+    with pytest.raises(ValueError, match="strictly increasing"):
+        pupil_from_state(rec["state"], rec["hardware"], np.random.default_rng(1),
+                         arousal_drive=(np.array([10.0, 5.0, 0.0]), np.array([0.0, 0.1, 0.0])))
+    bad_arousal = np.zeros(rec["pupil_time_s"].size)
+    bad_arousal[50] = np.nan
+    with pytest.raises(ValueError, match="finite"):
+        pupil_from_state(rec["state"], rec["hardware"], np.random.default_rng(1),
+                         arousal_drive=bad_arousal)

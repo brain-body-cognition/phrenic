@@ -1,6 +1,6 @@
 # Pupil Diameter Sensor
 
-`phrenic` includes a pure-Python two-muscle iris sensor adapter (`pupil.py`) that renders clean and observed pupil diameter (in mm) on an eye tracker's clock from the same underlying lungs, ~0.10 Hz vasomotor waves, slow tidal-depth drift, and realised sigh/cue windows as every other sensor in the package, with optional Watson–Yellott (2012) luminance and age scaling plus time-varying pupillary light reflexes (PLR) for movie and reading tasks.
+`phrenic` includes a pure-Python two-timescale autonomic pupil adapter (`pupil.py`) that renders clean and observed pupil diameter (in mm) on an eye tracker's clock from the same underlying lungs, ~0.10 Hz vasomotor waves, slow tidal-depth drift, and realised sigh/cue windows as every other sensor in the package, with optional Watson–Yellott (2012) luminance and age scaling plus time-varying pupillary light reflexes (PLR) for movie and reading tasks.
 
 This gives you coupled respiratory, autonomic, and eye-tracking traces with exact ground truth (`pupil_true_mm`) alongside realistic blink dropouts and post-blink rebound (`pupil_diameter_mm`, `pupil_blink_mask`), with zero external eye-tracking dependencies.
 
@@ -58,6 +58,7 @@ alt_hw = Hardware(
 alt_pupil = pupil_from_state(
     sim["state"], alt_hw, np.random.default_rng(2),
     luminance_cd_m2=(movie_time_s, movie_lum_cd_m2),
+    luminance_mode="step",  # frame-held scene cuts (or "linear" for continuous traces)
     arousal_drive=(movie_time_s, movie_arousal_frac),
 )
 ```
@@ -81,21 +82,21 @@ All eye-tracker and pupil coupling settings live on `Hardware` so biological par
 | Parameter | Default | Allowed range | Role |
 | :--- | :--- | :--- | :--- |
 | `pupil_fs_hz` | `50.0` | Finite, `> 0` | Eye-tracker sampling rate in Hz |
-| `pupil_baseline_mm` | `4.06` | Finite, `> 0` | Tonic baseline pupil diameter in mm |
+| `pupil_baseline_mm` | `4.06` | `[1.8, 8.5]` | Tonic baseline pupil diameter in mm |
 | `pupil_resp_frac` | `0.0045` | Finite, `>= 0` | Fractional first-harmonic respiratory modulation amplitude for a typical resting breath (0.45% of baseline) |
 | `pupil_hippus_frac` | `0.015` | Finite, `>= 0` | Fractional ~0.10 Hz vasomotor hippus coupling driven by `state.mayer` |
 | `pupil_drift_frac` | `0.04` | Finite, `>= 0` | Fractional slow tonic drift coupling driven by `state.depth_drift` (or a 0.025 Hz sinusoid in analytic runs) |
 | `pupil_sigh_frac` | `0.0` | Finite, `>= 0` | Optional extra fractional dilation pulse triggered 0.15 s after realised sigh onsets (peaking at 1.25 s); off by default |
 | `pupil_blink_rate_per_min` | `15.0` | Finite, `>= 0` | Homogeneous Poisson blink rate per minute (`0.0` yields blink-free observed output equal to `pupil_true_mm`) |
-| `pupil_para_peak_s` | `0.50` | Finite, `> 0` | Peak latency (s) of the fast parasympathetic sphincter gamma kernel |
-| `pupil_para_order` | `4.0` | Finite, `> 0` | Shape order of the fast parasympathetic sphincter gamma kernel |
-| `pupil_symp_peak_s` | `1.1` | Finite, `> 0` | Peak latency (s) of the slow sympathetic dilator gamma kernel (Hoeks & Levelt, 1993) |
-| `pupil_symp_order` | `10.1` | Finite, `> 0` | Shape order of the slow sympathetic dilator gamma kernel |
+| `pupil_para_peak_s` | `0.50` | Finite, `> 0` | Peak latency (s) of the fast parasympathetic gamma kernel |
+| `pupil_para_order` | `4.0` | Finite, `> 0` | Shape order of the fast parasympathetic gamma kernel |
+| `pupil_symp_peak_s` | `1.1` | Finite, `> 0` | Peak latency (s) of the slow sympathetic/arousal gamma kernel (Hoeks & Levelt, 1993 shape) |
+| `pupil_symp_order` | `10.1` | Finite, `> 0` | Shape order of the slow sympathetic/arousal gamma kernel |
 | `pupil_resp_drive` | `"volume"` | `"volume"`, `"pmus"`, `"flow"`, `"volume_flow"` | Respiratory input driving the iris (`"volume"` matches cardiac RSA expansion; `"pmus"` uses inspiratory motor pressure) |
 | `pupil_symp_resp_share` | `0.0` | `[0, 1]` | Fraction of respiratory drive routed through the slow sympathetic dilator (`0.0` = fast parasympathetic sphincter; `1.0` = slow sympathetic dilator) |
 | `pupil_luminance_cd_m2` | `None` | `None` or finite `>= 0` | Optional scalar ambient luminance (cd/m²) for Watson & Yellott (2012) baseline diameter |
 | `pupil_field_area_deg2` | `1000.0` | Finite, `> 0` | Illuminated visual field area (deg²) for Watson & Yellott (2012) |
-| `pupil_age_years` | `None` | `None` or `[5, 100]` | Optional participant age (years) for Watson & Yellott (2012) senile miosis and dark-adapted diameter ceiling |
+| `pupil_age_years` | `None` | `None` or `[5, 100]` | Optional participant age (years) for Watson & Yellott (2012) senile miosis (adult slope applied from 20 y upward; extrapolated above 83 y) |
 | `pupil_binocular` | `True` | `bool` | Binocular (`e = 1.0`) vs monocular (`e = 0.1`) viewing for Watson & Yellott (2012) |
 | `pupil_cue_frac` | `0.0` | Finite, `>= 0` | Optional task-evoked sympathetic dilation pulse triggered 0.15 s after `Protocol.cue_times_s` |
 
@@ -118,12 +119,12 @@ Every key below is returned in the Python dictionary and written to `pupil.csv` 
 
 ### Forward mechanism
 
-The adapter separates the iris into a **fast parasympathetic sphincter** pathway and a **slow sympathetic dilator** pathway bounded smoothly inside physical muscle limits (`[2.0, D_max(age)]` mm; Usui & Hirata, 1995; Fan & Yao, 2011; Steinhauer et al., 2004; Marumo & Nakano, 2021):
+The adapter uses a **two-timescale autonomic pupil model** with an independent asymmetric pupillary light reflex (PLR) and smooth anatomical excursion bounds (it adds filtered diameter changes rather than simulating antagonistic iris muscle force balance; see Usui & Hirata, 1995 and Fan & Yao, 2011 for full mechanical plants):
 
-1. **Steady-state baseline and pupillary light reflex (PLR):** Defaults to `pupil_baseline_mm = 4.06` mm when luminance and age are omitted. When `pupil_luminance_cd_m2` or `pupil_age_years` is set, equilibrium diameter follows the unified Watson & Yellott (2012) formula (`watson_yellott_diameter_mm()`). When a time-varying `luminance_cd_m2` trace is passed to `pupil_from_state()`, the equilibrium target passes through an asymmetric PLR filter (0.20 s retinal conduction delay, 0.22 s constriction time constant, 0.65 s redilation time constant; Loewenfeld, 1993).
-2. **Fast parasympathetic respiratory wave:** Normalised lung expansion `(2 * (volume - v_floor) / vt_l - 1) / 0.91` (matching cardiac RSA phase in `sensors.py`, or optional `"pmus"`, `"flow"`, or legacy `"volume_flow"` drives) routes by default (`pupil_symp_resp_share = 0.0`) through a unit-area gamma sphincter kernel peaking at `pupil_para_peak_s = 0.50` s (`order = 4.0`). Because the transfer latency is fixed in seconds (~0.50 to 0.58 s behind peak expansion), faster breathing automatically rotates peak cycle phase forward while keeping time-domain lag near constant. Setting `pupil_symp_resp_share = 1.0` routes respiration through the slow sympathetic dilator (~1.1 s lag) for direct model comparison.
-3. **Slow sympathetic autonomic and task fluctuations:** Vasomotor ~0.10 Hz hippus (`pupil_hippus_frac * state.mayer`), slow tonic arousal drift (`pupil_drift_frac` times 0.035 Hz low-passed `state.depth_drift`, or a 0.025 Hz sinusoid in analytic runs), optional continuous `arousal_drive`, optional sigh pulses (`pupil_sigh_frac`), and optional cue-evoked responses (`pupil_cue_frac` on `Protocol.cue_times_s`) pass through the Hoeks–Levelt sympathetic dilator kernel (`pupil_symp_peak_s = 1.1` s, `order = 10.1`).
-4. **Mechanical iris saturation and blinks:** Combined autonomic changes pass through a smooth `delta / (1 + (delta / h)^4)^0.25` limiter against `[2.0, D_max(age)]` mm, keeping quiet-rest perturbations linear while preventing unphysical excursion under bright scenes, large sighs, or senile miosis. Homogeneous Poisson blink onsets mask `pupil_diameter_mm` to `NaN` for `clip(N(0.15, 0.03), 0.08, 0.24)` s and add post-blink rebound (+0.9% at 0.75 s, -1.0% at 1.25 s). When `"pupil"` and `"eeg"` render together, both share one blink onset stream.
+1. **Steady-state baseline and asymmetric PLR:** Defaults to `pupil_baseline_mm = 4.06` mm when luminance and age are omitted. When `pupil_luminance_cd_m2` or `pupil_age_years` is set, equilibrium diameter follows the unified Watson & Yellott (2012) formula (`watson_yellott_diameter_mm()`, applying the adult age slope from 20 y upward and extrapolating above 83 y). When a time-varying `luminance_cd_m2` trace is passed to `pupil_from_state()`, the equilibrium target passes through an asymmetric PLR filter (0.20 s retinal conduction delay, 0.22 s sphincter-recruitment constriction vs. 0.65 s dark redilation; Loewenfeld, 1993). Use `luminance_mode="step"` for frame-held movie scene cuts so transitions do not ramp ahead of cut timestamps.
+2. **Fast parasympathetic respiratory pathway:** Normalised lung expansion `(2 * (volume - v_floor) / vt_l - 1) / 0.91` (matching cardiac RSA phase in `sensors.py`) routes by default (`pupil_symp_resp_share = 0.0`) through a unit-area gamma kernel peaking at `pupil_para_peak_s = 0.50` s (`order = 4.0`; consistent with fast parasympathetic dilation timing in Marumo & Nakano, 2021). Because the transfer latency is fixed in seconds (~0.50 to 0.58 s behind peak expansion), faster breathing automatically rotates peak cycle phase forward while keeping time-domain lag near constant. Optional timing-comparator drives (`"pmus"`, `"flow"`) use whole-record quantile scaling, so use fixed physical scaling for cross-condition amplitude contrasts. To reproduce the legacy pre-0.6 single-kernel model, set both `pupil_resp_drive="volume_flow"` and `pupil_symp_resp_share=1.0`.
+3. **Slow sympathetic/arousal pathway:** Shared ~0.10 Hz vasomotor fluctuations (`pupil_hippus_frac * state.mayer`, used as a convenient hippus proxy), slow tonic arousal drift (`pupil_drift_frac` times 0.035 Hz low-passed `state.depth_drift`, or a 0.025 Hz sinusoid in analytic runs), optional continuous `arousal_drive`, optional sigh pulses (`pupil_sigh_frac`), and optional cue-evoked responses (`pupil_cue_frac` on `Protocol.cue_times_s`) pass through a slow gamma kernel (`pupil_symp_peak_s = 1.1` s, `order = 10.1`, Hoeks & Levelt, 1993 shape).
+4. **Anatomical excursion bounds and shared blinks:** Equilibrium diameter is kept separate from the anatomical ceiling `min(8.5, D_dark(age) + 0.55)` mm so dark-room arousal dilation retains realistic headroom while all outputs remain strictly inside `[1.8, D_max(age)]` mm via `delta / (1 + (delta / h)^4)^0.25`. Homogeneous Poisson blink onsets mask `pupil_diameter_mm` to `NaN` for `clip(N(0.15, 0.03), 0.08, 0.24)` s and add a fixed post-blink rebound (+0.9% at 0.75 s, -1.0% at 1.25 s; lid closure does not alter simulated retinal luminance). When `"pupil"` and `"eeg"` render together via `simulate()`, the shared blink onsets are stored on `sim["state"].blink_onsets_s` so subsequent `pupil_from_state()` replays preserve exact alignment with EOG.
 
 ### Empirical calibration
 
@@ -146,10 +147,11 @@ Keep three practical limits in mind when using simulated pupil traces:
 
 ## References
 
+- Fan, X., & Yao, G. (2011). Modeling transient pupillary light reflex induced by a short light flash. *IEEE Transactions on Biomedical Engineering*, 58(1), 36–42. https://doi.org/10.1109/TBME.2010.2080678
 - Hoeks, B., & Levelt, W. J. M. (1993). Pupillary dilation as a measure of attention: a quantitative system analysis. *Behavior Research Methods, Instruments, & Computers*, 25(1), 16–26. https://doi.org/10.3758/BF03204445
-- Schaefer, M., Mathôt, S., Lundqvist, M., Lundström, J. N., & Arshamian, A. (2025). The pupillary respiratory-phase response: pupil size is smallest around inhalation onset and largest during exhalation. *The Journal of Physiology*, 603(6), 1607–1625. https://doi.org/10.1113/JP287205
 - Loewenfeld, I. E. (1993). *The Pupil: Anatomy, Physiology, and Clinical Applications*. Iowa State University Press.
-- Marumo, Y., & Nakano, T. (2021). Pharmacological dissociation of parasympathetic and sympathetic contributions to human pupil dilation. *Journal of Neurophysiology*, 126(5), 1656–1663. https://doi.org/10.1152/jn.00401.2021
+- Marumo, C., & Nakano, T. (2021). Early phase of pupil dilation is mediated by the peripheral parasympathetic pathway. *Journal of Neurophysiology*, 126(6), 2130–2137. https://doi.org/10.1152/jn.00401.2021
+- Schaefer, M., Mathôt, S., Lundqvist, M., Lundström, J. N., & Arshamian, A. (2025). The pupillary respiratory-phase response: pupil size is smallest around inhalation onset and largest during exhalation. *The Journal of Physiology*, 603(6), 1607–1625. https://doi.org/10.1113/JP287205
 - Steinhauer, S. R., Siegle, G. J., Condray, R., & Pless, M. (2004). Sympathetic and parasympathetic innervation of pupillary dilation during sustained processing. *International Journal of Psychophysiology*, 52(1), 77–86. https://doi.org/10.1016/j.ijpsycho.2003.12.005
-- Usui, S., & Hirata, Y. (1995). Nonlinear dynamical modeling of the pupil light reflex: homeomorphic model of the iris muscle plant. *Biological Cybernetics*, 73(4), 329–340.
+- Usui, S., & Hirata, Y. (1995). Estimation of autonomic nervous activity using the inverse dynamic model of the pupil muscle plant. *Annals of Biomedical Engineering*, 23(4), 375–387. https://doi.org/10.1007/BF02584438
 - Watson, A. B., & Yellott, J. I. (2012). A unified formula for light-adapted pupil size. *Journal of Vision*, 12(10), 12. https://doi.org/10.1167/12.10.12

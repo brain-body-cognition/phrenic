@@ -314,7 +314,7 @@ _BUILTIN_SENSORS: tuple[tuple[str, SensorAdapter, SensorSpec], ...] = (
         name="pupil", domain="eye_autonomic_and_eeg", default_in_simulate=True,
         evidence_tier="summary_calibrated",
         calibration_setting="Direct-belt eye tracking (Synchrony n=27, BBBD n=34) and Tobii ds007537 (n=29 baseline)",
-        known_limits="Two-muscle iris plant (fast parasympathetic sphincter + slow sympathetic dilator) with optional Watson-Yellott luminance/age scaling and PLR; omits realistic 1/f wander and saccadic foreshortening",
+        known_limits="Calibrated on resting respiratory harmonic and baseline; two-timescale autonomic filter, Watson-Yellott scaling, and asymmetric PLR are literature-parameterised; omits realistic 1/f wander and gaze foreshortening",
     )),
     ("bp", bp_from_state, SensorSpec(
         name="bp", domain="cardiovascular", default_in_simulate=False,
@@ -418,6 +418,8 @@ def render_sensors(
         if need_shared_blinks and not shared_blinks_drawn and name in ("pupil", "eeg"):
             onsets = _blink_onsets(state.protocol.duration_s, hw.pupil_blink_rate_per_min, rng)
             render_state = _with_shared_blinks(state, onsets)
+            if isinstance(state, PhysiologicalState):
+                state.blink_onsets_s = onsets
             shared_blinks_drawn = True
         out.update(reg[name](render_state if name in ("pupil", "eeg") else state, hw, rng))
     return out
