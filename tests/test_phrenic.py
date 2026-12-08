@@ -1026,3 +1026,15 @@ def test_to_arviz_optional_export_and_missing_dependency(monkeypatch):
     assert float(captured["observed_data"]["pace"]) == pytest.approx(15.0)
     assert idata.posterior.attrs["inference_library"] == "phrenic"
     assert idata.posterior.attrs["sampling_type"] == "iid_sbi_draws"
+
+    # Also verify ArviZ 1.x signature: from_dict(data, *, coords=None, dims=None).
+    captured_v1 = {}
+
+    def _from_dict_v1(data, *, coords=None, dims=None):
+        captured_v1["data"] = data
+        return types.SimpleNamespace(posterior=types.SimpleNamespace(attrs={}))
+
+    fake_az.from_dict = _from_dict_v1
+    idata_v1 = post.to_arviz({"pace": 15.0}, n_draws=32, include_prior=True, seed=3)
+    assert captured_v1["data"]["posterior"]["rate_bpm"].shape == (1, 32)
+    assert idata_v1.posterior.attrs["sampling_type"] == "iid_sbi_draws"

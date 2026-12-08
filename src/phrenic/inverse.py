@@ -10,6 +10,7 @@ projects cleanly onto whatever subset of sensors is observed, and exports raw
 from __future__ import annotations
 
 import importlib
+import inspect
 import math
 from collections.abc import Iterable, Mapping
 
@@ -398,20 +399,25 @@ def to_arviz(
         raise ImportError("Install arviz (`pip install arviz`) to export ArviZ InferenceData.") from exc
     if not posterior_draws:
         raise ValueError("posterior_draws must contain at least one parameter")
-    kwargs: dict[str, object] = {
+    groups: dict[str, object] = {
         "posterior": {k: _as_chain_draw(v) for k, v in posterior_draws.items()},
     }
     if prior_draws:
-        kwargs["prior"] = {k: _as_chain_draw(v) for k, v in prior_draws.items()}
+        groups["prior"] = {k: _as_chain_draw(v) for k, v in prior_draws.items()}
     if observed_data:
-        kwargs["observed_data"] = {k: np.asarray(v) for k, v in observed_data.items()}
+        groups["observed_data"] = {k: np.asarray(v) for k, v in observed_data.items()}
     if posterior_predictive:
-        kwargs["posterior_predictive"] = {k: _as_chain_draw(v) for k, v in posterior_predictive.items()}
+        groups["posterior_predictive"] = {k: _as_chain_draw(v) for k, v in posterior_predictive.items()}
+    meta_kwargs: dict[str, object] = {}
     if coords is not None:
-        kwargs["coords"] = coords
+        meta_kwargs["coords"] = coords
     if dims is not None:
-        kwargs["dims"] = dims
-    idata = az.from_dict(**kwargs)
+        meta_kwargs["dims"] = dims
+    params = inspect.signature(az.from_dict).parameters
+    if "data" in params:
+        idata = az.from_dict(groups, **meta_kwargs)
+    else:
+        idata = az.from_dict(**groups, **meta_kwargs)
     if hasattr(idata, "posterior") and hasattr(idata.posterior, "attrs"):
         idata.posterior.attrs.setdefault("inference_library", "phrenic")
         idata.posterior.attrs.setdefault("sampling_type", "iid_sbi_draws")
