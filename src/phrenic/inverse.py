@@ -9,6 +9,7 @@ projects cleanly onto whatever subset of sensors is observed, and exports raw
 
 from __future__ import annotations
 
+import importlib
 import math
 from collections.abc import Iterable, Mapping
 
@@ -321,3 +322,97 @@ class SimulationPosterior:
         T = np.column_stack([self._y_raw[k] for k in t_keys])
         ok = np.isfinite(X).all(axis=1) & np.isfinite(T).all(axis=1)
         return X[ok], T[ok], f_keys, t_keys
+
+    def to_arviz(
+        self,
+        obs: Mapping[str, float],
+        *,
+        targets: Iterable[str] | None = None,
+        feature_keys: Iterable[str] | None = None,
+        n_draws: int = 1000,
+        include_prior: bool = True,
+        seed: int = 0,
+    ):
+        """Export resampled i.i.d. posterior draws for one recording to an ArviZ InferenceData.
+
+        Requires the optional ``arviz`` package. Draws are independent simulation-based
+        inference (SBI) samples on one chain, not MCMC chains; use ArviZ for posterior
+        summaries, HDIs, pair/corner plots, rank plots, and posterior predictive checks
+        rather than MCMC convergence diagnostics (R-hat / ESS).
+        """
+        if n_draws < 1:
+            raise ValueError("n_draws must be positive")
+        t_list = self._target_names if targets is None else tuple(targets)
+        rng = np.random.default_rng(seed)
+        post_draws: dict[str, np.ndarray] = {}
+        prior_draws: dict[str, np.ndarray] = {}
+        for target in t_list:
+            _, draws, weights = self.predict_one(
+                obs, target, feature_keys=feature_keys, return_draws=True
+            )
+            post_draws[target] = rng.choice(draws, size=n_draws, replace=True, p=weights)
+            if include_prior:
+                raw_prior = self._y_raw[target]
+                raw_prior = raw_prior[np.isfinite(raw_prior)]
+                prior_draws[target] = rng.choice(raw_prior, size=n_draws, replace=True)
+        cand = tuple(self._feature_names if feature_keys is None else feature_keys)
+        observed = {
+            k: np.asarray(float(obs[k]))
+            for k in cand
+            if k in self._x and np.isfinite(obs.get(k, np.nan))
+        }
+        return to_arviz(
+            post_draws,
+            prior_draws=prior_draws if include_prior else None,
+            observed_data=observed or None,
+        )
+
+
+def _as_chain_draw(arr: np.ndarray) -> np.ndarray:
+    """Promote 1D (draw,) arrays to ArviZ (1, draw) single-chain shape."""
+    a = np.asarray(arr, dtype=float)
+    if a.ndim == 0:
+        return a.reshape(1, 1)
+    return a[None, :] if a.ndim == 1 else a
+
+
+def to_arviz(
+    posterior_draws: Mapping[str, np.ndarray],
+    *,
+    prior_draws: Mapping[str, np.ndarray] | None = None,
+    observed_data: Mapping[str, np.ndarray | float] | None = None,
+    posterior_predictive: Mapping[str, np.ndarray] | None = None,
+    coords: Mapping[str, Iterable] | None = None,
+    dims: Mapping[str, Iterable[str]] | None = None,
+):
+    """Convert phrenic SBI posterior draws into an optional ArviZ ``InferenceData`` object.
+
+    1D arrays ``(draw,)`` are promoted to ``(1, draw)`` (one chain of i.i.d. SBI draws);
+    arrays of shape ``(chain, draw, ...)`` are passed through directly. Use ArviZ for
+    HDI summaries, pair plots, rank/ECDF calibration, and posterior predictive checks
+    rather than MCMC R-hat/ESS diagnostics.
+    """
+    try:
+        az = importlib.import_module("arviz")
+    except ImportError as exc:
+        raise ImportError("Install arviz (`pip install arviz`) to export ArviZ InferenceData.") from exc
+    if not posterior_draws:
+        raise ValueError("posterior_draws must contain at least one parameter")
+    kwargs: dict[str, object] = {
+        "posterior": {k: _as_chain_draw(v) for k, v in posterior_draws.items()},
+    }
+    if prior_draws:
+        kwargs["prior"] = {k: _as_chain_draw(v) for k, v in prior_draws.items()}
+    if observed_data:
+        kwargs["observed_data"] = {k: np.asarray(v) for k, v in observed_data.items()}
+    if posterior_predictive:
+        kwargs["posterior_predictive"] = {k: _as_chain_draw(v) for k, v in posterior_predictive.items()}
+    if coords is not None:
+        kwargs["coords"] = coords
+    if dims is not None:
+        kwargs["dims"] = dims
+    idata = az.from_dict(**kwargs)
+    if hasattr(idata, "posterior") and hasattr(idata.posterior, "attrs"):
+        idata.posterior.attrs.setdefault("inference_library", "phrenic")
+        idata.posterior.attrs.setdefault("sampling_type", "iid_sbi_draws")
+    return idata

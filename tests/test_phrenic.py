@@ -979,3 +979,50 @@ def test_broadband_sensor_rendering_clipping_and_mri_clocks():
     assert np.ptp(degraded["rip_abdomen_volume"][600:720]) == np.ptp(degraded["ac_belt"][600:720]) == 0
     np.testing.assert_array_equal(degraded["lung_volume_l"], clean["lung_volume_l"])
     np.testing.assert_allclose(degraded["rip_volume"], degraded["rip_abdomen_volume"] + degraded["rip_chest_volume"])
+
+
+def test_to_arviz_optional_export_and_missing_dependency(monkeypatch):
+    import builtins
+    import sys
+    import types
+
+    from phrenic import SimulationPosterior, to_arviz
+
+    rng = np.random.default_rng(11)
+    n = 60
+    rate = rng.uniform(10.0, 20.0, n)
+    vt = rng.uniform(0.35, 0.70, n)
+    feats = pd.DataFrame({"pace": rate + rng.normal(0, 0.4, n)})
+    targs = pd.DataFrame({"rate_bpm": rate, "vt_l": vt})
+    post = SimulationPosterior(n_neighbors=20).fit(feats, targs)
+
+    # Clear ImportError when arviz is unavailable.
+    real_import = builtins.__import__
+    monkeypatch.delitem(sys.modules, "arviz", raising=False)
+
+    def _block_arviz(name, *args, **kwargs):
+        if name == "arviz":
+            raise ImportError("No module named 'arviz'")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", _block_arviz)
+    with pytest.raises(ImportError, match="Install arviz"):
+        to_arviz({"rate_bpm": rate})
+    monkeypatch.setattr(builtins, "__import__", real_import)
+
+    # Lightweight stub verifying exact ArviZ from_dict payload & single-chain shape.
+    captured = {}
+    fake_az = types.ModuleType("arviz")
+
+    def _from_dict(**kwargs):
+        captured.update(kwargs)
+        return types.SimpleNamespace(posterior=types.SimpleNamespace(attrs={}))
+
+    fake_az.from_dict = _from_dict
+    monkeypatch.setitem(sys.modules, "arviz", fake_az)
+    idata = post.to_arviz({"pace": 15.0}, n_draws=64, include_prior=True, seed=3)
+    assert captured["posterior"]["rate_bpm"].shape == (1, 64)
+    assert captured["prior"]["vt_l"].shape == (1, 64)
+    assert float(captured["observed_data"]["pace"]) == pytest.approx(15.0)
+    assert idata.posterior.attrs["inference_library"] == "phrenic"
+    assert idata.posterior.attrs["sampling_type"] == "iid_sbi_draws"

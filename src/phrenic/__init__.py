@@ -22,7 +22,7 @@ from .hypotheses import (
     score_clipped_breath,
     score_flat_belt,
 )
-from .inverse import SimulationPosterior
+from .inverse import SimulationPosterior, to_arviz
 from .landmarks import (
     LANDMARK_COLUMNS,
     LandmarkResult,
@@ -132,5 +132,6 @@ __all__ = [
     "spo2_from_state",
     "thermistor_from_flow",
     "thoracic_impedance_from_chest",
+    "to_arviz",
     "to_harp_event_tables",
 ]
