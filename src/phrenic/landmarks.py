@@ -237,22 +237,99 @@ def _velocity(y, fs, sensor, compensate_lag=False):
             q = gaussian_filter1d(q, max(0.5, 0.07 * fs), mode="nearest")
             q = q + alpha / (1 - alpha) * np.diff(q, prepend=q[0])
         return gaussian_filter1d(q, max(0.45, 0.025 * fs), mode="nearest"), q
-    clean = gaussian_filter1d(y, max(0.5, fs * (0.045 if sensor == "capnogram" else 0.09)), mode="nearest")
+    if sensor in {"rip", "belt", "ac_belt"}:
+        sigma_s = 0.18
+    elif sensor == "capnogram":
+        sigma_s = 0.045
+    else:
+        sigma_s = 0.09
+    clean = gaussian_filter1d(y, max(0.5, fs * sigma_s), mode="nearest")
     speed = np.gradient(clean) * fs if len(y) > 1 else np.zeros_like(y)
     return (-speed if sensor == "capnogram" else speed), clean
 
 
-def _states(v, fs, sensor):
+def _prune_belt_ripples(core, y, fs):
+    """Remove brief cardiogenic or motion ripples using sigh-resistant median excursion."""
+    groups = []
+    for a, b in _spans(core):
+        s = int(core[a])
+        if s not in (-1, 1):
+            continue
+        if groups and groups[-1][0] == s:
+            groups[-1][2] = b
+            groups[-1][3].append((a, b))
+        else:
+            groups.append([s, a, b, [(a, b)]])
+    if len(groups) < 3:
+        return
+    n = len(y)
+    raw_excs = np.array([abs(y[min(b - 1, n - 1)] - y[a]) for _, a, b, _ in groups], dtype=float)
+    if len(raw_excs) >= 4:
+        plausible = raw_excs[raw_excs >= np.quantile(raw_excs, 0.40)]
+        global_med = float(np.median(plausible)) if plausible.size else float(np.median(raw_excs))
+    else:
+        global_med = float(np.median(raw_excs))
+    if global_med <= 0.0:
+        return
+    centres = np.array([0.5 * (a + b) / fs for _, a, b, _ in groups], dtype=float)
+    big = raw_excs >= 0.30 * global_med
+    big_t, big_e = centres[big], raw_excs[big]
+
+    def local_scale(t_mid):
+        if not big_t.size:
+            return global_med
+        lo = int(np.searchsorted(big_t, t_mid - 25.0, side="left"))
+        hi = int(np.searchsorted(big_t, t_mid + 25.0, side="right"))
+        med = float(np.median(big_e[lo:hi])) if hi - lo >= 3 else global_med
+        return max(med, 0.35 * global_med)
+
+    # Cache local breath scale per initial group and recompute only when two groups merge.
+    for g in groups:
+        g.append(local_scale(0.5 * (g[1] + g[2]) / fs))
+
+    # Iteratively prune the weakest sub-threshold movement; O(N_lobes) in memory.
+    while len(groups) >= 2:
+        worst_idx = -1
+        worst_ratio = 1.0
+        for idx, (_, a, b, _, sc) in enumerate(groups):
+            exc = abs(float(y[min(b - 1, n - 1)] - y[a]))
+            dur_s = (b - a) / fs
+            # Brief (<0.75 s) reversals require stronger displacement so ~1 Hz cardiogenic
+            # pulses are rejected while quiet slow breaths and full-excursion fast breaths pass.
+            if dur_s < 0.75:
+                req = 0.11 + 0.24 * min(1.0, max(0.0, (0.75 - dur_s) / 0.40))
+            else:
+                req = 0.11
+            ratio = exc / max(req * sc, 1e-12)
+            if ratio < worst_ratio:
+                worst_ratio = ratio
+                worst_idx = idx
+        if worst_idx < 0:
+            break
+        _, _, _, segs, _ = groups.pop(worst_idx)
+        for a, b in segs:
+            core[a:b] = 0
+        if 0 < worst_idx < len(groups) and groups[worst_idx - 1][0] == groups[worst_idx][0]:
+            right = groups.pop(worst_idx)
+            groups[worst_idx - 1][2] = right[2]
+            groups[worst_idx - 1][3].extend(right[3])
+            groups[worst_idx - 1][4] = local_scale(0.5 * (groups[worst_idx - 1][1] + right[2]) / fs)
+
+
+def _states(v, fs, sensor, y=None):
     # Use local slope scale so that attenuation and posture changes do not
     # determine the threshold for the remainder of the night.
     ref = pd.Series(abs(v)).rolling(_window(fs, 20), center=True, min_periods=1).quantile(0.88).to_numpy()
     fraction = 0.025 if sensor in FLOW_SENSORS or sensor == "thermistor" else 0.095
     threshold = fraction * np.maximum(ref, np.quantile(abs(v), 0.9) * 0.15)
     core = np.where(v > threshold, 1, np.where(v < -threshold, -1, 0)).astype(np.int16)
+    min_lobe_s = 0.18 if sensor in {"rip", "belt", "ac_belt"} else 0.14
     for a, b in _spans(core):
-        if core[a] and b - a < 0.14 * fs:
+        if core[a] and b - a < min_lobe_s * fs:
             core[a:b] = 0
-    if sensor in FLOW_SENSORS or sensor in {"rip", "belt", "ac_belt"}:
+    if sensor in {"rip", "belt", "ac_belt"} and y is not None:
+        _prune_belt_ripples(core, y, fs)
+    elif sensor in FLOW_SENSORS:
         # Integral of flow measures volume; integral of belt speed measures
         # displacement. Brief reversals must accumulate a plausible excursion.
         breath_scale = np.quantile(abs(v), 0.98)
@@ -524,8 +601,8 @@ def infer_polarity(
         y = x[a:b]
         if len(y) < 4 * fs or not np.ptp(y):
             continue
-        v, _ = _velocity(y, fs, sensor)
-        st = _states(v, fs, sensor)
+        v, smooth = _velocity(y, fs, sensor)
+        st = _states(v, fs, sensor, y=smooth)
         lengths = {k: [] for k in (1, -1, 0, 2)}
         for i, j in _spans(st):
             if st[i] in lengths and i and j < len(st) and j - i < 5 * fs:
@@ -628,7 +705,7 @@ def extract_landmarks(
             continue
         raw = x[a:b] * (p.polarity or 1)
         v, y = _velocity(raw, fs, sensor, compensate_lag)
-        st = _states(v, fs, sensor)
+        st = _states(v, fs, sensor, y=y)
         if sensor == "capnogram":
             st = _capno_states(y, st, fs)
         clock = t[a:b]

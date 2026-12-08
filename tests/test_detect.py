@@ -12,10 +12,14 @@ from phrenic import (
     EVENT_COLUMNS,
     LANDMARK_COLUMNS,
     FusionResult,
+    Hardware,
+    Physiology,
+    Protocol,
     annotate_respiration,
     extract_landmarks,
     fuse_rip_straps,
     infer_polarity,
+    simulate,
     simulate_respiration,
     simulate_sensors_from_flow,
     to_harp_event_tables,
@@ -644,3 +648,33 @@ def test_rail_between_native_b0_samples_abstains():
     repaired, mask = _rescue_b0(belt, t, fs, rail, np.ones_like(rail), proxy[::10], 2)
     assert not mask.any()
     np.testing.assert_array_equal(repaired, belt)
+
+
+def test_belt_cardiogenic_ripples_do_not_split_breaths_while_fast_breathing_survives():
+    # Cardiogenic ~1.15 Hz ripple on a piezo/AC belt must not split ~4 s breaths or hide sighs/holds.
+    sim = simulate(
+        Physiology.from_preset("quiet_rest"),
+        Protocol(duration_s=120.0, sigh_times_s=(30.0,), hold_intervals_s=((70.0, 10.0),), hold_phase="trough"),
+        Hardware(sensors=("ac_belt", "rip")),
+        seed=1,
+    )
+    t = sim["time_s"]
+    amp = float(np.ptp(np.quantile(sim["ac_belt"], [0.05, 0.95])))
+    noisy = sim["ac_belt"] + 0.07 * amp * np.sin(2.0 * np.pi * 1.15 * t)
+    clean_ann = annotate_respiration(sim["ac_belt"], sim["fs"], sensor="ac_belt", polarity=1, run_id="clean")
+    ann = annotate_respiration(noisy, sim["fs"], sensor="ac_belt", polarity=1, run_id="cardio_ripple")
+    assert int((ann.breaths["duration_s"] < 1.5).sum()) == 0
+    assert abs(len(ann.breaths) - len(clean_ann.breaths)) <= 1
+    assert float(ann.breaths["duration_s"].median()) == pytest.approx(float(clean_ann.breaths["duration_s"].median()), abs=0.15)
+    event_types = set(ann.events["event_type"])
+    assert "sigh" in event_types and "pause_or_hold" in event_types
+    # Genuine fast breathing (42 bpm, ~1.43 s cycles) with real excursion must not be filtered out.
+    fast = simulate(
+        Physiology(rate_bpm=42.0, rate_sd_bpm=0.0, vt_cv=0.0),
+        Protocol(duration_s=60.0),
+        Hardware(sensors=("rip",)),
+        seed=3,
+    )
+    fast_land = extract_landmarks(fast["rip_volume"], fast["fs"], sensor="rip", polarity=1)
+    assert len(fast_land.breaths) >= 35
+    assert 40.0 <= 60.0 / float(fast_land.breaths["duration_s"].median()) <= 44.0
