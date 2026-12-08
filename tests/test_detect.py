@@ -1131,3 +1131,10 @@ def test_rsa_phase_lag_flags_ac_belt_lead_and_respects_boundaries(tmp_path):
         polarity=1,
     )
     assert not any("ac-coupled belt phase lead" in w.lower() for w in imp_res.warnings)
+
+    # Threshold sits at +200 ms so modest DC biological scatter (+180 ms) stays quiet.
+    from phrenic.landmarks import _rsa_ac_phase_warning
+
+    base_ev = {"rsa_plv": 0.80, "rsa_sd_bpm": 2.0, "rsa_resp_hz": 0.25, "rsa_alignment": 0.85, "rsa_implied_ac_hp_hz": 0.08}
+    assert _rsa_ac_phase_warning("belt", 1, {**base_ev, "rsa_phase_lag_s": 0.18}) is None
+    assert _rsa_ac_phase_warning("belt", 1, {**base_ev, "rsa_phase_lag_s": 0.25}) is not None

@@ -35,7 +35,7 @@
 **Development status:** `phrenic` is under active development and empirical validation varies by sensor. Ten core and cardiopulmonary adapters have direct spectral and breath-interval benchmarks across multi-cohort human datasets (including held-out participants and unseen recording sites), four additional adapters match cohort summary statistics, and the remaining adapters are mechanistic or illustrative models. Every sensor records its evidence tier, calibration setting, and main limits in `SENSOR_SPECS`, `sim["sensor_metadata"]`, and CLI `metadata.json`. Check [Sensors & Evidence Tiers](https://brain-body-cognition.github.io/phrenic/docs/sensors/) before relying on a particular channel for quantitative work.
 
 - **Simulate many sensors from one breathing body:** Generate paired airway, chest-wall, cardiac, neuroimaging, eye-tracking, autonomic, and electrophysiology signals on shared clocks, including real hardware faults such as clipped belts, loose straps, ectopic heartbeats, slow MRI sampling, short/long optical phase shifts, QRS bleed, and synchronised eye blinks.
-- **Extract breath landmarks and annotate respiratory events:** Detect within-breath timing, infer unknown belt polarity from cardiac respiratory sinus arrhythmia, annotate spontaneous sighs, tapering bursts, breath-holds, and sensor faults, and export HARP-compatible event tables via `phrenic detect` or `annotate_respiration()`.
+- **Extract breath landmarks, detect events, and generate visual QC reports:** Pass any mix of recorded channels to `detect_respiration()` (or run `phrenic detect --report`) to fuse dual belts, resolve unknown belt polarity and flag AC-belt phase lead from cardiac RSA, annotate sighs, bursts, holds, and faults, and write a self-contained HTML QC report plus HARP event tables.
 - **Predict missing sensors and infer hidden physiology:** Feed in one recorded sensor (a belt, airflow trace, capnogram, or ECG) to estimate what unrecorded sensors would look like with uncertainty bands, or run fast simulation batches to estimate underlying breathing parameters from imperfect waveforms.
 - **Explore and teach respiratory physics interactively:** Adjust breathing rate, airway resistance, lung stiffness, and posture live in the free browser simulator with 3D anatomy, cutaway views, and coupled waveforms.
 
@@ -51,7 +51,7 @@ Everything runs in pure NumPy and SciPy with no external binaries. A two-minute 
 | :--- | :--- | :--- |
 | **Explore or teach live in a browser** | [Interactive simulator](https://brain-body-cognition.github.io/phrenic/) | Vary breathing rate, airway resistance, lung stiffness, and posture with live 3D anatomy and waveforms |
 | **Generate coupled synthetic recordings** | `simulate()` / `phrenic simulate` | Produce paired sensor traces with known breath truth, optional hardware faults, and per-sensor evidence metadata |
-| **Detect breath landmarks and events** | `annotate_respiration()` / `phrenic detect` | Extract breath timing, resolve unknown belt polarity from ECG/PPG RSA, annotate sighs, bursts, holds, and faults, and optionally score ambiguous AC-belt segments with forward models |
+| **Detect breath landmarks, events, and QC** | `detect_respiration()` / `save_detection_report()` / `phrenic detect --report` | Fuse dual belts, resolve unknown belt polarity and flag AC-belt phase lead from ECG/PPG RSA, annotate sighs, bursts, holds, and faults, write a visual HTML QC report, and optionally score ambiguous AC-belt segments with forward models |
 | **Estimate unrecorded sensors from one trace** | `replay_sensor_array()` / `phrenic replay` | Anchor the breathing clock to a real belt, airflow, capnogram, or ECG trace and draw 5th to 95th percentile bands for missing sensors |
 | **Add perturbations, clinical profiles, or custom sensors** | `Protocol`, `Hardware.sample_stochastic()`, `clinical_deviant()`, `register_sensor()` | Insert sighs, breath holds, inhaled CO₂ blocks, task cues, opt-in baroreflex/vasoconstriction coupling, stochastic hardware nuisances, or custom sensor adapters |
 | **Infer latent breathing traits from waveforms** | `simulate_batch()` + `SimulationPosterior` / `to_arviz()` | Build simulation banks, check calibration on held-out runs, infer breathing parameters across missing channels, and export draws to ArviZ |
@@ -117,14 +117,14 @@ See [Sensors & Evidence Tiers](https://brain-body-cognition.github.io/phrenic/do
 
 ## Detect breath landmarks and respiratory events
 
-Run `phrenic detect` on real or simulated CSV, TSV, BIDS `_physio.tsv(.gz)`, or NPZ recordings to extract per-breath landmarks, resolve unknown belt polarity using simultaneous ECG or PPG, annotate sighs, tapering bursts, breath-holds, and faults, and export HARP-compatible event tables:
+Run `phrenic detect` on real or simulated CSV, TSV, BIDS `_physio.tsv(.gz)`, or NPZ recordings to extract per-breath landmarks, resolve unknown belt polarity and check for AC-belt phase lead from simultaneous ECG or PPG, annotate sighs, tapering bursts, breath-holds, and faults, and export HARP-compatible event tables alongside an optional visual HTML QC report:
 
 ```sh
 phrenic detect demo/sub-sim_task-rest_desc-acbelt_physio.tsv.gz \
-  --sensor ac_belt --ecg demo/ecg.npz --out demo-detect
+  --sensor ac_belt --ecg demo/ecg.npz --out demo-detect --report
 ```
 
-For dual-belt recordings (chest and abdomen straps), pass both straps through `fuse_rip_straps()` before calling `annotate_respiration()` so noisier straps are automatically down-weighted while both raw straps stay available for pause and effort checks. Pass `--tier2` on AC-belt runs (or call `refine_with_forward_model()` in Python) for opt-in forward-model checks on ambiguous clipped breaths, flat segments, and bursts. See [Landmarks & Event Detection](https://brain-body-cognition.github.io/phrenic/docs/detection/) for CLI usage, Python examples, and limits.
+In Python, `detect_respiration()` accepts whatever channels were recorded on independent clocks—dual chest/abdomen belts, airflow, capnogram, impedance, MRI B0, plus companion ECG, PPG, SpO₂, or motion—handles dual-strap fusion and opposed-strap guarding automatically, surfaces plain-English warnings and abstentions (including an awake AC-belt phase-lead warning when belt peaks lead strong cardiac RSA by >200 ms), and pairs with `save_detection_report(res, "qc.html")` for fast single-recording visual QC. Pass `--tier2` on AC-belt runs (or call `refine_with_forward_model()`) for opt-in AR(1)-whitened forward-model checks on ambiguous clipped breaths, flat holds, and bursts. See [Landmarks & Event Detection](https://brain-body-cognition.github.io/phrenic/docs/detection/) for full Python examples, CLI usage, and validation limits.
 
 ---
 

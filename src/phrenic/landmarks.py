@@ -945,7 +945,7 @@ def _collect_rsa_obs(
 
 
 def _rsa_ac_phase_warning(sensor: str, polarity: int | None, evidence: dict[str, float] | None) -> str | None:
-    """Flag likely AC-coupled belt phase lead (>150 ms) in awake spontaneous breathing."""
+    """Flag likely AC-coupled belt phase lead (>200 ms) in awake spontaneous breathing."""
     if sensor not in {"belt", "ac_belt", "rip"} or polarity not in (-1, 1) or not evidence:
         return None
     lag = evidence.get("rsa_phase_lag_s")
@@ -957,7 +957,7 @@ def _rsa_ac_phase_warning(sensor: str, polarity: int | None, evidence: dict[str,
         return None
     if plv < 0.45 or hr_sd < 0.50 or abs(cos_a) < 0.35:
         return None
-    if not (0.15 < lag < 0.35 / max(f_resp, 0.1)):
+    if not (0.20 < lag < 0.35 / max(f_resp, 0.1)):
         return None
     hp = evidence.get("rsa_implied_ac_hp_hz")
     hp_clause = f", implied 1-pole AC high-pass ~{hp:.2f} Hz at {f_resp:.2f} Hz" if hp and hp > 0 else ""
