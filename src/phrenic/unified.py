@@ -196,6 +196,58 @@ def _fold_cross_sensor_hdi(
     return b
 
 
+def _fold_dual_strap_hdi(
+    breaths: pd.DataFrame,
+    t_bounds: tuple[float, float],
+    ch_starts: np.ndarray,
+    ch_peaks: np.ndarray,
+    ab_starts: np.ndarray,
+    ab_peaks: np.ndarray,
+    lag_s: float,
+    scale: float,
+) -> pd.DataFrame:
+    """Fold a single phase-lag-adjusted inter-strap residual disagreement into timing intervals."""
+    if breaths.empty:
+        return breaths
+    b = breaths.copy()
+    ch_starts = np.sort(ch_starts[np.isfinite(ch_starts)])
+    ch_peaks = np.sort(ch_peaks[np.isfinite(ch_peaks)])
+    ab_starts = np.sort(ab_starts[np.isfinite(ab_starts)])
+    ab_peaks = np.sort(ab_peaks[np.isfinite(ab_peaks)])
+    for col, ref_c, ref_a in (("start_s", ch_starts, ab_starts), ("insp_end_s", ch_peaks, ab_peaks)):
+        if not len(ref_c) or not len(ref_a):
+            continue
+        vals = b[col].to_numpy(float)
+        los = b[f"{col}_hdi_lo"].to_numpy(float, copy=True)
+        his = b[f"{col}_hdi_hi"].to_numpy(float, copy=True)
+        durs = b["duration_s"].to_numpy(float)
+        for idx, (t_m, lo_m, hi_m, dur) in enumerate(zip(vals, los, his, durs)):
+            if not (np.isfinite(t_m) and np.isfinite(lo_m) and np.isfinite(hi_m)):
+                continue
+            pc = int(np.searchsorted(ref_c, t_m))
+            pa = int(np.searchsorted(ref_a, t_m))
+            cc = [float(ref_c[k]) for k in (pc - 1, pc) if 0 <= k < len(ref_c)]
+            ca = [float(ref_a[k]) for k in (pa - 1, pa) if 0 <= k < len(ref_a)]
+            if not cc or not ca:
+                continue
+            t_ch = min(cc, key=lambda v: abs(v - t_m))
+            t_ab = min(ca, key=lambda v: abs(v - t_m))
+            if abs(t_ch - t_m) > 1.0 or abs(t_ab - t_m) > 1.0:
+                continue
+            resid = 0.5 * abs((t_ch - t_ab) + lag_s)
+            if resid <= 1.0:
+                extra = scale * 0.80 * resid
+                lo_hw = min(max(t_m - lo_m, 0.0), 0.45 * dur)
+                hi_hw = min(max(hi_m - t_m, 0.0), 0.45 * dur)
+                new_lo_hw = min(float(np.hypot(lo_hw, extra)), 0.45 * dur)
+                new_hi_hw = min(float(np.hypot(hi_hw, extra)), 0.45 * dur)
+                los[idx] = max(t_bounds[0], t_m - new_lo_hw)
+                his[idx] = min(t_bounds[1], t_m + new_hi_hw)
+        b[f"{col}_hdi_lo"] = los
+        b[f"{col}_hdi_hi"] = his
+    return b
+
+
 def detect_respiration(
     channels: Mapping[str, tuple[np.ndarray, float] | tuple[np.ndarray, float, np.ndarray]],
     *,
@@ -473,6 +525,7 @@ def detect_respiration(
     secondary_keys: list[str] = []
     sec_starts_list: list[np.ndarray] = []
     sec_peaks_list: list[np.ndarray] = []
+    dual_strap_pair: tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, float] | None = None
     if fusion is not None and len(fusion.used_channels) == 2 and fusion.raw_straps is not None:
         secondary_keys.extend(["rip_chest", "rip_abdomen"])
         c_raw, a_raw = fusion.raw_straps
@@ -480,8 +533,15 @@ def detect_respiration(
         l_ch = extract_landmarks(c_raw, fusion.fs, sensor="rip", time_s=fusion.time_s, polarity=pol_use)
         l_ab = extract_landmarks(a_raw, fusion.fs, sensor="rip", time_s=fusion.time_s, polarity=pol_use)
         if not l_ch.breaths.empty and not l_ab.breaths.empty:
-            sec_starts_list.extend([l_ch.breaths["start_s"].to_numpy(float), l_ab.breaths["start_s"].to_numpy(float)])
-            sec_peaks_list.extend([l_ch.breaths["insp_end_s"].to_numpy(float), l_ab.breaths["insp_end_s"].to_numpy(float)])
+            aligned = any("aligned" in n.lower() for n in fusion.notes)
+            lag_s = float(fusion.phase_lag_s) if (aligned and fusion.phase_lag_s is not None) else 0.0
+            dual_strap_pair = (
+                l_ch.breaths["start_s"].to_numpy(float),
+                l_ch.breaths["insp_end_s"].to_numpy(float),
+                l_ab.breaths["start_s"].to_numpy(float),
+                l_ab.breaths["insp_end_s"].to_numpy(float),
+                lag_s,
+            )
     else:
         for k in _DIRECT_PRIORITY:
             if k in parsed and k != primary_key and channel_qc[k]["usable"]:
@@ -493,11 +553,16 @@ def detect_respiration(
                     sec_peaks_list.append(l_sec.breaths["insp_end_s"].to_numpy(float))
                 break
 
-    if sec_starts_list and not ann.breaths.empty:
+    if (dual_strap_pair is not None or sec_starts_list) and not ann.breaths.empty:
         from .landmarks import _HDI_SCALE
 
         hdi_scale = _HDI_SCALE.get(primary_sensor, 1.90)
         t_bounds = (float(primary_t[0]), float(primary_t[-1]))
+        if dual_strap_pair is not None:
+            ann.breaths = _fold_dual_strap_hdi(ann.breaths, t_bounds, *dual_strap_pair, hdi_scale)
+            ann.landmarks.breaths = _fold_dual_strap_hdi(
+                ann.landmarks.breaths, t_bounds, *dual_strap_pair, hdi_scale
+            )
         for s_st, s_pk in zip(sec_starts_list, sec_peaks_list):
             ann.breaths = _fold_cross_sensor_hdi(ann.breaths, t_bounds, s_st, s_pk, hdi_scale)
             ann.landmarks.breaths = _fold_cross_sensor_hdi(ann.landmarks.breaths, t_bounds, s_st, s_pk, hdi_scale)

@@ -62,6 +62,7 @@ from .replay import replay_sensor_array
 from .report import save_detection_report
 from .sensors import (
     apply_dc_rip_realism,
+    apply_stiction_backlash,
     bold_rrf_from_volume,
     capnogram_from_flow,
     meg_head_coils_from_volume,
@@ -100,6 +101,7 @@ __all__ = [
     "__version__",
     "annotate_respiration",
     "apply_dc_rip_realism",
+    "apply_stiction_backlash",
     "bold_rrf_from_volume",
     "bp_from_state",
     "calibrate_consensus_probability",

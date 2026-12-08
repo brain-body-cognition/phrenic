@@ -359,8 +359,10 @@ def extract_cardiac_respiration(
     best_key = max(candidates, key=lambda k: candidates[k][1])
     best_wave, best_snr, best_pc, _best_pk = candidates[best_key]
 
-    ref_wave = rsa_wave if rsa_sd_bpm >= 0.45 and snr_rsa >= 0.30 else best_wave
-    ref_known = rsa_sd_bpm >= 0.45 and snr_rsa >= 0.30
+    # Anchor fusion to the strongest modulation channel without flipping single-lead
+    # QRS/PPG amplitude against RSA (which can lead lung volume by >90 deg or invert
+    # under positive-pressure ventilation).
+    ref_wave = best_wave
     fused = np.zeros_like(t_der)
     w_sum = 0.0
     for name, (wave, snr_k, _, _) in candidates.items():
@@ -369,7 +371,11 @@ def extract_cardiac_respiration(
             continue
         z = wave / sd
         r_ref = float(np.corrcoef(z, ref_wave / max(float(np.std(ref_wave)), 1e-12))[0, 1])
-        if name == best_key or abs(r_ref) >= 0.25:
+        if name == best_key:
+            w = snr_k**2
+            fused += w * z
+            w_sum += w
+        elif abs(r_ref) >= 0.35:
             sign = 1.0 if r_ref >= 0 else -1.0
             w = snr_k**2
             fused += w * sign * z
@@ -433,10 +439,13 @@ def extract_cardiac_respiration(
             rsa_sd_bpm=rsa_sd_bpm,
         )
 
-    pol = 1 if ref_known else "unknown"
-    land = extract_landmarks(fused, fs_der, sensor="belt", time_s=t_der, polarity=pol)
+    # Without a direct respiratory channel, single-lead cardiac modulation carries an
+    # unidentifiable phase offset relative to lung volume peaks.
+    land = extract_landmarks(fused, fs_der, sensor="belt", time_s=t_der, polarity="unknown")
     if not land.breaths.empty:
-        extra_hw = float(np.hypot(0.90 * med_rr, (1.0 - eff_snr) * 0.85))
+        med_period = 60.0 / rate_bpm
+        phase_hw = 0.25 * med_period
+        extra_hw = float(np.hypot(np.hypot(0.90 * med_rr, (1.0 - eff_snr) * 0.85), phase_hw))
         b = land.breaths.copy()
         for col in ("start_s", "insp_end_s"):
             old_hw = 0.5 * (b[f"{col}_hdi_hi"] - b[f"{col}_hdi_lo"])

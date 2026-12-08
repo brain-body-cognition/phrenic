@@ -35,8 +35,8 @@ def _spans(mask, t, fs):
     return [(a, b) for a, b in pairwise(edges) if mask[a]]
 
 
-def _band(values, fs, upper=0.7):
-    high = min(0.7, upper, 0.45 * fs)
+def _band(values, fs, upper=3.0):
+    high = min(upper, 0.45 * fs)
     if high <= 0.08 or len(values) < max(8, 6 * fs):
         return None
     sos = butter(2, (0.08, high), fs=fs, btype="bandpass", output="sos")
@@ -44,18 +44,19 @@ def _band(values, fs, upper=0.7):
 
 
 def _strap(x, t, fs):
+    upper = min(3.0, 0.45 * fs)
     respiratory = np.full(x.shape, np.nan)
     quality, lengths = [], []
     for a, b in _spans(np.isfinite(x), t, fs):
         v = x[a:b]
-        filtered = _band(v, fs)
+        filtered = _band(v, fs, upper=upper)
         if filtered is None or not np.ptp(np.quantile(v, [0.01, 0.99])):
             continue
         f, p = welch(v, fs=fs, nperseg=min(len(v), max(8, round(24 * fs))), detrend="linear")
         total = p.sum()
         if total <= 0:
             continue
-        fraction = p[(f >= 0.08) & (f <= 0.7)].sum() / total
+        fraction = p[(f >= 0.08) & (f <= upper)].sum() / total
         quality.append(fraction)
         lengths.append(len(v))
         respiratory[a:b] = filtered
@@ -66,15 +67,25 @@ def _strap(x, t, fs):
 
 
 def _strap_alignment(c, d, t, fs):
-    limit = round(0.8 * fs)
-    correlation = np.zeros(2 * limit + 1)
+    upper = min(3.0, 0.45 * fs)
+    valid_spans = [
+        (a, b)
+        for a, b in _spans(np.isfinite(c) & np.isfinite(d), t, fs)
+        if b - a >= max(8, round(6 * fs))
+    ]
+    max_span = max((b - a for a, b in valid_spans), default=0)
+    if max_span >= round(40 * fs):
+        n_welch = max(8, round(20 * fs))
+    elif max_span >= max(16, round(12 * fs)):
+        n_welch = max(8, min(max_span // 2, round(12 * fs)))
+    else:
+        n_welch = 0
+
     spectra = []
-    n = max(8, round(20 * fs))
     signed_num = 0.0
     signed_den = 0.0
-    for a, b in _spans(np.isfinite(c) & np.isfinite(d), t, fs):
-        if b - a < max(8, 6 * fs, limit + 1):
-            continue
+    f = None
+    for a, b in valid_spans:
         x, y = c[a:b], d[a:b]
         rms = np.std(x) * np.std(y)
         if rms <= 0:
@@ -82,22 +93,17 @@ def _strap_alignment(c, d, t, fs):
         xm, ym = x - x.mean(), y - y.mean()
         signed_num += float(np.dot(xm, ym))
         signed_den += float(len(x) * rms)
-        centre = len(x) - 1
-        ac = correlate(ym, xm, method="fft")
-        correlation += ac[centre - limit : centre + limit + 1] / rms
-        if len(x) >= 2 * n:
-            f, xx = welch(x, fs, nperseg=n)
-            _, yy = welch(y, fs, nperseg=n)
-            _, xy = csd(x, y, fs, nperseg=n)
+        if n_welch and len(x) >= 2 * n_welch:
+            f, xx = welch(x, fs, nperseg=n_welch)
+            _, yy = welch(y, fs, nperseg=n_welch)
+            _, xy = csd(x, y, fs, nperseg=n_welch)
             spectra.append(len(x) * np.stack([xx, yy, xy]))
-    signed_r = float(np.clip(signed_num / signed_den, -1.0, 1.0)) if signed_den > 0 else None
-    pos_peak = float(correlation.max()) if correlation.size else 0.0
-    neg_peak = float(correlation.min()) if correlation.size else 0.0
-    lag = (int(correlation.argmax()) - limit) / fs if pos_peak > 0 else None
+
     coherence = None
-    if spectra:
+    f_dom = None
+    if spectra and f is not None:
         xx, yy, xy = np.sum(spectra, axis=0)
-        band = (f >= 0.08) & (f <= 0.7)
+        band = (f >= 0.08) & (f <= upper)
         power = np.sqrt(np.maximum(0, (xx * yy).real))[band]
         if power.sum() > 0:
             coherence = float(
@@ -107,10 +113,34 @@ def _strap_alignment(c, d, t, fs):
                     1,
                 )
             )
+            total_band = (xx.real + yy.real)[band]
+            if total_band.sum() > 0:
+                f_dom = float(f[band][int(np.argmax(total_band))])
+
+    # Cap lag search to a quarter of the dominant period so fast breathing cannot alias half a cycle.
+    limit = round(0.8 * fs)
+    if f_dom is not None and f_dom > 0:
+        limit = min(limit, max(1, round(0.25 * fs / f_dom)))
+    correlation = np.zeros(2 * limit + 1)
+    for a, b in valid_spans:
+        if b - a < limit + 1:
+            continue
+        x, y = c[a:b], d[a:b]
+        rms = np.std(x) * np.std(y)
+        if rms <= 0:
+            continue
+        xm, ym = x - x.mean(), y - y.mean()
+        centre = len(x) - 1
+        ac = correlate(ym, xm, method="fft")
+        correlation += ac[centre - limit : centre + limit + 1] / rms
+    signed_r = float(np.clip(signed_num / signed_den, -1.0, 1.0)) if signed_den > 0 else None
+    pos_peak = float(correlation.max()) if correlation.size else 0.0
+    neg_peak = float(correlation.min()) if correlation.size else 0.0
+    lag = (int(correlation.argmax()) - limit) / fs if pos_peak > 0 else None
     return lag, coherence, signed_r, pos_peak, neg_peak
 
 
-def fuse_rip_straps(chest, abdomen, fs, *, time_s=None, weight=None, align_phase=True, calibrated=False):
+def fuse_rip_straps(chest, abdomen, fs, *, time_s=None, weight=None, align_phase=False, calibrated=False):
     """Estimate relative volume from two expansion-positive displacement signals.
 
     Positive lag denotes later abdominal motion. Alignment advances the later
@@ -129,7 +159,8 @@ def fuse_rip_straps(chest, abdomen, fs, *, time_s=None, weight=None, align_phase
 
     cb, cs, cq = _strap(c, t, fs)
     db, ds, dq = _strap(d, t, fs)
-    white_fraction = max(0, min(0.7, fs / 2) - 0.08) / (fs / 2)
+    upper = min(3.0, 0.45 * fs)
+    white_fraction = max(0.0, upper - 0.08) / (fs / 2)
     minimum_quality = max(0.15, white_fraction + 0.20 * (1 - white_fraction))
     live = [
         name
@@ -195,7 +226,7 @@ def fuse_rip_straps(chest, abdomen, fs, *, time_s=None, weight=None, align_phase
         c = (c - np.median(c[np.isfinite(c)])) / cs
         d = (d - np.median(d[np.isfinite(d)])) / ds
     notes = ["Common calibrated units" if calibrated else "Robust respiratory amplitude units"]
-    if align_phase and lag and (coh is None or coh >= 0.35):
+    if align_phase and lag and coh is not None and coh >= 0.50:
         later = (d if lag > 0 else c).copy()
         for a, b in _spans(np.isfinite(later), t, fs):
             later[a:b] = np.interp(t[a:b] + abs(lag), t[a:b], later[a:b], right=np.nan)
@@ -273,8 +304,8 @@ def _rescue_b0(x, t, fs, rail, usable, mri_b0, b0_fs, b0_start_s=None):
         z, p, times = x[a:b], aligned[a:b], t[a:b]
         # Interpolate rails only for estimating band agreement. The donor is
         # never trained on censored samples, and gaps break calibration spans.
-        zband = _band(np.interp(times, times[~mask], z[~mask]), fs, 0.45 * rate)
-        pband = _band(p, fs, 0.45 * rate)
+        zband = _band(np.interp(times, times[~mask], z[~mask]), fs, min(0.7, 0.45 * rate))
+        pband = _band(p, fs, min(0.7, 0.45 * rate))
         if zband is None or pband is None:
             continue
         overall = _agreement(zband, pband, ~mask, fs)

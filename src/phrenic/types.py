@@ -144,6 +144,7 @@ class Hardware:
     sensors: tuple[str, ...] | None = None
     ac_highpass_hz: float = 0.05
     belt_clip_quantile: float | None = None
+    rip_stiction_fraction: float = 0.0
     loose_intervals_s: tuple[tuple[float, float], ...] = ()
     motion_intervals_s: tuple[tuple[float, float], ...] = ()
     mri_tr_s: float = 1.5

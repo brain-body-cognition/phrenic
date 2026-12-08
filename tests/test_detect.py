@@ -970,3 +970,105 @@ def test_cli_plots_the_fused_rip_input(tmp_path, monkeypatch):
     assert main(["detect", str(source), "--sensor", "rip", "--fs", "25", "--column", "display",
                  "--rip-chest", "chest", "--rip-abdomen", "abd", "--report", "--out", str(tmp_path)]) == 0
     np.testing.assert_allclose(plotted[0], fuse_rip_straps(chest, abdomen, fs).signal, atol=1e-10)
+
+
+def test_fast_panting_short_clip_coherence_and_landmarks():
+    # 33 s dual-strap 110 bpm (~1.83 Hz) panting clip must yield finite coherence and full breath counts.
+    fs = 100.0
+    t = np.arange(int(33 * fs)) / fs
+    freq = 110.0 / 60.0
+    flow = np.sin(2.0 * np.pi * freq * t)
+    chest = -np.cos(2.0 * np.pi * freq * t) + 0.4 * np.sin(2.0 * np.pi * 0.07 * t)
+    abd = -np.cos(2.0 * np.pi * freq * (t - 0.03)) + 0.3 * np.cos(2.0 * np.pi * 0.06 * t)
+    fus = fuse_rip_straps(chest, abd, fs, time_s=t)
+    assert fus.coherence is not None and fus.coherence >= 0.70
+    assert fus.used_channels == ("chest", "abdomen")
+    af_b = extract_landmarks(flow, fs, sensor="airflow", time_s=t, polarity=1).breaths
+    rip_b = extract_landmarks(fus.signal, fs, sensor="rip", time_s=t, polarity=1).breaths
+    assert len(af_b) >= 54
+    assert len(rip_b) >= 50
+    assert 100.0 <= 60.0 / float(rip_b["duration_s"].median()) <= 120.0
+
+
+def test_low_fs_continuous_troughs_and_clipped_peak_midpoint():
+    # 10 Hz continuous belt turns should not be pushed +200 ms up the rising flank by false dwells.
+    fs = 10.0
+    t = np.arange(int(80 * fs)) / fs
+    y = -np.cos(2.0 * np.pi * t / 4.0)
+    land = extract_landmarks(y, fs, sensor="belt", time_s=t, polarity=1)
+    assert len(land.breaths) >= 16
+    expected = 4.0 * np.round(land.breaths["start_s"].to_numpy(float) / 4.0)
+    assert float(np.median(np.abs(land.breaths["start_s"].to_numpy(float) - expected))) < 0.08
+
+    # Clipped thoracic impedance peaks should centre at the plateau midpoint rather than the left edge.
+    fs_imp = 50.0
+    t_imp = np.arange(int(60 * fs_imp)) / fs_imp
+    imp = np.minimum(-np.cos(2.0 * np.pi * t_imp / 4.0), 0.70)
+    imp_land = extract_landmarks(imp, fs_imp, sensor="impedance", time_s=t_imp, polarity=1)
+    peaks = imp_land.breaths["insp_end_s"].to_numpy(float)
+    expected_pk = 4.0 * np.round((peaks - 2.0) / 4.0) + 2.0
+    assert abs(float(np.median(peaks - expected_pk))) < 0.06
+
+
+def test_voluntary_peak_holds_do_not_invert_auto_polarity():
+    # Repeated >2.5 s peak holds without cardiac RSA should abstain rather than flip polarity to -1.
+    sim = simulate_respiration(
+        duration_s=120.0,
+        fs=10.0,
+        hold_intervals_s=((20.0, 4.0), (55.0, 4.0), (90.0, 4.0)),
+        hold_phase="peak",
+        seed=7,
+    )
+    pol = infer_polarity(sim["rip_volume"], 10.0, sensor="belt", time_s=sim["time_s"])
+    assert pol.polarity != -1
+    assert pol.status == "unknown"
+
+
+def test_dual_strap_timing_interval_avoids_double_folding():
+    from phrenic import detect_respiration
+
+    fs = 50.0
+    t = np.arange(int(80 * fs)) / fs
+    chest = -np.cos(2.0 * np.pi * t / 4.0)
+    abd = -np.cos(2.0 * np.pi * (t - 0.15) / 4.0)
+    res = detect_respiration({"rip_chest": (chest, fs, t), "rip_abdomen": (abd, fs, t)}, polarity=1)
+    med_hw = float(np.median(0.5 * (res.breaths["start_s_hdi_hi"] - res.breaths["start_s_hdi_lo"])))
+    assert med_hw < 0.25
+
+
+def test_cardiac_timing_reports_unknown_polarity_and_phase_uncertainty():
+    from phrenic import extract_cardiac_respiration
+
+    sim = simulate_respiration(duration_s=120.0, fs=50.0, rate_bpm=14.0, seed=5)
+    ecg_fs = float(1.0 / np.median(np.diff(sim["ecg_time_s"])))
+    cr = extract_cardiac_respiration(sim["ecg"], ecg_fs, sensor="ecg", time_s=sim["ecg_time_s"], allow_timing=True)
+    assert cr.status == "timing_and_rate"
+    assert cr.landmarks.polarity.status == "unknown"
+    med_hw = float(np.median(0.5 * (cr.landmarks.breaths["start_s_hdi_hi"] - cr.landmarks.breaths["start_s_hdi_lo"])))
+    assert med_hw >= 0.8
+
+
+def test_stiction_backlash_operator_and_hardware_opt_in():
+    from phrenic import apply_stiction_backlash
+
+    t = np.arange(1000) / 50.0
+    x = np.sin(2.0 * np.pi * t / 4.0)
+    y = apply_stiction_backlash(x, 0.15)
+    assert float(np.mean(np.diff(y) == 0.0)) > 0.25
+    np.testing.assert_array_equal(apply_stiction_backlash(x, 0.0), x)
+
+    base = simulate(Physiology.from_preset("quiet_rest"), Protocol(duration_s=30.0), Hardware(sensors=("rip",)), seed=2)
+    same = simulate(
+        Physiology.from_preset("quiet_rest"),
+        Protocol(duration_s=30.0),
+        Hardware(sensors=("rip",), rip_stiction_fraction=0.0),
+        seed=2,
+    )
+    sticky = simulate(
+        Physiology.from_preset("quiet_rest"),
+        Protocol(duration_s=30.0),
+        Hardware(sensors=("rip",), rip_stiction_fraction=0.06),
+        seed=2,
+    )
+    np.testing.assert_array_equal(base["rip_volume"], same["rip_volume"])
+    assert float(np.mean(np.diff(sticky["rip_chest_volume"]) == 0.0)) > 0.20

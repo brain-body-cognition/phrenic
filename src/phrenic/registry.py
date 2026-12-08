@@ -87,6 +87,7 @@ def _adapter_rip(state: PhysiologicalState, hw: Hardware, rng: np.random.Generat
     rc_obs, ab_obs, rip_obs = apply_dc_rip_realism(
         state.rip_chest[:n], state.rip_abdomen[:n], state.time_s, state.fs, state.beats_s,
         v_total=state.volume[:n], vt_l=state.physiology.vt_l, noise_level=hw.noise_level, rng=rng,
+        stiction_fraction=hw.rip_stiction_fraction,
     )
     if hw.postural_drift_scale or hw.pink_noise_scale or hw.polarity_flip or hw.loose_intervals_s:
         rc_obs = _measurement_trace(rc_obs, state.fs, hw, rng)

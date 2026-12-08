@@ -35,6 +35,20 @@ def motion_artifact_wave(time: np.ndarray, windows: list[tuple[int, int]], fs: f
     return wave
 
 
+def apply_stiction_backlash(signal: np.ndarray, deadband: float) -> np.ndarray:
+    """Apply Coulomb mechanical stiction / spool backlash play operator with half-width deadband."""
+    x = np.asarray(signal, dtype=float)
+    if deadband <= 0.0 or x.size <= 1:
+        return x.copy()
+    y = np.empty_like(x)
+    y[0] = x[0]
+    for i in range(1, len(x)):
+        prev = y[i - 1]
+        lo, hi = x[i] - deadband, x[i] + deadband
+        y[i] = lo if prev < lo else min(prev, hi)
+    return y
+
+
 def apply_dc_rip_realism(
     v_rc: np.ndarray,
     v_ab: np.ndarray,
@@ -46,26 +60,35 @@ def apply_dc_rip_realism(
     vt_l: float,
     noise_level: float,
     rng: np.random.Generator,
+    stiction_fraction: float = 0.0,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Add gentle viscoelastic strap creep, ~3 mL cardiogenic ripple, and sensor noise to DC RIP.
+    """Add gentle viscoelastic strap creep, ~3 mL cardiogenic ripple, sensor noise, and optional stiction.
 
     Returns (rip_chest, rip_abdomen, rip_sum) conserving rip_chest + rip_abdomen == rip_sum.
-    Inactive when noise_level == 0 so exact unit-test invariants remain clean.
+    Inactive when noise_level == 0 and stiction_fraction == 0 so exact unit-test invariants remain clean.
     """
-    if noise_level <= 0.0:
+    if noise_level <= 0.0 and stiction_fraction <= 0.0:
         return v_rc, v_ab, (v_rc + v_ab if v_total is None else v_total)
-    a_creep = math.exp(-(1.0 / fs) / 4.0)
-    rc_slow = lfilter([1.0 - a_creep], [1.0, -a_creep], v_rc)
-    ab_slow = lfilter([1.0 - a_creep], [1.0, -a_creep], v_ab)
-    rc_out = v_rc - 0.035 * rc_slow + 0.015 * ab_slow
-    ab_out = v_ab - 0.035 * ab_slow - 0.015 * rc_slow
-    cardiac = np.zeros(len(time), dtype=float)
-    for beat in beats:
-        lo, hi = time.searchsorted([beat + 0.02, beat + 0.35])
-        t_b = time[lo:hi] - beat
-        cardiac[lo:hi] -= 0.003 * np.exp(-0.5 * ((t_b - 0.13) / 0.045) ** 2)
-    rc_out = rc_out + cardiac + (0.25 * noise_level * vt_l) * rng.standard_normal(len(time))
-    ab_out = ab_out + (0.25 * noise_level * vt_l) * rng.standard_normal(len(time))
+    if noise_level > 0.0:
+        a_creep = math.exp(-(1.0 / fs) / 4.0)
+        rc_slow = lfilter([1.0 - a_creep], [1.0, -a_creep], v_rc)
+        ab_slow = lfilter([1.0 - a_creep], [1.0, -a_creep], v_ab)
+        rc_out = v_rc - 0.035 * rc_slow + 0.015 * ab_slow
+        ab_out = v_ab - 0.035 * ab_slow - 0.015 * rc_slow
+        cardiac = np.zeros(len(time), dtype=float)
+        for beat in beats:
+            lo, hi = time.searchsorted([beat + 0.02, beat + 0.35])
+            t_b = time[lo:hi] - beat
+            cardiac[lo:hi] -= 0.003 * np.exp(-0.5 * ((t_b - 0.13) / 0.045) ** 2)
+        rc_out = rc_out + cardiac + (0.25 * noise_level * vt_l) * rng.standard_normal(len(time))
+        ab_out = ab_out + (0.25 * noise_level * vt_l) * rng.standard_normal(len(time))
+    else:
+        rc_out = v_rc.copy()
+        ab_out = v_ab.copy()
+    if stiction_fraction > 0.0:
+        deadband = stiction_fraction * vt_l
+        rc_out = apply_stiction_backlash(rc_out, deadband)
+        ab_out = apply_stiction_backlash(ab_out, deadband)
     return rc_out, ab_out, rc_out + ab_out
 
 

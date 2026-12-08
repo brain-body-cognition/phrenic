@@ -14,7 +14,7 @@ import pandas as pd
 from scipy.integrate import trapezoid
 from scipy.ndimage import gaussian_filter1d, maximum_filter1d, minimum_filter1d
 from scipy.optimize import brentq
-from scipy.signal import butter, find_peaks, hilbert, sosfiltfilt
+from scipy.signal import butter, find_peaks, hilbert, sosfiltfilt, welch
 
 from .types import Hardware
 
@@ -243,7 +243,31 @@ def _flow_zero(y, fs, nasal=False):
     return y - np.interp(np.arange(len(y)), centres, levels)
 
 
-def _velocity(y, fs, sensor, compensate_lag=False):
+def _dominant_resp_hz(y: np.ndarray, fs: float) -> float:
+    """Return dominant respiratory frequency (>0.65 Hz) when narrowband fast breathing dominates."""
+    if fs < 4.0 or len(y) < max(16, round(6 * fs)):
+        return 0.0
+    hi = min(3.0, 0.45 * fs)
+    if hi <= 0.65:
+        return 0.0
+    nperseg = min(len(y), max(16, round(12 * fs)))
+    f, p = welch(y - np.median(y), fs=fs, nperseg=nperseg, detrend="linear")
+    resp = (f >= 0.18) & (f <= hi)
+    if not resp.any() or p[resp].sum() <= 0:
+        return 0.0
+    f_r, p_r = f[resp], p[resp]
+    # First-power frequency weighting tempers slow postural drift without letting broadband HF
+    # noise dominate; require a genuine narrowband fast peak and non-trivial displacement power.
+    pk_hz = float(f_r[int(np.argmax(f_r * p_r))])
+    if pk_hz <= 0.65:
+        return 0.0
+    f_fast, p_fast = f_r[f_r >= 0.65], p_r[f_r >= 0.65]
+    disp_fast = float(p_fast.sum() / max(float(p_r.sum()), 1e-30))
+    conc = float(p_fast[abs(f_fast - pk_hz) <= 0.30].sum() / max(float(p_fast.sum()), 1e-30))
+    return pk_hz if (disp_fast >= 0.12 and conc >= 0.45) else 0.0
+
+
+def _velocity(y, fs, sensor, compensate_lag=False, fast_hz: float = 0.0):
     if sensor in FLOW_SENSORS or sensor == "thermistor":
         q = _flow_zero(y, fs, nasal=sensor == "nasal_pressure")
         if sensor == "nasal_pressure":
@@ -255,7 +279,7 @@ def _velocity(y, fs, sensor, compensate_lag=False):
             q = q + alpha / (1 - alpha) * np.diff(q, prepend=q[0])
         return gaussian_filter1d(q, max(0.45, 0.025 * fs), mode="nearest"), q
     if sensor in {"rip", "belt", "ac_belt", "impedance"}:
-        sigma_s = 0.18
+        sigma_s = min(0.18, max(0.035, 0.12 / fast_hz)) if fast_hz > 0.65 else 0.18
     elif sensor == "capnogram":
         sigma_s = 0.045
     else:
@@ -265,7 +289,7 @@ def _velocity(y, fs, sensor, compensate_lag=False):
     return (-speed if sensor == "capnogram" else speed), clean
 
 
-def _prune_belt_ripples(core, y, fs):
+def _prune_belt_ripples(core, y, fs, fast_hz: float = 0.0):
     """Remove brief cardiogenic or motion ripples using sigh-resistant median excursion."""
     raw_lobes = [(int(core[a]), a, b) for a, b in _spans(core) if int(core[a]) in (-1, 1)]
     if len(raw_lobes) < 3:
@@ -292,11 +316,14 @@ def _prune_belt_ripples(core, y, fs):
         med = float(np.median(big_e[lo:hi])) if hi - lo >= 3 else global_med
         return max(med, 0.35 * global_med)
 
+    brief_s = min(0.75, 0.42 / fast_hz) if fast_hz > 0.65 else 0.75
+    ramp_s = max(0.10, 0.53 * brief_s) if fast_hz > 0.65 else 0.40
+
     def req_excursion(dur_s, sc):
         # Brief (<0.75 s) reversals require stronger displacement so ~1 Hz cardiogenic
         # pulses are rejected while quiet slow breaths and full-excursion fast breaths pass.
-        if dur_s < 0.75:
-            req = 0.11 + 0.24 * min(1.0, max(0.0, (0.75 - dur_s) / 0.40))
+        if dur_s < brief_s:
+            req = 0.11 + 0.24 * min(1.0, max(0.0, (brief_s - dur_s) / ramp_s))
         else:
             req = 0.11
         return req * sc
@@ -314,7 +341,7 @@ def _prune_belt_ripples(core, y, fs):
 
     # Group remaining lobes into alternating movements (only merging across brief <0.8 s gaps).
     groups = []
-    max_join = round(0.8 * fs)
+    max_join = round((min(0.8, 0.45 / fast_hz) if fast_hz > 0.65 else 0.8) * fs)
     for s, a, b in kept:
         if groups and groups[-1][0] == s and a - groups[-1][2] <= max_join:
             groups[-1][2] = b
@@ -353,19 +380,22 @@ def _prune_belt_ripples(core, y, fs):
             groups[worst_idx - 1][4] = local_scale(0.5 * (groups[worst_idx - 1][1] + right[2]) / fs)
 
 
-def _states(v, fs, sensor, y=None):
+def _states(v, fs, sensor, y=None, fast_hz: float = 0.0):
     # Use local slope scale so that attenuation and posture changes do not
     # determine the threshold for the remainder of the night.
     ref = pd.Series(abs(v)).rolling(_window(fs, 20), center=True, min_periods=1).quantile(0.88).to_numpy()
     fraction = 0.025 if sensor in FLOW_SENSORS or sensor == "thermistor" else 0.095
     threshold = fraction * np.maximum(ref, np.quantile(abs(v), 0.9) * 0.15)
     core = np.where(v > threshold, 1, np.where(v < -threshold, -1, 0)).astype(np.int16)
-    min_lobe_s = 0.18 if sensor in {"rip", "belt", "ac_belt", "impedance"} else 0.14
+    if sensor in {"rip", "belt", "ac_belt", "impedance"}:
+        min_lobe_s = min(0.18, max(0.08, 0.22 / fast_hz)) if fast_hz > 0.65 else 0.18
+    else:
+        min_lobe_s = 0.14
     for a, b in _spans(core):
         if core[a] and b - a < min_lobe_s * fs:
             core[a:b] = 0
     if sensor in {"rip", "belt", "ac_belt", "impedance"} and y is not None:
-        _prune_belt_ripples(core, y, fs)
+        _prune_belt_ripples(core, y, fs, fast_hz=fast_hz)
     elif sensor in FLOW_SENSORS:
         # Integral of flow measures volume; integral of belt speed measures
         # displacement. Brief reversals must accumulate a plausible excursion.
@@ -460,14 +490,67 @@ def _crossing(q, t, level, anchor):
     return times[np.argmin(abs(times - t[anchor]))]
 
 
-def _belt_foot(raw, y, v, acceleration, t, left, movement, fs, dwell):
-    # Between contiguous movements the displacement extremum is the foot.
-    # Across a dwell, follow the next moving flank to its acceleration elbow.
+def _plateau_midpoint(t: np.ndarray, idx: int, mask: np.ndarray) -> float:
+    a = idx
+    while a > 0 and mask[a - 1]:
+        a -= 1
+    b = idx
+    while b + 1 < len(t) and mask[b + 1]:
+        b += 1
+    return 0.5 * (float(t[a]) + float(t[b]))
+
+
+def _parabolic_extremum(raw, y, t, lo, hi, sign, rail):
+    """Refine a continuous turn extremum via 3-point parabola, or center flat/clipped plateaux."""
+    n = len(t)
+    z = sign * y
+    k = lo + int(np.argmin(z[lo : hi + 1]))
+    if rail is not None:
+        r0, r1 = max(lo, k - 1), min(n, k + 2)
+        if rail[r0:r1].any():
+            hit = r0 + int(np.flatnonzero(rail[r0:r1])[0])
+            return _plateau_midpoint(t, hit, rail)
+    tol = 8.0 * np.finfo(float).eps * max(float(np.max(abs(raw[lo : hi + 1]))), 1e-12)
+    flat = abs(raw - raw[k]) <= tol
+    a_q = k
+    while a_q > lo and flat[a_q - 1]:
+        a_q -= 1
+    b_q = k
+    while b_q < hi and flat[b_q + 1]:
+        b_q += 1
+    if b_q - a_q + 1 >= 3:
+        return 0.5 * (float(t[a_q]) + float(t[b_q]))
+    if lo < k < hi:
+        denom = float(z[k - 1] - 2.0 * z[k] + z[k + 1])
+        if denom > 0.0:
+            delta = float(np.clip(0.5 * (z[k - 1] - z[k + 1]) / denom, -0.5, 0.5))
+            dt = float(t[k + 1] - t[k]) if delta >= 0.0 else float(t[k] - t[k - 1])
+            return float(t[k]) + delta * dt
+    return float(t[k])
+
+
+def _belt_foot(raw, y, v, acceleration, t, left, movement, fs, dwell, rail=None, stop=None):
+    # Between contiguous movements (or rounded low-fs turns) the parabolic extremum is the foot.
+    # Across a genuine flat dwell, follow the next moving flank to its exit elbow.
     edge, sign = movement.start, movement.sign
     lo = max(left, edge - _window(fs, 0.5))
     hi = min(movement.peak, edge + _window(fs, 0.2))
+    if rail is not None:
+        r_lo = max(left, (stop if stop is not None else lo) - 1)
+        r_hi = min(len(t), hi + 2)
+        if rail[r_lo:r_hi].any():
+            hit = r_lo + int(np.flatnonzero(rail[r_lo:r_hi])[0])
+            return _plateau_midpoint(t, hit, rail), False
     if not dwell:
-        return t[lo + np.argmin(sign * y[lo : hi + 1])]
+        return _parabolic_extremum(raw, y, t, lo, hi, sign, rail), False
+
+    local_exc = max(float(np.ptp(y[left : movement.peak + 1])), 1e-12)
+    dwell_s = float(t[edge] - t[stop]) if (stop is not None and edge > stop) else 0.0
+    flat_span = float(np.ptp(y[stop : edge + 1])) if (stop is not None and edge > stop) else 0.0
+    genuine_dwell = dwell_s >= max(0.35, 3.5 / fs) and (dwell_s >= 1.2 or flat_span <= 0.06 * local_exc)
+    if not genuine_dwell:
+        return _parabolic_extremum(raw, y, t, lo, hi, sign, rail), False
+
     # A coarse displacement encoder can report a long flat extremum even
     # through a smooth turn. The first two resolved steps bracket the early
     # moving flank. Near a rounded foot displacement grows quadratically,
@@ -483,21 +566,39 @@ def _belt_foot(raw, y, v, acceleration, t, left, movement, fs, dwell):
             increment, height, rtol=0.02, atol=0
         ):
             t1, t2 = (0.5 * (t[lo + j - 1] + t[lo + j]) for j in (first, second))
-            return max(t[lo + foot], t1 - (t2 - t1) / (np.sqrt(3) - 1))
+            return max(t[lo + foot], t1 - (t2 - t1) / (np.sqrt(3) - 1)), True
+
+    z_win = sign * y[lo : edge + 1]
+    k_min = lo + int(np.argmin(z_win))
+    if fs <= 15.0:
+        # On low-fs (e.g. 10 Hz) belts, two central-difference passes span 400 ms and push
+        # the tangent up the rising flank. Use direct departure from the flat floor instead.
+        y_floor = float(sign * y[k_min])
+        level = y_floor + 0.03 * local_exc
+        above = np.flatnonzero(sign * y[k_min : min(movement.peak + 1, edge + 2)] > level)
+        if above.size:
+            k_hi = k_min + int(above[0])
+            if k_hi > k_min:
+                y0, y1 = float(sign * y[k_hi - 1]), float(sign * y[k_hi])
+                frac = float(np.clip((level - y0) / max(y1 - y0, 1e-12), 0.0, 1.0))
+                t_dep = float(t[k_hi - 1] + frac * (t[k_hi] - t[k_hi - 1]))
+                return float(np.clip(t_dep, t[k_min], t[edge])), True
+        return float(t[k_min]), True
+
     speed = sign * v[lo : hi + 1]
     # Leaving the preceding movement also bends the trace, but with the
     # opposite velocity. Search only the new flank's initial acceleration.
     moving = speed > 0.02 * speed.max()
     if not moving.any():
-        return t[edge]
+        return float(t[edge]), True
     curvature = np.where(moving, sign * acceleration[lo : hi + 1], -np.inf)
     if curvature.max() <= 0:
-        return t[edge]
+        return float(t[edge]), True
     elbow = lo + np.argmax(curvature)
     # A rounded turn accumulates displacement before the slope detector
     # fires. Intersect the accelerating velocity tangent with zero velocity.
     tangent = t[elbow] - v[elbow] / acceleration[elbow]
-    return max(t[lo], tangent)
+    return float(np.clip(tangent, t[k_min], t[edge])), True
 
 
 @dataclass
@@ -510,7 +611,7 @@ class _Movement:
     offset: float
 
 
-def _movements(st, v, y, raw, t, fs, sensor):
+def _movements(st, v, y, raw, t, fs, sensor, rail=None):
     """Confirm alternating lobes first, then refine their shared boundaries."""
     lobes = []
     for i, j in _spans(st):
@@ -526,7 +627,7 @@ def _movements(st, v, y, raw, t, fs, sensor):
         lobes.append(_Movement(sign, i, j, peak, t[i], end))
 
     belt = sensor in {"rip", "belt", "ac_belt"}
-    if not belt and sensor not in FLOW_SENSORS:
+    if not belt and sensor not in FLOW_SENSORS and sensor != "impedance":
         return lobes
     if belt:
         foot_trace = gaussian_filter1d(raw, max(0.5, fs * 0.035), mode="nearest")
@@ -538,8 +639,20 @@ def _movements(st, v, y, raw, t, fs, sensor):
         stop = previous.stop
         dwell = stop < edge
         if belt:
-            onset = _belt_foot(raw, foot_trace, velocity, acceleration, t, left, current, fs, dwell)
-            offset = min(t[stop], onset) if dwell else onset
+            onset, keep_dwell = _belt_foot(
+                raw, foot_trace, velocity, acceleration, t, left, current, fs, dwell, rail=rail, stop=stop
+            )
+            offset = min(t[stop], onset) if keep_dwell else onset
+        elif sensor == "impedance":
+            if rail is not None:
+                r_lo = max(left, stop - 1)
+                r_hi = min(len(t), edge + 2)
+                if rail[r_lo:r_hi].any():
+                    hit = r_lo + int(np.flatnonzero(rail[r_lo:r_hi])[0])
+                    mid = _plateau_midpoint(t, hit, rail)
+                    current.onset = mid
+                    previous.offset = mid
+            continue
         else:
             flank = slice(left, current.peak + 1)
             q = current.sign * y[flank]
@@ -776,16 +889,22 @@ def infer_polarity(
     if sensor in FLOW_SENSORS or sensor == "capnogram":
         return PolarityEstimate(1, "known", 1.0, {})
     dwell, duty, cardiac = [], [], []
+    long_hold_spans = 0
     for a, b in _segments(t, np.isfinite(x), fs):
         y = x[a:b]
         if len(y) < 4 * fs or not np.ptp(y):
             continue
-        v, smooth = _velocity(y, fs, sensor)
-        st = _states(v, fs, sensor, y=smooth)
+        fast_hz = _dominant_resp_hz(y, fs) if sensor in {"rip", "belt", "ac_belt", "impedance"} else 0.0
+        v, smooth = _velocity(y, fs, sensor, fast_hz=fast_hz)
+        st = _states(v, fs, sensor, y=smooth, fast_hz=fast_hz)
         lengths = {k: [] for k in (1, -1, 0, 2)}
         for i, j in _spans(st):
-            if st[i] in lengths and i and j < len(st) and j - i < 5 * fs:
-                lengths[st[i]].append((j - i) / fs)
+            if st[i] in lengths and i and j < len(st):
+                dur_span = (j - i) / fs
+                if st[i] in (0, 2) and dur_span > 2.5:
+                    long_hold_spans += 1
+                if dur_span < 5.0:
+                    lengths[st[i]].append(dur_span)
         if min(len(lengths[k]) for k in (1, -1)) >= 3:
             rise, fall = (np.median(lengths[k]) for k in (1, -1))
             duty.append(np.clip((fall - rise) / (fall + rise) * 7, -1, 1))
@@ -815,7 +934,12 @@ def infer_polarity(
     d = float(np.median(dwell)) if dwell else 0.0
     ie = float(np.median(duty)) if duty else 0.0
     rsa = float(np.median(cardiac)) if cardiac else 0.0
-    morphology = np.clip(1.70 * d + 0.65 * ie, -1, 1)
+    if long_hold_spans >= 2 and not cardiac:
+        # Voluntary multi-second peak or trough holds reflect protocol phase rather than
+        # passive anatomical end-expiratory rest, so abstain from morphology-only polarity.
+        morphology = 0.0
+    else:
+        morphology = np.clip(1.70 * d + 0.65 * ie, -1, 1)
     if sensor == "ac_belt":
         morphology *= 0.38
     score = np.clip(morphology + (1 - abs(morphology) * 0.65) * rsa, -1, 1)
@@ -907,13 +1031,19 @@ def extract_landmarks(
         if b - a < 3:
             continue
         raw = x[a:b] * (p.polarity or 1)
-        v, y = _velocity(raw, fs, sensor, compensate_lag)
-        st = _states(v, fs, sensor, y=y)
+        fast_hz = _dominant_resp_hz(raw, fs) if sensor in {"rip", "belt", "ac_belt", "impedance"} else 0.0
+        v, y = _velocity(raw, fs, sensor, compensate_lag, fast_hz=fast_hz)
+        st = _states(v, fs, sensor, y=y, fast_hz=fast_hz)
         if sensor == "capnogram":
             st = _capno_states(y, st, fs)
         clock = t[a:b]
-        lobes = _movements(st, v, y, raw, clock, fs, sensor)
+        lobes = _movements(st, v, y, raw, clock, fs, sensor, rail=rail[a:b])
         states[a:b] = st
+        min_dur = (
+            0.30
+            if sensor in (FLOW_SENSORS | {"capnogram"})
+            else (min(0.38, max(0.28, 0.55 / fast_hz)) if fast_hz > 0.65 else 0.60)
+        )
         for first, second, third in zip(lobes, lobes[1:], lobes[2:]):
             if first.sign != 1 or first.start == 0:
                 continue
@@ -928,7 +1058,7 @@ def extract_landmarks(
                 peak_e, slope = _plateau(y, clock, second, third.start)
                 etco2, etco2_time = y[peak_e], clock[peak_e]
             dur, ti, te = end - start, ie - start, ee - es
-            if not 0.6 <= dur <= 180 or ti <= 0 or te <= 0:
+            if not min_dur <= dur <= 180 or ti <= 0 or te <= 0:
                 continue
             ip, ep = clock[peak_i], clock[peak_e]
             i, m = clock.searchsorted([start, end])
