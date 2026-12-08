@@ -12,7 +12,7 @@ All notable changes to `phrenic` are documented in this file.
 
 ### Changed
 
-- **Cardiogenic- and ripple-resistant belt landmarking (`src/phrenic/landmarks.py`):** Added two-stage displacement-belt cycle confirmation (0.18 s velocity smoothing plus sigh-resistant median-excursion persistence pruning, keeping the 0.035 s foot-elbow timing pass) for `belt`, `ac_belt`, and `rip`, eliminating cardiogenic/piezo over-segmentation while preserving shallow breaths beside sighs and fast breathing up to 45+ bpm.
+- **Cardiogenic- and ripple-resistant belt & impedance landmarking (`src/phrenic/landmarks.py`):** Added two-stage cycle confirmation (0.18 s velocity smoothing plus sigh-resistant median-excursion persistence pruning, keeping the 0.035 s foot-elbow timing pass) for `belt`, `ac_belt`, `rip`, and `impedance`, eliminating cardiogenic/piezo over-segmentation while preserving shallow breaths beside sighs and fast breathing up to 45+ bpm.
 - **Public documentation:** Updated `README.md`, `docs/detection.md`, `docs/pupil.md`, `docs/model.md`, and `docs/sensors.md` with a `phrenic` vs. `neuroresp` guide, dual-belt fusion examples, verified references, and aligned documentation links.
 
 ## [0.6.0] - 2026-12-07

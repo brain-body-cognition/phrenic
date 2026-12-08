@@ -678,3 +678,16 @@ def test_belt_cardiogenic_ripples_do_not_split_breaths_while_fast_breathing_surv
     fast_land = extract_landmarks(fast["rip_volume"], fast["fs"], sensor="rip", polarity=1)
     assert len(fast_land.breaths) >= 35
     assert 40.0 <= 60.0 / float(fast_land.breaths["duration_s"].median()) <= 44.0
+    # Thoracic impedance with cardiogenic pulsation also stays free of split cycles.
+    imp_sim = simulate(
+        Physiology(rate_bpm=14.0, rate_sd_bpm=0.0, vt_cv=0.0),
+        Protocol(duration_s=90.0),
+        Hardware(sensors=("impedance",)),
+        seed=4,
+    )
+    imp = imp_sim["thoracic_impedance"]
+    imp_amp = float(np.ptp(np.quantile(imp, [0.05, 0.95])))
+    imp_noisy = imp + 0.07 * imp_amp * np.sin(2.0 * np.pi * 1.2 * imp_sim["time_s"])
+    imp_land = extract_landmarks(imp_noisy, imp_sim["fs"], sensor="impedance", polarity=1)
+    assert int((imp_land.breaths["duration_s"] < 1.5).sum()) == 0
+    assert 13.0 <= 60.0 / float(imp_land.breaths["duration_s"].median()) <= 15.0

@@ -237,7 +237,7 @@ def _velocity(y, fs, sensor, compensate_lag=False):
             q = gaussian_filter1d(q, max(0.5, 0.07 * fs), mode="nearest")
             q = q + alpha / (1 - alpha) * np.diff(q, prepend=q[0])
         return gaussian_filter1d(q, max(0.45, 0.025 * fs), mode="nearest"), q
-    if sensor in {"rip", "belt", "ac_belt"}:
+    if sensor in {"rip", "belt", "ac_belt", "impedance"}:
         sigma_s = 0.18
     elif sensor == "capnogram":
         sigma_s = 0.045
@@ -323,11 +323,11 @@ def _states(v, fs, sensor, y=None):
     fraction = 0.025 if sensor in FLOW_SENSORS or sensor == "thermistor" else 0.095
     threshold = fraction * np.maximum(ref, np.quantile(abs(v), 0.9) * 0.15)
     core = np.where(v > threshold, 1, np.where(v < -threshold, -1, 0)).astype(np.int16)
-    min_lobe_s = 0.18 if sensor in {"rip", "belt", "ac_belt"} else 0.14
+    min_lobe_s = 0.18 if sensor in {"rip", "belt", "ac_belt", "impedance"} else 0.14
     for a, b in _spans(core):
         if core[a] and b - a < min_lobe_s * fs:
             core[a:b] = 0
-    if sensor in {"rip", "belt", "ac_belt"} and y is not None:
+    if sensor in {"rip", "belt", "ac_belt", "impedance"} and y is not None:
         _prune_belt_ripples(core, y, fs)
     elif sensor in FLOW_SENSORS:
         # Integral of flow measures volume; integral of belt speed measures
