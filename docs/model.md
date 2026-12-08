@@ -1,8 +1,8 @@
 # Physiological Model
 
-`phrenic` models breathing in the forward direction: it starts from one underlying physiological trajectory (neural drive, lung mechanics, chest-wall movement, blood gas exchange, and cardiac timing) and exposes that shared `PhysiologicalState` to 19 pluggable sensor adapters on synchronised clocks.
+`phrenic` simulates breathing forward from one underlying physiological trajectory—neural drive, lung mechanics, chest-wall movement, blood gas exchange, and cardiac timing—and drives pluggable sensor adapters from that shared `PhysiologicalState` on synchronised clocks.
 
-This page covers the physiological core, how simulated quiet rest compares against real human spirometry, and the solver equations. For all 19 sensor adapters, entry-point defaults, evidence tiers, parameters, and calibration limits, see [Sensors & Evidence Tiers](sensors.md) (plus the deep-dive guides for [Optical fNIRS](fnirs.md) and [Pupil Diameter](pupil.md)). You can also interact with the closed-loop model live in the [Architecture explainer](https://brain-body-cognition.github.io/phrenic/#mode=architecture) (part of [Phrenic Web](https://brain-body-cognition.github.io/phrenic/)) or work through [Simulating lung mechanics and coupled breathing sensors](tutorials/lung-mechanics-and-sensors.md).
+Below is how the physiological core works, how simulated quiet rest compares with human spirometry, and the governing equations. See [Sensors & Evidence Tiers](sensors.md) for individual sensor models and limits, [Optical fNIRS](fnirs.md) and [Pupil Diameter](pupil.md) for dedicated optical guides, or explore the closed-loop model live in [Phrenic Web](https://brain-body-cognition.github.io/phrenic/#mode=architecture).
 
 ---
 
@@ -30,10 +30,10 @@ flowchart LR
         S --> CP["Cardiopulmonary & motion (opt-in)<br/>arterial BP, SpO₂, head IMU"]
         S --> NA["Autonomic & electrophysiology (opt-in)<br/>EDA, resp EMG, EEG/EOG/iEEG"]
     end
-    Sensors -. "inverse & detection<br/>(landmarks.py, detect.py, hypotheses.py)" .-> I["Landmarks, spontaneous events,<br/>Tier 2 scoring & SBI replay"]
+    Sensors -. "inverse & detection<br/>(landmarks.py, detect.py, hypotheses.py)" .-> I["Landmarks, events,<br/>hypothesis checks & SBI replay"]
 ```
 
-Two waveform engines and five downstream entry points share this core:
+The same physiological core feeds two breath generators and the package's downstream tools:
 
 - **`analytic` engine (default):** Builds smooth, volume-balanced flow lobes with exact zero-flow pauses. Useful for unit tests, quickstarts, and showing hardware artefacts against clean landmarks.
 - **`mechanics` engine:** Drives a mechanical lung and two-compartment chest wall with inspiratory muscle effort, producing asymmetric flow, passive recoil, dynamic hyperinflation, and ribcage-abdomen phase lag.
@@ -42,7 +42,7 @@ Two waveform engines and five downstream entry points share this core:
 - **Sensor-array replay (`replay_sensor_array`):** Anchors the breathing clock to one recorded sensor (airflow, belt, dual RIP, capnogram, or ECG) and draws 5th–95th percentile envelopes for the remaining sensors, with optional age, sex, height, and BMI priors (`replay.py`).
 - **Two-pool CO₂ and BOLD model (`simulate_two_pool_co2`):** Tracks alveolar CO₂ and a slower blood-and-tissue store from airway flow beyond dead space, producing continuous arterial PaCO₂ and a delayed cortical BOLD trace (`gas.py`).
 - **Typed pipeline and inverse modelling (`simulate`, `simulate_batch`, `register_sensor`, `SimulationPosterior`):** Separates `Physiology`, `Protocol`, and `Hardware` around a shared `PhysiologicalState`, adds custom sensor registration, and provides age-free and demographic priors (`priors.py`) alongside local-linear inverse inference (`inverse.py`). See [Custom Sensors & Inference](sbi-and-extensibility.md).
-- **Landmarking, event detection, and Tier 2 hypothesis scoring (`extract_landmarks`, `annotate_respiration`, `refine_with_forward_model`):** Extracts breath landmarks and cardiac-RSA polarity (`landmarks.py`), detects voluntary holds, sighs, and tapering bursts (`detect.py`), and scores competing forward-model hypotheses on clipped breaths, AC-belt flats, and bursts (`hypotheses.py`). See [Detection & Landmarks](detection.md).
+- **Landmarking, event detection, and forward-model checks (`extract_landmarks`, `annotate_respiration`, `refine_with_forward_model`):** Extracts breath landmarks and cardiac-RSA polarity (`landmarks.py`), detects holds, sighs, and tapering bursts (`detect.py`), and scores competing forward models on ambiguous AC-belt segments (`hypotheses.py`). See [Detection & Landmarks](detection.md).
 
 ---
 
@@ -128,7 +128,7 @@ Across the 30 adults, `quiet_rest` falls inside the empirical interquartile rang
 
 - **Quiet-rest airflow and dual RIP (`quiet_rest`):** Mean breath shape, peak timing (`tPTIF/Ti`, `tPTEF/Te`), end-expiratory pause, and Konno-Mead phase are checked against 30 resting adults in PhysioNet CPAP (`0cmH2O_norm`; Guy et al., 2023), and `quiet_rest` uses widened resting variability (`rate_sd_bpm = 2.0`, `vt_cv = 0.12`) matched to multi-cohort HARP breath-interval benchmarks. Seated posture (`seated_rest`) and longer-window AR(1) dynamics remain active calibration targets.
 - **Bronchoconstriction presets (`mild/moderate`):** Parameterised from textbook tidal mechanics (Otis et al., 1956; Bates, 2009); paired tidal spirometry and RIP recordings from acutely bronchoconstricted participants remain an open calibration target.
-- **All 19 sensor adapters:** Per-sensor evidence tiers, calibration settings, and open limits are maintained in [Sensors & Evidence Tiers](sensors.md) and stored in `SENSOR_SPECS`.
+- **Sensor adapters:** Per-sensor evidence tiers, calibration settings, and open limits are maintained in [Sensors & Evidence Tiers](sensors.md) and stored in `SENSOR_SPECS`.
 
 ---
 

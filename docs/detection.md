@@ -1,13 +1,11 @@
 # Respiratory Landmarks & Event Detection
 
-`phrenic` includes a pure-Python detection stack for extracting within-breath landmarks, resolving unknown breathing-belt polarity, and annotating spontaneous respiratory events and sensor faults on real or simulated recordings. Everything runs in NumPy, SciPy, and pandas with no external toolboxes or trained neural networks.
+`phrenic` extracts within-breath landmarks, infers unknown breathing-belt polarity from simultaneous heartbeats, and annotates respiratory events and sensor faults on real or simulated recordings.
 
-## Two-tier design
+## How detection works
 
-- **Tier 1 (`phrenic.landmarks` and `phrenic.detect`, default):** Fast, transparent physiology-informed rules covering breath onsets and dwells, cardiac-RSA polarity inference, spontaneous sighs and tapering bursts, voluntary or spontaneous holds, periodic breathing, motion/swallow transients, and HARP-compatible event table export.
-- **Tier 2 (`phrenic.hypotheses`, opt-in diagnostic):** Local forward-model hypothesis scoring for ambiguous AC-belt candidates: Tobit rail-censored likelihood for clipped breaths (`score_clipped_breath`), competing AC-decay vs. strap-dropout models for flat segments (`score_flat_belt`), burst vs. slow-wave models (`score_burst_window`), and batch refinement (`refine_with_forward_model`).
-
-In paired real-human benchmarks across 1,596 resting fMRI runs and 720 cued breath-holds, Tier 1 won as the default detector because real scanner belts contain non-Gaussian drift and strap creep. Tier 2 stays opt-in for inspecting individual clipped breaths or ambiguous holds.
+- **Default detector (`phrenic.landmarks`, `phrenic.detect`):** Uses physiology-informed signal rules to find breath onsets and dwells, infer belt polarity from respiratory sinus arrhythmia, annotate sighs, bursts, holds, periodic breathing, and motion transients, and export HARP-compatible event tables.
+- **Optional forward-model checks (`phrenic.hypotheses`, opt-in):** Compares explicit forward models on ambiguous AC-belt segments—clipped breaths (`score_clipped_breath`), AC decay versus strap dropout on flat segments (`score_flat_belt`), bursts versus slow waves (`score_burst_window`), and batch refinement (`refine_with_forward_model`). Kept opt-in because real scanner belts exhibit non-Gaussian drift and strap creep that make local Gaussian likelihood checks best suited to inspecting individual ambiguous events.
 
 ---
 
@@ -20,11 +18,11 @@ In paired real-human benchmarks across 1,596 resting fMRI runs and 720 cued brea
 phrenic simulate --out demo --preset quiet_rest --duration-s 90 \
   --sigh-times 25 --hold 55:10 --hold-phase peak
 
-# Run Tier 1 landmarks, cardiac-RSA polarity resolution, and event annotation
+# Extract breath landmarks, resolve belt polarity, and annotate events
 phrenic detect demo/sub-sim_task-rest_desc-acbelt_physio.tsv.gz \
   --sensor ac_belt --ecg demo/ecg.npz --out demo-detect
 
-# Optional: add Tier 2 forward-model hypothesis refinement on AC belts
+# Optional: add forward-model hypothesis checks on ambiguous AC-belt segments
 phrenic detect demo/sub-sim_task-rest_desc-acbelt_physio.tsv.gz \
   --sensor ac_belt --ecg demo/ecg.npz --tier2 --out demo-detect-t2
 ```
@@ -65,7 +63,7 @@ land = extract_landmarks(
 print(land.breaths[["start_s", "duration_s", "ti_s", "te_s", "clipped"]].head())
 ```
 
-### Event annotation and optional Tier 2 scoring
+### Event annotation and optional forward-model checks
 
 ```python
 from phrenic import (
@@ -83,7 +81,7 @@ sim = simulate_respiration(
     belt_clip_quantile=0.94, seed=2,
 )
 
-# Tier 1 default annotation
+# Default event annotation
 ann = annotate_respiration(
     sim["ac_belt"], sim["fs"],
     sensor="ac_belt",
@@ -92,7 +90,7 @@ ann = annotate_respiration(
 )
 print(ann.events[["onset_s", "end_s", "event_type", "subtype", "confidence"]])
 
-# Optional Tier 2 forward-model refinement on AC belts
+# Optional forward-model hypothesis refinement on AC belts
 refined = refine_with_forward_model(ann, sim["ac_belt"], sim["fs"], ac_highpass_hz=0.05)
 
 # Inspect a single flat segment directly

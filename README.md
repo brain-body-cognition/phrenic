@@ -51,10 +51,10 @@ Everything runs in pure NumPy and SciPy with no external binaries. A two-minute 
 | :--- | :--- | :--- |
 | **Explore or teach live in a browser** | [Interactive simulator](https://brain-body-cognition.github.io/phrenic/) | Vary breathing rate, airway resistance, lung stiffness, and posture with live 3D anatomy and waveforms |
 | **Generate coupled synthetic recordings** | `simulate()` / `phrenic simulate` | Produce paired sensor traces with known breath truth, optional hardware faults, and per-sensor evidence metadata |
-| **Detect breath landmarks and events** | `annotate_respiration()` / `phrenic detect` | Extract breath timing, resolve unknown belt polarity via ECG/PPG RSA, annotate sighs, bursts, holds, and faults, and optionally run Tier 2 forward-model checks |
+| **Detect breath landmarks and events** | `annotate_respiration()` / `phrenic detect` | Extract breath timing, resolve unknown belt polarity from ECG/PPG RSA, annotate sighs, bursts, holds, and faults, and optionally score ambiguous AC-belt segments with forward models |
 | **Estimate unrecorded sensors from one trace** | `replay_sensor_array()` / `phrenic replay` | Anchor the breathing clock to a real belt, airflow, capnogram, or ECG trace and draw 5th to 95th percentile bands for missing sensors |
 | **Add perturbations, clinical profiles, or custom sensors** | `Protocol`, `Hardware.sample_stochastic()`, `clinical_deviant()`, `register_sensor()` | Insert sighs, breath holds, inhaled CO₂ blocks, task cues, opt-in baroreflex/vasoconstriction coupling, stochastic hardware nuisances, or custom sensor adapters |
-| **Infer latent breathing traits from waveforms** | `simulate_batch()` + `SimulationPosterior` | Build simulation banks, check calibration on held-out runs, and infer breathing parameters even when channels are missing |
+| **Infer latent breathing traits from waveforms** | `simulate_batch()` + `SimulationPosterior` / `to_arviz()` | Build simulation banks, check calibration on held-out runs, infer breathing parameters across missing channels, and export draws to ArviZ |
 
 ## Install
 
@@ -71,7 +71,7 @@ python -m pip install phrenic
 Different breathing sensors rarely agree on the same person. A spirometer measures air moving at the mouth, while a scanner belt drifts or clips on a deep sigh, a capnogram lags behind airflow by a couple of seconds, and slow fMRI scans alias fast breaths. Because `phrenic` drives every sensor from the same underlying lungs, chest wall, blood gas, and heartbeat clock, you can tell which waveform features come from the body and which come from the hardware.
 
 ```sh
-# List all 13 built-in resting, airway-narrowing, stiff-lung, ageing, and sleep presets
+# List built-in resting, airway-narrowing, stiff-lung, ageing, and sleep presets
 phrenic presets
 
 # Simulate coupled signals with a sigh, a 6 s peak hold, belt clipping, and a loose strap
@@ -97,12 +97,12 @@ hardware = Hardware(
 )
 
 sim = simulate(person, protocol, hardware, seed=1)
-print(sim["sensor_metadata"]["ac_belt"]["evidence_tier"])  # "literature_mechanistic"
+print(sim["sensor_metadata"]["ac_belt"]["evidence_tier"])  # "waveform_checked"
 ```
 
 ### Sensors and evidence tiers
 
-`SENSOR_REGISTRY` ships 19 built-in sensor adapters grouped into four evidence tiers. `simulate()` renders 13 adapters by default when `Hardware(sensors=None)`. By contrast, `simulate_respiration()` and `phrenic simulate` start in `model="analytic"` (5 core adapters), switch to 11 core adapters when `preset` or `model="mechanics"` is set, and take explicit flags (`--fnirs`, `--pupil`, `--bp`, `--spo2`, `--imu`, `--eda`, `--resp-emg`, `--eeg`) for optional channels.
+`SENSOR_REGISTRY` groups built-in sensor adapters by empirical evidence tier. Leaving `Hardware(sensors=None)` in `simulate()` renders the default respiratory, cardiac, neuroimaging, and eye-tracking channels, while `bp`, `spo2`, `imu`, `eda`, `resp_emg`, and `eeg` are opt-in. `simulate_respiration()` and `phrenic simulate` start from a compact core set and enable optional channels via flags (`--fnirs`, `--pupil`, `--bp`, `--spo2`, `--imu`, `--eda`, `--resp-emg`, `--eeg`).
 
 | Evidence tier | Sensors | Current empirical basis |
 | :--- | :--- | :--- |
@@ -111,7 +111,7 @@ print(sim["sensor_metadata"]["ac_belt"]["evidence_tier"])  # "literature_mechani
 | `literature_mechanistic` | `thermistor`, `meg`, `eda`, `resp_emg` | Standard biophysical or textbook sensor equations (thermal lag, head-coil tilt, skin conductance responses, surface EMG carrier), with initial spectral checks on thermistor and EDA |
 | `illustrative` | `bold`, `ieeg` (within `eeg`) | Idealised demonstration traces for controlled pipeline tests (global BOLD respiration response and single-channel limbic theta/gamma with `0.0` default respiratory coupling) |
 
-See [Sensors & Evidence Tiers](https://brain-body-cognition.github.io/phrenic/docs/sensors/) for the full 19-row sensor table, CLI flags, `Hardware` parameters, and calibration limits, and [Optical fNIRS](https://brain-body-cognition.github.io/phrenic/docs/fnirs/) or [Pupil Diameter](https://brain-body-cognition.github.io/phrenic/docs/pupil/) for detailed optical and eye-tracking guides.
+See [Sensors & Evidence Tiers](https://brain-body-cognition.github.io/phrenic/docs/sensors/) for the full sensor table, CLI flags, `Hardware` parameters, and calibration limits, and [Optical fNIRS](https://brain-body-cognition.github.io/phrenic/docs/fnirs/) or [Pupil Diameter](https://brain-body-cognition.github.io/phrenic/docs/pupil/) for dedicated optical and eye-tracking guides.
 
 ---
 
@@ -182,9 +182,8 @@ From a `phrenic simulate` run, use `flow.csv` with [`neuroresp airflow`](https:/
 The documentation site is at [brain-body-cognition.github.io/phrenic/docs](https://brain-body-cognition.github.io/phrenic/docs/).
 
 - [Physiological Model](https://brain-body-cognition.github.io/phrenic/docs/model/): lung mechanics, chest wall, two-pool CO₂ gas exchange, quiet-rest spirometry comparison, and solver equations.
-- [Sensors & Evidence Tiers](https://brain-body-cognition.github.io/phrenic/docs/sensors/): full 19-sensor reference, entry-point defaults, four evidence tiers, `Hardware` parameters, CLI flags, and calibration limits.
-- [Landmarks & Event Detection](https://brain-body-cognition.github.io/phrenic/docs/detection/): `phrenic detect` CLI, Tier 1 landmarks and 5-family event annotation, cardiac-RSA polarity inference, and opt-in Tier 2 hypothesis scoring.
-- [Detection Benchmarks & Status](https://brain-body-cognition.github.io/phrenic/docs/DETECTION_STATUS/): real-human cohort accuracy, cross-sensor transfer limits, and Tier 1 vs. Tier 2 empirical comparison.
+- [Sensors & Evidence Tiers](https://brain-body-cognition.github.io/phrenic/docs/sensors/): full sensor reference, entry-point defaults, evidence tiers, `Hardware` parameters, CLI flags, and calibration limits.
+- [Landmarks & Event Detection](https://brain-body-cognition.github.io/phrenic/docs/detection/): `phrenic detect` CLI, breath landmarks, cardiac-RSA polarity inference, event annotation, and optional forward-model checks.
 - [Optical fNIRS](https://brain-body-cognition.github.io/phrenic/docs/fnirs/): two-layer scalp and cortex optical model, empirical calibration ranges, and `neuroresp` integration.
 - [Pupil Diameter](https://brain-body-cognition.github.io/phrenic/docs/pupil/): eye-tracker pupil model, empirical breath-harmonic calibration, shared blink timing, and task-pupillometry bounds.
 - [Custom Sensors & Inference](https://brain-body-cognition.github.io/phrenic/docs/sbi-and-extensibility/): separating biology from hardware, registering custom sensors, priors and clinical profiles, and simulation-based inference.

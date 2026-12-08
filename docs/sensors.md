@@ -1,6 +1,6 @@
 # Sensors & Evidence Tiers
 
-`phrenic` registers 19 forward sensor adapters in `SENSOR_REGISTRY`, each reading only the physical variables in `PhysiologicalState` that its real instrument responds to. This page is the master reference across all 19 adapters: how entry-point defaults behave, what empirical evidence backs each sensor, which `Hardware` parameters control it, and what limits remain open.
+Every built-in sensor adapter in `SENSOR_REGISTRY` reads only the variables in `PhysiologicalState` that its real instrument responds to. This reference covers entry-point defaults, empirical evidence tiers, `Hardware` parameters, and known calibration limits.
 
 Deep-dive documentation with cohort tables and `neuroresp` integration examples lives on dedicated sub-pages for [Optical fNIRS](fnirs.md) and [Pupil Diameter](pupil.md).
 
@@ -12,9 +12,9 @@ Because `phrenic` provides a typed pipeline (`simulate()`), a convenience functi
 
 | Entry point | Default engine | Default sensors rendered | How to add or restrict sensors |
 | :--- | :--- | :--- | :--- |
-| `simulate(phys, prot, hw)` | Mechanics | **13 built-ins** when `Hardware(sensors=None)`: `airway`, `rip`, `ac_belt`, `capnogram`, `thermistor`, `impedance`, `ecg`, `ppg`, `meg`, `mri_b0`, `bold`, `fnirs`, `pupil` | Pass `Hardware(sensors=(...))` with any subset of the 19 registered names (including opt-in `bp`, `spo2`, `imu`, `eda`, `resp_emg`, `eeg`) |
-| `simulate_respiration()` | `analytic` unless `preset` or `model="mechanics"` is set | **5 built-ins** in `analytic` (`airway`, `rip`, `ac_belt`, `ecg`, `mri_b0`); **11 built-ins** in `mechanics` (adds `capnogram`, `thermistor`, `impedance`, `ppg`, `meg`, `bold`) | Pass explicit boolean flags: `fnirs=True`, `pupil=True`, `bp=True`, `spo2=True`, `imu=True`, `eda=True`, `resp_emg=True`, `eeg=True` |
-| `phrenic simulate` (CLI) | `analytic` unless `--preset` or `--model mechanics` is set | Same 5 (`analytic`) or 11 (`mechanics`) core sensors, written to CSV/BIDS/NPZ plus `metadata.json` | Pass `--fnirs`, `--pupil`, `--bp`, `--spo2`, `--imu`, `--eda`, `--resp-emg`, or `--eeg` |
+| `simulate(phys, prot, hw)` | Mechanics | Default sensor set when `Hardware(sensors=None)`: `airway`, `rip`, `ac_belt`, `capnogram`, `thermistor`, `impedance`, `ecg`, `ppg`, `meg`, `mri_b0`, `bold`, `fnirs`, `pupil` | Pass `Hardware(sensors=(...))` with any subset of registered names, including opt-in `bp`, `spo2`, `imu`, `eda`, `resp_emg`, `eeg` |
+| `simulate_respiration()` | `analytic` unless `preset` or `model="mechanics"` is set | Core subset in `analytic` (`airway`, `rip`, `ac_belt`, `ecg`, `mri_b0`); expanded set in `mechanics` (adds `capnogram`, `thermistor`, `impedance`, `ppg`, `meg`, `bold`) | Pass explicit flags: `fnirs=True`, `pupil=True`, `bp=True`, `spo2=True`, `imu=True`, `eda=True`, `resp_emg=True`, `eeg=True` |
+| `phrenic simulate` (CLI) | `analytic` unless `--preset` or `--model mechanics` is set | Same default subset as `simulate_respiration()`, written to CSV/BIDS/NPZ plus `metadata.json` | Pass `--fnirs`, `--pupil`, `--bp`, `--spo2`, `--imu`, `--eda`, `--resp-emg`, or `--eeg` |
 
 Shared `Hardware.noise_level` (default `0.01`) scales measurement noise across adapters, and six opt-in recording-nuisance controls (`postural_drift_scale`, `pink_noise_scale`, `mri_head_drift_mm`, `polarity_flip`, `dual_rail_clip_quantile`, and `ppg_device_delay_s`) plus `Hardware.sample_stochastic(rng)` support realistic measurement-artefact sweeps and SBI domain randomisation. Every sensor adapter also supports direct re-rendering on an existing `sim["state"]` without regenerating the underlying breaths (see [Custom Sensors & Inference](sbi-and-extensibility.md)).
 
@@ -22,9 +22,9 @@ Shared `Hardware.noise_level` (default `0.01`) scales measurement noise across a
 
 ## Evidence tiers and provenance metadata
 
-Empirical validation varies across the 19 adapters. `SENSOR_SPECS` assigns each built-in adapter one of four evidence tiers along with its calibration setting and main limits:
+Empirical validation varies by sensor. `SENSOR_SPECS` assigns each adapter an evidence tier alongside its calibration setting and main limits:
 
-- **`waveform_checked`**: Mean breath contour or upstroke shape has been directly checked against real human recordings. Breath-to-breath variability and out-of-band noise spectra remain open targets.
+- **`waveform_checked`**: Waveform spectra and breath-interval or pulse-rate distributions have been checked directly against multi-cohort human recordings.
 - **`summary_calibrated`**: Selected summary statistics (such as band RMS, respiratory harmonic amplitude, cardiac ripple, or desaturation nadir lag) are anchored to human recordings from the [HARP archive](https://huggingface.co/datasets/brain-body-cognition/harp-public), while whole-waveform spectra and noise floors remain open.
 - **`literature_mechanistic`**: Standard biophysical or textbook sensor equations (such as first-order thermal lag, AC high-pass clipping, pulse templates, or bi-exponential skin conductance responses) without direct HARP waveform calibration.
 - **`illustrative`**: Idealised demonstration signals built for controlled testing of aliasing, polarity, or phase-coupling pipelines.
