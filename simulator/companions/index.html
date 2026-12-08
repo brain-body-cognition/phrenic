@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Paper companions · phrenic</title>
+<meta name="description" content="Interactive paper companions built on the phrenic physiological simulation engine.">
+<meta name="theme-color" content="#0b1e33">
+<link rel="icon" type="image/png" href="../assets/icon-192.png">
+<link rel="stylesheet" href="../styles.css?v=202612081000">
+<link rel="stylesheet" href="companions.css?v=202612081000">
+</head>
+<body class="comp-body">
+<header class="topbar comp-topbar">
+  <div class="comp-brand">
+    <a class="mark" href="../" aria-label="phrenic home"><img src="../assets/bbc-logo.png" alt="Brain–Body–Cognition" width="30" height="30"><span class="wordmark">phrenic</span></a>
+    <span class="comp-sep" aria-hidden="true">&middot;</span>
+    <span class="comp-kicker" id="compTopLabel">Paper companion</span>
+  </div>
+  <nav class="ext comp-nav" aria-label="Companion navigation">
+    <a id="compOpenLab" href="../#mode=lab" hidden>Open in Lab &rarr;</a>
+    <a id="compPaperLink" href="#compCitation" hidden>Paper</a>
+    <a id="compAllLink" href="./">All companions</a>
+  </nav>
+</header>
+
+<main id="compRoot" class="comp-main"></main>
+
+<footer class="foot comp-foot">
+  <p>Interactive paper companions powered by <a href="../">Phrenic Web</a> and the open-source <a href="https://github.com/brain-body-cognition/phrenic">phrenic</a> Python package, alongside its inverse toolkit <a href="https://brain-body-cognition.github.io/neuroresp/">neuroresp</a>.</p>
+</footer>
+
+<script src="../theme.js?v=202612061800"></script>
+<script src="../plot.js?v=202612061830"></script>
+<script src="../sim.js?v=202612071200"></script>
+<script src="../domains-extra.js?v=202612071200"></script>
+<script src="../stream.js?v=202612071200"></script>
+<script src="../catalog.js?v=202612071200"></script>
+<script src="../lab-plots.js?v=202612071200"></script>
+<script src="../monitors.js?v=202612071200"></script>
+<script src="runner.js?v=202612081000"></script>
+<script src="vitaldb-sedation.js?v=202612081000"></script>
+<script src="fmri-pseudomotion.js?v=202612081000"></script>
+<script>window.PhrenicCompanions && window.PhrenicCompanions.boot();</script>
+</body>
+</html>
+
