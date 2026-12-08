@@ -250,28 +250,20 @@ def _velocity(y, fs, sensor, compensate_lag=False):
 
 def _prune_belt_ripples(core, y, fs):
     """Remove brief cardiogenic or motion ripples using sigh-resistant median excursion."""
-    groups = []
-    for a, b in _spans(core):
-        s = int(core[a])
-        if s not in (-1, 1):
-            continue
-        if groups and groups[-1][0] == s:
-            groups[-1][2] = b
-            groups[-1][3].append((a, b))
-        else:
-            groups.append([s, a, b, [(a, b)]])
-    if len(groups) < 3:
+    raw_lobes = [(int(core[a]), a, b) for a, b in _spans(core) if int(core[a]) in (-1, 1)]
+    if len(raw_lobes) < 3:
         return
     n = len(y)
-    raw_excs = np.array([abs(y[min(b - 1, n - 1)] - y[a]) for _, a, b, _ in groups], dtype=float)
+    raw_excs = np.array([abs(y[min(b - 1, n - 1)] - y[a]) for _, a, b in raw_lobes], dtype=float)
     if len(raw_excs) >= 4:
-        plausible = raw_excs[raw_excs >= np.quantile(raw_excs, 0.40)]
+        q95 = float(np.quantile(raw_excs, 0.95))
+        plausible = raw_excs[raw_excs >= max(float(np.quantile(raw_excs, 0.40)), 0.25 * q95)]
         global_med = float(np.median(plausible)) if plausible.size else float(np.median(raw_excs))
     else:
         global_med = float(np.median(raw_excs))
     if global_med <= 0.0:
         return
-    centres = np.array([0.5 * (a + b) / fs for _, a, b, _ in groups], dtype=float)
+    centres = np.array([0.5 * (a + b) / fs for _, a, b in raw_lobes], dtype=float)
     big = raw_excs >= 0.30 * global_med
     big_t, big_e = centres[big], raw_excs[big]
 
@@ -282,6 +274,36 @@ def _prune_belt_ripples(core, y, fs):
         hi = int(np.searchsorted(big_t, t_mid + 25.0, side="right"))
         med = float(np.median(big_e[lo:hi])) if hi - lo >= 3 else global_med
         return max(med, 0.35 * global_med)
+
+    def req_excursion(dur_s, sc):
+        # Brief (<0.75 s) reversals require stronger displacement so ~1 Hz cardiogenic
+        # pulses are rejected while quiet slow breaths and full-excursion fast breaths pass.
+        if dur_s < 0.75:
+            req = 0.11 + 0.24 * min(1.0, max(0.0, (0.75 - dur_s) / 0.40))
+        else:
+            req = 0.11
+        return req * sc
+
+    # Pass 1: wipe individual sub-threshold lobes BEFORE grouping so tiny ripples inside
+    # a multi-second hold/pause cannot merge onto an adjacent real inhalation or exhalation.
+    kept = []
+    for s, a, b in raw_lobes:
+        exc = abs(float(y[min(b - 1, n - 1)] - y[a]))
+        sc = local_scale(0.5 * (a + b) / fs)
+        if exc < req_excursion((b - a) / fs, sc):
+            core[a:b] = 0
+        else:
+            kept.append((s, a, b))
+
+    # Group remaining lobes into alternating movements (only merging across brief <0.8 s gaps).
+    groups = []
+    max_join = round(0.8 * fs)
+    for s, a, b in kept:
+        if groups and groups[-1][0] == s and a - groups[-1][2] <= max_join:
+            groups[-1][2] = b
+            groups[-1][3].append((a, b))
+        else:
+            groups.append([s, a, b, [(a, b)]])
 
     # Cache local breath scale per initial group and recompute only when two groups merge.
     for g in groups:
@@ -294,13 +316,7 @@ def _prune_belt_ripples(core, y, fs):
         for idx, (_, a, b, _, sc) in enumerate(groups):
             exc = abs(float(y[min(b - 1, n - 1)] - y[a]))
             dur_s = (b - a) / fs
-            # Brief (<0.75 s) reversals require stronger displacement so ~1 Hz cardiogenic
-            # pulses are rejected while quiet slow breaths and full-excursion fast breaths pass.
-            if dur_s < 0.75:
-                req = 0.11 + 0.24 * min(1.0, max(0.0, (0.75 - dur_s) / 0.40))
-            else:
-                req = 0.11
-            ratio = exc / max(req * sc, 1e-12)
+            ratio = exc / max(req_excursion(dur_s, sc), 1e-12)
             if ratio < worst_ratio:
                 worst_ratio = ratio
                 worst_idx = idx
@@ -309,7 +325,11 @@ def _prune_belt_ripples(core, y, fs):
         _, _, _, segs, _ = groups.pop(worst_idx)
         for a, b in segs:
             core[a:b] = 0
-        if 0 < worst_idx < len(groups) and groups[worst_idx - 1][0] == groups[worst_idx][0]:
+        if (
+            0 < worst_idx < len(groups)
+            and groups[worst_idx - 1][0] == groups[worst_idx][0]
+            and groups[worst_idx][1] - groups[worst_idx - 1][2] <= max_join
+        ):
             right = groups.pop(worst_idx)
             groups[worst_idx - 1][2] = right[2]
             groups[worst_idx - 1][3].extend(right[3])
