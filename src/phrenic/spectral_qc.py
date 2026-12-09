@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -421,7 +422,7 @@ def _downsample_minmax(t: np.ndarray, y: np.ndarray, max_points: int = 3600) -> 
     edges = np.linspace(0, n, bins + 1, dtype=int)
     out_t: list[float] = []
     out_y: list[float] = []
-    for a, b in zip(edges[:-1], edges[1:]):
+    for a, b in itertools.pairwise(edges):
         if b <= a:
             continue
         seg = y[a:b]
@@ -514,7 +515,7 @@ def render_spectral_figure(
         ax_wave.set_ylabel("Signal", fontsize=8.5, color=_SLATE)
         ax_wave.tick_params(labelsize=8.0, colors=_SLATE, labelbottom=False)
         ax_wave.spines[["top", "right"]].set_visible(False)
-        handles, labels = ax_wave.get_legend_handles_labels()
+        handles, _labels = ax_wave.get_legend_handles_labels()
         if handles:
             ax_wave.legend(loc="upper right", ncol=3, fontsize=7.4, frameon=True, facecolor="white", framealpha=0.88)
         ax_wave.set_title(
