@@ -11,6 +11,7 @@ from phrenic import (
     Hardware,
     Physiology,
     Protocol,
+    luma_to_cd_m2,
     pupil_from_state,
     simulate,
     simulate_respiration,
@@ -318,3 +319,12 @@ def test_broadband_1f_spontaneous_wander(recording):
     assert low_p > mid_p > high_p
     assert np.all(wander["pupil_true_mm"] >= 1.8)
     assert np.all(wander["pupil_true_mm"] <= 8.5)
+
+
+def test_luma_to_cd_m2_mapping_and_validation():
+    assert luma_to_cd_m2(0.0) == pytest.approx(8.0)
+    assert luma_to_cd_m2(1.0) == pytest.approx(88.0)
+    arr = luma_to_cd_m2(np.array([0.0, 0.5, 1.0]), ambient_cd_m2=4.0, peak_cd_m2=100.0, gamma=2.0)
+    np.testing.assert_allclose(arr, [4.0, 29.0, 104.0])
+    with pytest.raises(ValueError, match="finite"):
+        luma_to_cd_m2(np.array([0.5, np.nan]))

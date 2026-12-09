@@ -56,7 +56,7 @@ from .priors import (
     clinical_deviant,
     demographic_prior_params,
 )
-from .pupil import pupil_from_state, watson_yellott_diameter_mm
+from .pupil import luma_to_cd_m2, pupil_from_state, watson_yellott_diameter_mm
 from .qc import WindowInspection, inspect_window, run_detection_qc
 from .registry import (
     EVIDENCE_TIERS,
@@ -141,6 +141,7 @@ __all__ = [
     "imu_from_state",
     "infer_polarity",
     "inspect_window",
+    "luma_to_cd_m2",
     "meg_head_coils_from_volume",
     "motion_artifact_wave",
     "pupil_from_state",

@@ -49,6 +49,29 @@ def watson_yellott_diameter_mm(
     return float(diameter) if np.ndim(luminance_cd_m2) == 0 else diameter
 
 
+def luma_to_cd_m2(
+    luma,
+    *,
+    ambient_cd_m2: float = 8.0,
+    peak_cd_m2: float = 80.0,
+    gamma: float = 2.2,
+):
+    """Map normalised video/screen luma in [0, 1] to display luminance in cd/m^2.
+
+    Uses an sRGB-like power-law electro-optical transfer function plus an
+    ambient room floor (ambient_cd_m2 + peak_cd_m2 * clip(luma, 0, 1)^gamma).
+    """
+    if not (0.0 <= ambient_cd_m2 < np.inf) or not (0.0 <= peak_cd_m2 < np.inf):
+        raise ValueError("ambient_cd_m2 and peak_cd_m2 must be finite and nonnegative")
+    if not (0.0 < gamma < np.inf):
+        raise ValueError("gamma must be finite and positive")
+    arr = np.asarray(luma, dtype=float)
+    if np.any(~np.isfinite(arr)):
+        raise ValueError("luma must be finite")
+    lum = ambient_cd_m2 + peak_cd_m2 * np.power(np.clip(arr, 0.0, 1.0), gamma)
+    return float(lum) if np.ndim(luma) == 0 else lum
+
+
 def pupil_from_state(
     state: PhysiologicalState,
     hardware: Hardware,
