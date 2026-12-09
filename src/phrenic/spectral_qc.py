@@ -168,7 +168,9 @@ def _robust_psd_db(
     return f, db, p
 
 
-def _pick_respiratory_f0(f_w: np.ndarray, p_med: np.ndarray, f_hi: float) -> tuple[float, float]:
+def _pick_respiratory_f0(
+    f_w: np.ndarray, p_med: np.ndarray, f_hi: float, *, max_resp_hz: float = 0.75
+) -> tuple[float, float]:
     """Pick respiratory fundamental f0 (Hz) and peak prominence (dB) without locking onto 1/f drift edges."""
     # Restrict peak/prominence search to f >= 0.04 Hz so the detrended DC (0 Hz) null
     # cannot inflate prominence for a flat low-frequency drift shelf at 0.08–0.12 Hz.
@@ -176,7 +178,7 @@ def _pick_respiratory_f0(f_w: np.ndarray, p_med: np.ndarray, f_hi: float) -> tup
     f_sub = f_w[sub_m]
     p_sub = p_med[sub_m]
     p_db = 10.0 * np.log10(np.maximum(p_sub, 1e-30))
-    hi_resp = min(0.75, f_hi)
+    hi_resp = min(max_resp_hz, f_hi)
     peaks, props = signal.find_peaks(p_db, prominence=0.5)
     cands: list[tuple[int, float, float]] = []
     for k, idx in enumerate(peaks):
@@ -210,6 +212,7 @@ def compute_spectral_qc(
     clip_mask: np.ndarray | None = None,
     loose_mask: np.ndarray | None = None,
     companion_channels: dict[str, tuple[np.ndarray, float, np.ndarray]] | None = None,
+    sensor: str | None = None,
 ) -> SpectralQC | None:
     """Compute time-frequency SQI, robust log-frequency Welch PSD, and optional cross-channel coherence."""
     x_raw = np.asarray(sig, float)
@@ -261,13 +264,18 @@ def compute_spectral_qc(
     _, p_mean = signal.welch(xi, fs=fs, nperseg=nperseg, average="mean", detrend="linear")
 
     f_hi = min(2.5, 0.45 * fs)
-    resp_m = (f_w >= 0.08) & (f_w <= min(0.75, f_hi))
+    # Direct airway sensors carry no cardiac pulsation, so fast panting/hyperventilation
+    # peaks above 0.75 Hz (45-96 bpm) are genuine breathing rather than cardiac noise.
+    allow_pant = sensor in {"airflow", "nasal_pressure", "capnogram"}
+    max_resp_hz = min(1.60, f_hi) if allow_pant else min(0.75, f_hi)
+    f0_hz, f0_prom_db = _pick_respiratory_f0(f_w, p_med, f_hi, max_resp_hz=max_resp_hz)
+    resp_hi_active = min(max(0.75, 1.25 * f0_hz), f_hi) if (allow_pant and f0_hz > 0.70) else min(0.75, f_hi)
+    resp_m = (f_w >= 0.08) & (f_w <= resp_hi_active)
     wide_m = (f_w >= 0.05) & (f_w <= f_hi)
     hf_m = (f_w >= 0.85) & (f_w <= f_hi)
     if not resp_m.any() or float(p_med[wide_m].sum()) <= 0.0:
         return None
 
-    f0_hz, f0_prom_db = _pick_respiratory_f0(f_w, p_med, f_hi)
     f0_idx = int(np.argmin(np.abs(f_w - f0_hz))) if f0_hz > 0 else int(np.flatnonzero(resp_m)[0])
     ref_psd = float(p_med[f0_idx]) if f0_hz > 0 else float(np.max(p_med[resp_m]))
     if ref_psd <= 0.0:
@@ -295,7 +303,7 @@ def compute_spectral_qc(
     )
     P = np.abs(Z) ** 2
 
-    m_resp = (f_st >= 0.08) & (f_st <= min(0.75, f_hi))
+    m_resp = (f_st >= 0.08) & (f_st <= resp_hi_active)
     m_wide = (f_st >= 0.05) & (f_st <= f_hi)
     p_resp_t = P[m_resp].sum(axis=0)
     p_wide_t = P[m_wide].sum(axis=0)

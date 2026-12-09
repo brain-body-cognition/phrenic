@@ -140,15 +140,20 @@ def _faults(x, t, fs, sensor, clip_mask, loose_mask):
         if float(np.ptp(y)) <= 1e-9 * max(1.0, float(np.max(np.abs(y)))):
             loose[lo:hi] = True
             continue
+        y_min, y_max = float(np.min(y)), float(np.max(y))
         # Digitiser plateaux are equal to machine precision. Real low-flow and
         # CO2 plateaux and DC end-volume dwells can be perfectly flat as well.
         tol = 8 * np.finfo(float).eps * max(abs(y).max(), 1e-12)
+        rail_tol = max(tol, 0.005 * scale)
+        min_rail_n = 3 if sensor == "ac_belt" else max(3, round(0.05 * fs))
         for i, j in _runs(abs(np.diff(y)) <= tol):
             j += 1
             if j - i < 3:
                 continue
             value = y[i]
-            extreme = value <= low + tol or value >= high - tol
+            # True amplifier rail clipping sits at the segment's actual min/max ceiling,
+            # not merely at the 99th percentile where neighbouring samples still rise higher.
+            extreme = (value <= y_min + rail_tol) or (value >= y_max - rail_tol)
             left = lo + i
             right = lo + j
             midrange = low + 0.15 * scale < value < high - 0.15 * scale
@@ -161,7 +166,7 @@ def _faults(x, t, fs, sensor, clip_mask, loose_mask):
             if zero_dropout or frozen_belt:
                 loose[left:right] = True
                 continue
-            if extreme and sensor != "capnogram" and (j - i) / fs < 4:
+            if extreme and sensor != "capnogram" and (j - i) >= min_rail_n and (j - i) / fs < 4:
                 # A smooth arrival at a volume extremum is physiological.
                 # A hard limiter interrupts a moving flank on both edges.
                 d = abs(np.diff(y[max(0, i - _window(fs, 0.25)) : min(len(y), j + _window(fs, 0.25))]))

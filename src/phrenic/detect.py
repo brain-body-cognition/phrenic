@@ -181,6 +181,12 @@ def _transients(x, fs, sensor, external):
         jerk = np.zeros(len(x), bool)
         if fs > 4 and len(x) > 18:
             jerk = energy > max(0.20 * scale, 2.5 * np.quantile(energy, 0.95))
+    elif sensor in {"airflow", "nasal_pressure"}:
+        # Direct airway sensors can carry habitual CPAP blower hum or brisk panting
+        # reversals on every breath; require energy well above habitual 95th-pct transitions.
+        jerk = np.zeros(len(x), bool)
+        if fs > 4 and len(x) > 18:
+            jerk = energy > max(0.20 * scale, 2.5 * np.quantile(energy, 0.95))
     guard = maximum_filter1d(swallow, _window(fs, 0.8))
     motion = maximum_filter1d(jerk & ~guard, _window(fs, 0.8)) | external
     swallow &= ~maximum_filter1d(motion, _window(fs, 0.5))

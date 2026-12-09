@@ -51,6 +51,7 @@ class CohortQCRecord:
     motion_pct: float
     median_rate_bpm: float | None
     spectral_f0_bpm: float | None
+    spectral_f0_prominence_db: float | None
     sqi_mean: float | None
     sqi_p10: float | None
     low_sqi_pct: float | None
@@ -220,6 +221,7 @@ def qc_record(
     sqi_p10 = float(sqc.sqi_p10) if sqc is not None else None
     low_sqi_pct = (100.0 * float(sqc.low_sqi_fraction)) if sqc is not None else None
     f0_bpm = (60.0 * float(sqc.f0_hz)) if (sqc is not None and sqc.f0_hz > 0) else None
+    f0_prom = float(sqc.f0_prominence_db) if sqc is not None else None
     harm_conc = float(sqc.harmonic_concentration) if sqc is not None else None
     spike_lift = float(sqc.spike_lift_db) if sqc is not None else None
 
@@ -285,6 +287,7 @@ def qc_record(
         motion_pct=motion_pct,
         median_rate_bpm=med_rate,
         spectral_f0_bpm=f0_bpm,
+        spectral_f0_prominence_db=f0_prom,
         sqi_mean=sqi_mean,
         sqi_p10=sqi_p10,
         low_sqi_pct=low_sqi_pct,
@@ -396,7 +399,9 @@ def cohort_systemic_alerts(records: Sequence[CohortQCRecord]) -> list[str]:
         if r.median_rate_bpm is not None
         and r.spectral_f0_bpm is not None
         and r.spectral_f0_bpm > 4.0
-        and abs(r.median_rate_bpm - r.spectral_f0_bpm) / r.spectral_f0_bpm > 0.25
+        and (r.spectral_f0_prominence_db is None or r.spectral_f0_prominence_db >= 4.0)
+        and abs(r.median_rate_bpm - r.spectral_f0_bpm) > 3.5
+        and abs(r.median_rate_bpm - r.spectral_f0_bpm) / r.spectral_f0_bpm > 0.28
     ]
     if len(mismatches) >= 2:
         sample = ", ".join(mismatches[:5]) + ("..." if len(mismatches) > 5 else "")

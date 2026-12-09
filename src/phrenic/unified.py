@@ -704,6 +704,7 @@ def detect_respiration(
         clip_mask=ann.landmarks.clip_mask,
         loose_mask=ann.landmarks.loose_mask,
         companion_channels=companion_for_spectral or None,
+        sensor=primary_sensor,
     )
     ann.breaths, qc_warnings, advisories, qc_summary = run_detection_qc(
         ann.breaths,

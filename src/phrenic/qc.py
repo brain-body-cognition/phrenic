@@ -155,6 +155,7 @@ def run_detection_qc(
             time_s=primary_time_s,
             clip_mask=clip_mask,
             loose_mask=loose_mask,
+            sensor=primary_sensor,
         )
     sqc_dict = sqc.summary_dict() if sqc is not None else {}
 
@@ -302,18 +303,28 @@ def run_detection_qc(
                 worst_anomaly = (f"Auto-flagged: lowest SQI ({sqc.sqi_trace[lo_i]:.2f})", tc - 10.0, tc + 10.0)
         if sqc.sqi_mean >= 0.50 and sqc.f0_hz >= 0.08 and sqc.f0_prominence_db >= 4.0:
             f0_bpm = 60.0 * sqc.f0_hz
-            rel_diff = abs(med_rate_bpm - f0_bpm) / max(f0_bpm, 1.0)
-            if rel_diff > 0.28 and n_breaths >= 12:
+            abs_diff = abs(med_rate_bpm - f0_bpm)
+            rel_diff = abs_diff / max(f0_bpm, 1.0)
+            # Require > 3.5 bpm (~1.75 Welch bins at 30 s) so 1-bin quantization at slow rates
+            # never fires a false mismatch warning.
+            if rel_diff > 0.28 and abs_diff > 3.5 and n_breaths >= 12:
                 warnings.append(
                     f"Detected breathing rate ({med_rate_bpm:.1f} bpm) disagrees with spectral fundamental "
                     f"({f0_bpm:.1f} bpm) — check for over-splitting, missed breaths, or harmonic locking."
                 )
         for cs in sqc.cross_channels.values():
-            if cs.kind == "respiratory" and cs.coh_at_f0 is not None and cs.coh_at_f0 < 0.35:
-                warnings.append(
-                    f"Low cross-channel coherence ({cs.coh_at_f0:.2f} at f0) between primary channel and "
-                    f"{cs.label} — inspect secondary respiratory sensor for slip, decoupling, or timing offset."
-                )
+            if cs.kind == "respiratory" and cs.coh_at_f0 is not None:
+                if cs.key == "thermistor":
+                    if cs.coh_at_f0 < 0.25:
+                        advisories.append(
+                            f"Secondary thermistor shows weak coherence ({cs.coh_at_f0:.2f} at f0) with primary "
+                            "respiration — common during mouth-breathing or overnight sleep displacement."
+                        )
+                elif cs.coh_at_f0 < 0.35:
+                    warnings.append(
+                        f"Low cross-channel coherence ({cs.coh_at_f0:.2f} at f0) between primary channel and "
+                        f"{cs.label} — inspect secondary respiratory sensor for slip, decoupling, or timing offset."
+                    )
 
     if med_rate_bpm < 30.0 and short_frac > 0.10 and n_breaths >= 12:
         warnings.append(
