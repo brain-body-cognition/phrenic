@@ -300,7 +300,7 @@ def run_detection_qc(
                 lo_i = int(np.argmin(sqc.sqi_trace))
                 tc = float(sqc.stft_time_s[lo_i])
                 worst_anomaly = (f"Auto-flagged: lowest SQI ({sqc.sqi_trace[lo_i]:.2f})", tc - 10.0, tc + 10.0)
-        if sqc.sqi_mean >= 0.50 and sqc.f0_hz >= 0.08:
+        if sqc.sqi_mean >= 0.50 and sqc.f0_hz >= 0.08 and sqc.f0_prominence_db >= 4.0:
             f0_bpm = 60.0 * sqc.f0_hz
             rel_diff = abs(med_rate_bpm - f0_bpm) / max(f0_bpm, 1.0)
             if rel_diff > 0.28 and n_breaths >= 12:

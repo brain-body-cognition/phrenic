@@ -72,6 +72,7 @@ class SpectralQC:
     psd_median_db: np.ndarray
     psd_mean_db: np.ndarray
     f0_hz: float
+    f0_prominence_db: float
     harmonic_concentration: float
     resp_band_fraction: float
     spike_lift_db: float
@@ -101,6 +102,7 @@ class SpectralQC:
             "low_sqi_fraction": float(self.low_sqi_fraction),
             "spectral_f0_hz": float(self.f0_hz),
             "spectral_f0_bpm": float(60.0 * self.f0_hz),
+            "spectral_f0_prominence_db": float(self.f0_prominence_db),
             "harmonic_concentration": float(self.harmonic_concentration),
             "resp_band_snr": float(self.resp_band_fraction),
             "spike_lift_db": float(self.spike_lift_db),
@@ -166,6 +168,40 @@ def _robust_psd_db(
     return f, db, p
 
 
+def _pick_respiratory_f0(f_w: np.ndarray, p_med: np.ndarray, f_hi: float) -> tuple[float, float]:
+    """Pick respiratory fundamental f0 (Hz) and peak prominence (dB) without locking onto 1/f drift edges."""
+    # Restrict peak/prominence search to f >= 0.04 Hz so the detrended DC (0 Hz) null
+    # cannot inflate prominence for a flat low-frequency drift shelf at 0.08–0.12 Hz.
+    sub_m = (f_w >= 0.04) & (f_w <= f_hi)
+    f_sub = f_w[sub_m]
+    p_sub = p_med[sub_m]
+    p_db = 10.0 * np.log10(np.maximum(p_sub, 1e-30))
+    hi_resp = min(0.75, f_hi)
+    peaks, props = signal.find_peaks(p_db, prominence=0.5)
+    cands: list[tuple[int, float, float]] = []
+    for k, idx in enumerate(peaks):
+        fv = float(f_sub[idx])
+        if 0.08 <= fv <= hi_resp:
+            cands.append((int(idx), float(props["prominences"][k]), float(p_db[idx])))
+
+    if cands:
+        # Filter out flat low-frequency AC-knee drift shelves (< 1.5 dB prominence below 0.14 Hz)
+        # whenever a clearer interior respiratory peak exists above 0.14 Hz.
+        sharp_mid = [c for c in cands if f_sub[c[0]] >= 0.14 and c[1] >= 1.5]
+        pool = [c for c in cands if not (f_sub[c[0]] < 0.14 and c[1] < 1.5)] if sharp_mid else cands
+        # Prefer strongest raw power among genuine peaks (keeps f0 ahead of weaker 2xf0 harmonics),
+        # with a modest prominence bonus so a true narrow peak beats a broad drift lump.
+        p_max = max(c[2] for c in pool)
+        best = max(pool, key=lambda c: (c[2] - p_max) + 0.30 * min(c[1], 12.0))
+        return float(f_sub[best[0]]), float(best[1])
+
+    resp_m = (f_sub >= 0.08) & (f_sub <= hi_resp)
+    if not resp_m.any():
+        return 0.0, 0.0
+    idx_raw = int(np.flatnonzero(resp_m)[int(np.argmax(p_sub[resp_m]))])
+    return float(f_sub[idx_raw]), 0.0
+
+
 def compute_spectral_qc(
     sig: np.ndarray,
     fs: float,
@@ -204,6 +240,7 @@ def compute_spectral_qc(
             psd_median_db=zeros_db,
             psd_mean_db=zeros_db.copy(),
             f0_hz=0.0,
+            f0_prominence_db=0.0,
             harmonic_concentration=0.0,
             resp_band_fraction=0.0,
             spike_lift_db=0.0,
@@ -230,13 +267,14 @@ def compute_spectral_qc(
     if not resp_m.any() or float(p_med[wide_m].sum()) <= 0.0:
         return None
 
-    ref_psd = float(np.max(p_med[resp_m]))
+    f0_hz, f0_prom_db = _pick_respiratory_f0(f_w, p_med, f_hi)
+    f0_idx = int(np.argmin(np.abs(f_w - f0_hz))) if f0_hz > 0 else int(np.flatnonzero(resp_m)[0])
+    ref_psd = float(p_med[f0_idx]) if f0_hz > 0 else float(np.max(p_med[resp_m]))
     if ref_psd <= 0.0:
         ref_psd = float(np.max(p_med[wide_m]))
     psd_med_db = 10.0 * np.log10(np.maximum(p_med / max(ref_psd, 1e-20), 1e-10))
     psd_mean_db = 10.0 * np.log10(np.maximum(p_mean / max(ref_psd, 1e-20), 1e-10))
 
-    f0_hz = float(f_w[resp_m][np.argmax(p_med[resp_m])])
     h1 = np.abs(f_w - f0_hz) <= max(0.06, 0.22 * f0_hz)
     h2 = np.abs(f_w - 2.0 * f0_hz) <= max(0.08, 0.22 * f0_hz)
     wide_sum = max(float(p_med[wide_m].sum()), 1e-20)
@@ -372,6 +410,7 @@ def compute_spectral_qc(
         psd_median_db=psd_med_db,
         psd_mean_db=psd_mean_db,
         f0_hz=f0_hz,
+        f0_prominence_db=f0_prom_db,
         harmonic_concentration=harm_conc,
         resp_band_fraction=resp_frac,
         spike_lift_db=spike_lift_db,
@@ -518,8 +557,9 @@ def render_spectral_figure(
         handles, _labels = ax_wave.get_legend_handles_labels()
         if handles:
             ax_wave.legend(loc="upper right", ncol=3, fontsize=7.4, frameon=True, facecolor="white", framealpha=0.88)
+        lbl_wave = primary_label if len(primary_label) <= 44 else primary_label[:43] + "…"
         ax_wave.set_title(
-            f"Primary Breathing Trace ({primary_label}, {t_hi - t_lo:.0f} s) — aligned with spectrogram & SQI below",
+            f"Primary Breathing Trace ({lbl_wave}, {t_hi - t_lo:.0f} s) — aligned with spectrogram & SQI below",
             loc="left",
             fontsize=9.1,
             weight="bold",
@@ -577,11 +617,16 @@ def render_spectral_figure(
                 labelcolor="white",
             )
 
+    if has_wave:
+        spec_prefix = "Time–Frequency Spectrogram"
+    else:
+        lbl_spec = primary_label if len(primary_label) <= 24 else primary_label[:23] + "…"
+        spec_prefix = f"Time–Frequency Spectrogram ({lbl_spec})"
     ax_spec.set_title(
-        f"Time–Frequency Spectrogram ({primary_label}) · Spectral f0 = {sqc.f0_hz:.2f} Hz ({60 * sqc.f0_hz:.1f} bpm) · "
-        f"Harmonic purity = {100 * sqc.harmonic_concentration:.0f}% · Spike lift = {sqc.spike_lift_db:+.1f} dB",
+        f"{spec_prefix} · f0 = {sqc.f0_hz:.2f} Hz ({60 * sqc.f0_hz:.1f} bpm) · "
+        f"Purity = {100 * sqc.harmonic_concentration:.0f}% · Spike lift = {sqc.spike_lift_db:+.1f} dB",
         loc="left",
-        fontsize=9.1,
+        fontsize=9.0,
         weight="bold",
         color=_INK,
     )

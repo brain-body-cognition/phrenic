@@ -329,7 +329,18 @@ def _sort_worst_first(records: Sequence[CohortQCRecord]) -> list[CohortQCRecord]
 def summarize_cohort_qc(records: Sequence[CohortQCRecord]) -> pd.DataFrame:
     """Return a worst-first sorted cohort QC summary DataFrame (one row per recording)."""
     ordered = _sort_worst_first(records)
-    return pd.DataFrame([r.to_row() for r in ordered])
+    df = pd.DataFrame([r.to_row() for r in ordered])
+    if not df.empty and "median_rate_bpm" in df:
+        rates = df["median_rate_bpm"].to_numpy(float)
+        fin = rates[np.isfinite(rates)]
+        if len(fin) >= 4:
+            med = float(np.median(fin))
+            mad_sd = float(1.4826 * np.median(np.abs(fin - med)))
+            scale = mad_sd if mad_sd >= 0.5 else float(np.std(fin))
+            df["cohort_rate_z"] = (rates - med) / scale if scale >= 0.5 else np.nan
+        else:
+            df["cohort_rate_z"] = np.nan
+    return df
 
 
 def cohort_systemic_alerts(records: Sequence[CohortQCRecord]) -> list[str]:
@@ -475,6 +486,8 @@ def render_cohort_contact_sheet(
             ax.xaxis.set_minor_locator(mticker.NullLocator())
             ax.set_yticks([-30, 0])
             bpm_txt = f"{rec.median_rate_bpm:.0f} bpm" if rec.median_rate_bpm is not None else "n/a"
+            if rec.rate_norm_z is not None and np.isfinite(rec.rate_norm_z) and abs(rec.rate_norm_z) >= 2.0:
+                bpm_txt += f" ({rec.rate_norm_z:+.1f}SD)"
             ax.set_title(f"{rid_short} · SQI {sqi_txt} · {bpm_txt}", fontsize=7.5, weight="bold", color=col if col != _TEAL else _INK, pad=3)
             if is_bottom:
                 ax.set_xticklabels(["0.1", "0.3", "1.0"])
@@ -635,16 +648,25 @@ def _make_cohort_overview_figure(df: pd.DataFrame, records: Sequence[CohortQCRec
     ok3 = np.isfinite(r_det) & np.isfinite(r_sp) & (r_sp > 0)
     if ok3.any():
         hi = max(30.0, float(np.nanpercentile(np.concatenate([r_det[ok3], r_sp[ok3]]), 98)) * 1.1)
+        # Shade typical quiet-adult resting norm band (~10.3-22.7 bpm, +/-2 SD) so abnormally low/high rates jump out.
+        ax3.axhspan(10.3, 22.7, color=_TEAL, alpha=0.07, zorder=0)
+        ax3.axvspan(10.3, 22.7, color=_TEAL, alpha=0.07, zorder=0)
         ax3.plot([0, hi], [0, hi], color="#94a3b8", ls="--", lw=1.0, zorder=1)
         ax3.scatter(r_sp[ok3], r_det[ok3], c=[c for c, o in zip(colors, ok3, strict=True) if o], s=36, alpha=0.85, edgecolors="white", lw=0.5, zorder=3)
         for r in records:
-            if r.median_rate_bpm and r.spectral_f0_bpm and abs(r.median_rate_bpm - r.spectral_f0_bpm) / max(r.spectral_f0_bpm, 1.0) > 0.25:
+            is_mismatch = (
+                r.median_rate_bpm
+                and r.spectral_f0_bpm
+                and abs(r.median_rate_bpm - r.spectral_f0_bpm) / max(r.spectral_f0_bpm, 1.0) > 0.25
+            )
+            is_rate_outlier = r.rate_norm_z is not None and np.isfinite(r.rate_norm_z) and abs(r.rate_norm_z) >= 2.5
+            if is_mismatch or is_rate_outlier:
                 ax3.annotate(r.run_id[:14], (r.spectral_f0_bpm, r.median_rate_bpm), xytext=(4, 3), textcoords="offset points", fontsize=7.2, color=_VERMILION)
         ax3.set_xlim(0, hi)
         ax3.set_ylim(0, hi)
     ax3.set_xlabel("Spectral f0 (bpm)", fontsize=8.5, color=_SLATE)
     ax3.set_ylabel("phrenic median rate (bpm)", fontsize=8.5, color=_SLATE)
-    ax3.set_title("Detected Rate vs. Spectral Fundamental", loc="left", fontsize=9.5, weight="bold", color=_INK)
+    ax3.set_title("Detected Rate vs. Spectral f0 (shaded = resting ±2 SD)", loc="left", fontsize=9.5, weight="bold", color=_INK)
 
     mdur = df["max_duration_s"].to_numpy(float)
     lift = df["spike_lift_db"].to_numpy(float)
@@ -748,6 +770,7 @@ def save_cohort_qc_report(
         alerts_html = f"<div class='callout'><h3>Study-Wide Systemic Alerts</h3><ul>{items}</ul></div>"
 
     trows = []
+    cohort_z_map = dict(zip(df["run_id"], df.get("cohort_rate_z", [np.nan] * len(df)), strict=True))
     for r in ordered:
         badge_cls = {"pass": "b-ok", "advisory": "b-info", "warning": "b-warn", "unusable": "b-bad"}[r.status]
         rid_cell = (
@@ -755,6 +778,8 @@ def save_cohort_qc_report(
             if r.report_path
             else html.escape(r.run_id)
         )
+        cz = cohort_z_map.get(r.run_id, np.nan)
+        z_txt = f"{fmt(r.rate_norm_z, '{:+.1f}')} / {fmt(cz, '{:+.1f}')}"
         trows.append(
             f'<tr data-status="{r.status}">'
             f"<td><strong>{rid_cell}</strong></td>"
@@ -764,6 +789,7 @@ def save_cohort_qc_report(
             f"<td>{r.clipped_pct:.1f}% / {r.loose_pct:.1f}%</td>"
             f"<td>{r.n_qc_pass}/{r.n_breaths}</td>"
             f"<td>{fmt(r.median_rate_bpm, '{:.1f}')} / {fmt(r.spectral_f0_bpm, '{:.1f}')}</td>"
+            f"<td>{z_txt}</td>"
             f"<td>{fmt(r.max_duration_s, '{:.1f} s')}</td>"
             f"<td>{fmt(r.spike_lift_db, '{:+.1f} dB')}</td>"
             f"<td class='warn-col'>{html.escape('; '.join(r.warnings)) or '—'}</td>"
@@ -850,7 +876,7 @@ def save_cohort_qc_report(
     <thead>
       <tr>
         <th>Run ID</th><th>Status</th><th>SQI</th><th>Usable</th><th>Clip / Loose</th>
-        <th>Breaths (QC)</th><th>Rate / f0 (bpm)</th><th>Max Cycle</th><th>HF Lift</th><th>Warnings</th>
+        <th>Breaths (QC)</th><th>Rate / f0 (bpm)</th><th>Rate z (Norm / Cohort)</th><th>Max Cycle</th><th>HF Lift</th><th>Warnings</th>
       </tr>
     </thead>
     <tbody>{''.join(trows)}</tbody>
