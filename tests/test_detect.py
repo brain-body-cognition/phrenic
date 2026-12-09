@@ -514,7 +514,7 @@ def test_cli_detect_roundtrip_and_tier2(tmp_path):
     for name in ("breaths.tsv", "events.tsv", "resp_events.tsv", "sensor_events.tsv", "metadata.json"):
         assert (det_dir / name).is_file()
     meta = json.loads((det_dir / "metadata.json").read_text())
-    assert meta["phrenic_version"] == "0.6.0"
+    assert meta["phrenic_version"] == "0.7.0"
     assert meta["run_id"] == "sim_acbelt"
     assert meta["sensor"] == "ac_belt"
     assert meta["tier2"] is False

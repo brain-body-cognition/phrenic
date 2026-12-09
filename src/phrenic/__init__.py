@@ -1,6 +1,6 @@
 """Mechanistic lung, chest-wall, and multi-sensor modelling of human breathing."""
 
-__version__ = "0.6.0"
+__version__ = "0.7.0"
 
 from .api import simulate_respiration, simulate_sensors_from_flow
 from .cardiac_resp import CardiacRespResult, extract_cardiac_respiration
