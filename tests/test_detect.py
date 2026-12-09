@@ -1138,3 +1138,78 @@ def test_rsa_phase_lag_flags_ac_belt_lead_and_respects_boundaries(tmp_path):
     base_ev = {"rsa_plv": 0.80, "rsa_sd_bpm": 2.0, "rsa_resp_hz": 0.25, "rsa_alignment": 0.85, "rsa_implied_ac_hp_hz": 0.08}
     assert _rsa_ac_phase_warning("belt", 1, {**base_ev, "rsa_phase_lag_s": 0.18}) is None
     assert _rsa_ac_phase_warning("belt", 1, {**base_ev, "rsa_phase_lag_s": 0.25}) is not None
+
+
+def test_qc_sense_checks_decoupled_belt_spike_norms_and_inspect_window(tmp_path):
+    from phrenic import detect_respiration
+
+    # Build a 160 s recording with a 35 s noisy decoupled stretch AND a 25x belt-tug spike.
+    rng = np.random.default_rng(42)
+    sim = simulate(
+        Physiology(rate_bpm=15.0, rsa_amp_bpm=4.0),
+        Protocol(duration_s=160.0, fs=50.0),
+        Hardware(sensors=("ac_belt", "ecg"), ecg_fs=250.0),
+        seed=4,
+    )
+    belt = sim["ac_belt"].copy()
+    t = sim["time_s"]
+    amp = float(np.ptp(np.quantile(belt, [0.05, 0.95])))
+    # 35 s decoupled belt with low-amplitude analogue noise (diff != 0, no breathing).
+    decoupled = (t >= 95.0) & (t <= 130.0)
+    belt[decoupled] = 0.015 * amp * rng.standard_normal(int(decoupled.sum()))
+    # 25x belt tug spike at 45–47 s.
+    tug = (t >= 45.0) & (t <= 47.0)
+    belt[tug] += 25.0 * amp * np.sin(np.pi * (t[tug] - 45.0) / 2.0)
+
+    res = detect_respiration(
+        {"ac_belt": (belt, 50.0), "ecg": (sim["ecg"], 250.0, sim["ecg_time_s"])},
+        polarity=1,
+        run_id="bad_belt_qc",
+    )
+    assert "qc_pass" in res.breaths.columns and "qc_flags" in res.breaths.columns
+    # Decoupled 35 s stretch must be caught in loose_mask rather than stitched as one 35 s breath.
+    assert res.landmarks.loose_mask[(t >= 100.0) & (t <= 125.0)].mean() > 0.80
+    assert float(res.breaths["duration_s"].max()) < 20.0
+    assert any("loose" in w.lower() for w in res.warnings)
+    assert any("amplitude spike" in w.lower() for w in res.warnings)
+    assert res.qc_summary["n_qc_pass"] < len(res.breaths)
+
+    # Arbitrary window inspection returns stats + saves a clean diagnostic plot.
+    win = res.inspect_window(90.0, 135.0, output_path=tmp_path / "win_decoupled.png")
+    assert (tmp_path / "win_decoupled.png").is_file()
+    assert win.stats["loose_pct"] > 50.0
+    assert win.stats["duration_s"] == pytest.approx(45.0)
+
+    # Custom windows work inside save_detection_report().
+    html_path = res.save_report(tmp_path / "qc_custom.html", windows=[(40.0, 55.0), (90.0, 135.0)])
+    html_text = html_path.read_text(encoding="utf-8")
+    assert "Check Warnings" in html_text
+    assert "Max Cycle / Max Amp" in html_text
+
+    # Polarity contradiction warning when user forces polarity=-1 on a positive belt with ECG.
+    clean_sim = simulate(
+        Physiology(rate_bpm=15.0, rsa_amp_bpm=4.0),
+        Protocol(duration_s=120.0, fs=50.0),
+        Hardware(sensors=("rip", "ecg"), ecg_fs=250.0),
+        seed=5,
+    )
+    wrong_pol = detect_respiration(
+        {"rip": (clean_sim["rip_volume"], 50.0), "ecg": (clean_sim["ecg"], 250.0, clean_sim["ecg_time_s"])},
+        polarity=-1,
+    )
+    assert any("opposes strong cardiac rsa" in w.lower() for w in wrong_pol.warnings)
+
+    # Normative advisory fires on very slow paced breathing (6 bpm vs ~16.5 bpm norm).
+    slow_sim = simulate(
+        Physiology(rate_bpm=6.0, rate_sd_bpm=0.2),
+        Protocol(duration_s=140.0, fs=50.0),
+        Hardware(sensors=("rip",)),
+        seed=6,
+    )
+    slow_res = detect_respiration({"rip": (slow_sim["rip_volume"], 50.0)}, polarity=1, age=30)
+    assert any("typical resting norms" in a.lower() for a in slow_res.advisories)
+
+    # Wrong airflow units (e.g. mL/s instead of L/s) trigger a calibrated units warning.
+    af_sim = simulate_respiration(duration_s=90.0, fs=50.0, seed=7)
+    bad_units = detect_respiration({"airflow": (af_sim["flow_l_s"] * 1000.0, 50.0)})
+    assert any("calibration units" in w.lower() for w in bad_units.warnings)

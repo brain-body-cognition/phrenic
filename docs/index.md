@@ -8,7 +8,7 @@ Everything runs in pure NumPy and SciPy with no external binaries. You can explo
 
 - **[Physiological Model](model.md):** How the lung, chest-wall, gas-exchange, and heartbeat core works, how quiet rest compares against real human spirometry, and core solver equations.
 - **[Sensors & Evidence Tiers](sensors.md):** Reference for built-in and opt-in sensors, entry-point defaults, evidence tiers, hardware parameters, and calibration limits.
-- **[Landmarks & Event Detection](detection.md):** Quick-start guide for `detect_respiration()`, visual QC reports (`save_detection_report()`, `phrenic detect --report`), AC-belt phase-lead checks, and event annotation—paired with [How Accurate Is It?](detection-performance.md) and [Technical Validation](detection-validation.md).
+- **[Landmarks & Event Detection](detection.md):** Quick-start guide for `detect_respiration()`, event annotation, and AC-belt phase-lead checks—paired with [Quality Control & Diagnostics](detection-qc.md), [How Accurate Is It?](detection-performance.md), and [Technical Validation](detection-validation.md).
 - **[Optical fNIRS](fnirs.md):** Deep-dive on the two-layer scalp and cortical optical model, wavelength and optode geometry, cross-cohort ranges, and `neuroresp` integration.
 - **[Pupil Diameter](pupil.md):** Deep-dive on the eye-tracker pupil model, empirical breath-harmonic calibration, shared pupil/EOG blink handling, and task-pupillometry bounds.
 - **[Custom Sensors & Inference](sbi-and-extensibility.md):** How to separate biology from recording hardware, plug in a new sensor, sample age-free or demographic priors, and infer hidden parameters from waveforms.

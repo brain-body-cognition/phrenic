@@ -68,11 +68,20 @@ def _select_zoom_windows(
     clip_mask: np.ndarray,
     loose_mask: np.ndarray,
     fs: float,
+    worst_anomaly: tuple[str, float, float] | None = None,
+    custom_windows: list[tuple[float, float]] | None = None,
 ) -> list[tuple[str, float, float]]:
     """Choose 3 informative 35 s trace windows: clean median, widest-HDI/flagged, and event/late."""
     t0, t1 = float(t[0]), float(t[-1])
     total = t1 - t0
     win = min(36.0, max(12.0, 0.30 * total))
+
+    if custom_windows:
+        return [
+            (f"Custom window {i + 1}", max(t0, float(a)), min(t1, float(b)))
+            for i, (a, b) in enumerate(custom_windows)
+            if min(t1, float(b)) > max(t0, float(a))
+        ] or [("Full recording", t0, t1)]
 
     def clamp_window(center: float) -> tuple[float, float]:
         a = max(t0, min(center - 0.5 * win, t1 - win))
@@ -114,26 +123,33 @@ def _select_zoom_windows(
     # 2. Automatic widest-uncertainty or flagged segment.
     flag_label = "Widest timing interval"
     c2 = t0 + 0.55 * total
-    if not breaths.empty and "start_s_hdi_lo" in breaths:
-        hw_s = 0.5 * (breaths["start_s_hdi_hi"] - breaths["start_s_hdi_lo"]).to_numpy(float)
-        hw_p = 0.5 * (breaths["insp_end_s_hdi_hi"] - breaths["insp_end_s_hdi_lo"]).to_numpy(float)
-        hw_max = np.fmax(hw_s, hw_p)
-        if np.isfinite(hw_max).any():
-            best_i = int(np.nanargmax(hw_max))
-            c2 = float(breaths["start_s"].iat[best_i])
-            flag_label = f"Auto-flagged: widest Nominal 90% timing interval (+/-{1000 * hw_max[best_i]:.0f} ms)"
-    if clip_mask.any():
-        spans = _mask_spans(clip_mask, t, fs)
-        if spans:
-            ca, cb = max(spans, key=lambda s: s[1] - s[0])
-            a_c, b_c = clamp_window(0.5 * (ca + cb))
-            if not overlaps_existing(a_c, b_c):
-                c2 = 0.5 * (ca + cb)
-                flag_label = "Auto-flagged: rail-clipped segment"
-    a2, b2 = clamp_window(c2)
-    if overlaps_existing(a2, b2):
-        a2, b2 = clamp_window(t0 + 0.55 * total)
-    chosen.append((flag_label, a2, b2))
+    if worst_anomaly is not None:
+        w_lbl, wa, wb = worst_anomaly
+        span_w = max(win, min(90.0, (wb - wa) + 16.0))
+        c_a = max(t0, min(0.5 * (wa + wb) - 0.5 * span_w, t1 - span_w))
+        a2, b2 = c_a, min(t1, c_a + span_w)
+        chosen.append((w_lbl, a2, b2))
+    else:
+        if not breaths.empty and "start_s_hdi_lo" in breaths:
+            hw_s = 0.5 * (breaths["start_s_hdi_hi"] - breaths["start_s_hdi_lo"]).to_numpy(float)
+            hw_p = 0.5 * (breaths["insp_end_s_hdi_hi"] - breaths["insp_end_s_hdi_lo"]).to_numpy(float)
+            hw_max = np.fmax(hw_s, hw_p)
+            if np.isfinite(hw_max).any():
+                best_i = int(np.nanargmax(hw_max))
+                c2 = float(breaths["start_s"].iat[best_i])
+                flag_label = f"Auto-flagged: widest Nominal 90% timing interval (+/-{1000 * hw_max[best_i]:.0f} ms)"
+        if clip_mask.any():
+            spans = _mask_spans(clip_mask, t, fs)
+            if spans:
+                ca, cb = max(spans, key=lambda s: s[1] - s[0])
+                a_c, b_c = clamp_window(0.5 * (ca + cb))
+                if not overlaps_existing(a_c, b_c):
+                    c2 = 0.5 * (ca + cb)
+                    flag_label = "Auto-flagged: rail-clipped segment"
+        a2, b2 = clamp_window(c2)
+        if overlaps_existing(a2, b2):
+            a2, b2 = clamp_window(t0 + 0.55 * total)
+        chosen.append((flag_label, a2, b2))
 
     # 3. Highlighted respiratory event or late-run window.
     c3 = t0 + 0.80 * total
@@ -182,6 +198,22 @@ def _make_timeline_figure(
 
     td, yd = _downsample_minmax(t, sig)
     ax.plot(td, yd, color=_INK, lw=0.8, zorder=3)
+    # Use robust percentile y-limits when isolated extreme spikes would flatten the overview.
+    fin = yd[np.isfinite(yd)]
+    if fin.size >= 20:
+        q01, q99 = float(np.quantile(fin, 0.01)), float(np.quantile(fin, 0.99))
+        q_span = max(q99 - q01, 1e-9)
+        full_span = float(np.max(fin) - np.min(fin))
+        if full_span > 3.0 * q_span:
+            y_lo = q01 - 0.35 * q_span
+            y_hi = q99 + 0.35 * q_span
+            ax.set_ylim(y_lo, y_hi)
+            hi_t = td[np.isfinite(yd) & (yd > y_hi)]
+            lo_t = td[np.isfinite(yd) & (yd < y_lo)]
+            if len(hi_t):
+                ax.scatter(hi_t, np.full_like(hi_t, y_hi - 0.03 * q_span), marker="^", s=16, color=_VERMILION, zorder=6, label="Off-scale spike")
+            if len(lo_t):
+                ax.scatter(lo_t, np.full_like(lo_t, y_lo + 0.03 * q_span), marker="v", s=16, color=_VERMILION, zorder=6)
 
     # Shaded fault & event spans.
     used_labels: set[str] = set()
@@ -241,11 +273,16 @@ def _make_zoom_figure(
     events: pd.DataFrame,
     clip_mask: np.ndarray,
     loose_mask: np.ndarray,
+    worst_anomaly: tuple[str, float, float] | None = None,
+    custom_windows: list[tuple[float, float]] | None = None,
 ) -> str:
     from matplotlib.backends.backend_agg import FigureCanvasAgg
     from matplotlib.figure import Figure
 
-    windows = _select_zoom_windows(t, breaths, events, clip_mask, loose_mask, fs)
+    windows = _select_zoom_windows(
+        t, breaths, events, clip_mask, loose_mask, fs,
+        worst_anomaly=worst_anomaly, custom_windows=custom_windows,
+    )
     fig = Figure(figsize=(11.5, 2.55 * len(windows)), layout="constrained", facecolor="white")
     FigureCanvasAgg(fig)
     axes = fig.subplots(len(windows), 1)
@@ -369,6 +406,7 @@ def save_detection_report(
     fs: float | None = None,
     time_s: np.ndarray | None = None,
     title: str | None = None,
+    windows: list[tuple[float, float]] | None = None,
 ) -> Path:
     """Write a fast, self-contained HTML visual QC report for a single recording."""
     out = Path(output_path)
@@ -380,7 +418,9 @@ def save_detection_report(
         sensor = result.primary_sensor
         channels_supplied = result.channels_supplied
         warnings_list = list(result.warnings)
+        advisories_list = list(getattr(result, "advisories", ()))
         abstentions_list = list(result.abstentions)
+        qc_summary = dict(getattr(result, "qc_summary", {}) or {})
         channel_qc = result.channel_qc
         sig = result.primary_signal if signal is None else np.asarray(signal, float)
         t = result.primary_time_s if time_s is None else np.asarray(time_s, float)
@@ -391,7 +431,9 @@ def save_detection_report(
         primary_channel = sensor
         channels_supplied = (sensor,)
         warnings_list = []
+        advisories_list = []
         abstentions_list = []
+        qc_summary = dict(result.summary.get("qc_summary", {}) or {})
         channel_qc = {}
         cardiac_resp = None
         rate_hz = float(fs if fs is not None else result.summary.get("sampling_rate_hz", 1.0))
@@ -430,7 +472,11 @@ def save_detection_report(
         else None
     )
     zoom_b64 = (
-        _make_zoom_figure(t, plot_sig, rate_hz, breaths, events, clip_mask, loose_mask)
+        _make_zoom_figure(
+            t, plot_sig, rate_hz, breaths, events, clip_mask, loose_mask,
+            worst_anomaly=qc_summary.get("worst_anomaly_window"),
+            custom_windows=windows,
+        )
         if has_wave
         else None
     )
@@ -447,6 +493,8 @@ def save_detection_report(
         badge_text, badge_cls = "Timing Abstained", "badge-warn"
     elif warnings_list or clip_pct > 2.0 or loose_pct > 10.0:
         badge_text, badge_cls = "Check Warnings", "badge-warn"
+    elif advisories_list:
+        badge_text, badge_cls = "Check Advisories", "badge-info"
     else:
         badge_text, badge_cls = "QC Pass", "badge-ok"
 
@@ -489,10 +537,11 @@ def save_detection_report(
 
     # Warnings / abstentions HTML.
     notices_html = ""
-    if warnings_list or abstentions_list:
+    if warnings_list or advisories_list or abstentions_list:
         items = "".join(f"<li><strong>Warning:</strong> {html.escape(w)}</li>" for w in warnings_list)
+        items += "".join(f"<li><strong>Advisory:</strong> {html.escape(a)}</li>" for a in advisories_list)
         items += "".join(f"<li><strong>Abstention:</strong> {html.escape(a)}</li>" for a in abstentions_list)
-        notices_html = f"<div class='callout'><h3>Warnings &amp; Abstentions</h3><ul>{items}</ul></div>"
+        notices_html = f"<div class='callout'><h3>Quality Control Notices</h3><ul>{items}</ul></div>"
 
     # Channel QC table.
     qc_html = ""
@@ -553,6 +602,16 @@ def save_detection_report(
         )
     extra_html = "".join(f"<p class='note'>{n}</p>" for n in extra_notes)
 
+    n_qc_pass = qc_summary.get("n_qc_pass")
+    max_dur_val = qc_summary.get("max_duration_s", float(np.nanmax(breaths["duration_s"])) if n_breaths else np.nan)
+    max_amp_val = qc_summary.get("max_amplitude_ratio", np.nan)
+    rate_z_val = qc_summary.get("rate_norm_z", np.nan)
+    breaths_chip = f"{n_qc_pass}/{n_breaths} pass" if n_qc_pass is not None else str(n_breaths)
+    rate_chip = fmt(med_rate, "{:.1f} bpm")
+    if rate_z_val is not None and np.isfinite(rate_z_val):
+        rate_chip += f" (z={rate_z_val:+.1f})"
+    extremes_chip = f"{fmt(max_dur_val, '{:.1f} s')} / {fmt(max_amp_val, '{:.1f}×')}"
+
     page_title = title or f"Phrenic Detection QC — {primary_channel}"
     html_doc = f"""<!DOCTYPE html>
 <html lang="en">
@@ -570,6 +629,7 @@ def save_detection_report(
   .badge {{ padding: 4px 11px; border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap; }}
   .badge-ok {{ background: #dcfce7; color: #166534; }}
   .badge-warn {{ background: #fef3c7; color: #92400e; }}
+  .badge-info {{ background: #e0f2fe; color: #075985; }}
   .chips {{ display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 16px; }}
   .chip {{ background: white; border: 1px solid #e2e8f0; border-radius: 8px; padding: 8px 12px; min-width: 120px; }}
   .chip .k {{ font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: {_SLATE}; }}
@@ -603,8 +663,9 @@ def save_detection_report(
   <div class="chips">
     <div class="chip"><div class="k">Usable</div><div class="v">{usable_pct:.1f}%</div></div>
     <div class="chip"><div class="k">Clipped / Loose / Motion</div><div class="v">{clip_pct:.1f}% / {loose_pct:.1f}% / {motion_pct:.1f}%</div></div>
-    <div class="chip"><div class="k">Breaths</div><div class="v">{n_breaths}</div></div>
-    <div class="chip"><div class="k">Median Rate</div><div class="v">{fmt(med_rate, '{:.1f} bpm')}</div></div>
+    <div class="chip"><div class="k">Breaths (QC Pass)</div><div class="v">{breaths_chip}</div></div>
+    <div class="chip"><div class="k">Median Rate (Norm z)</div><div class="v">{rate_chip}</div></div>
+    <div class="chip"><div class="k">Max Cycle / Max Amp</div><div class="v">{extremes_chip}</div></div>
     <div class="chip"><div class="k">Nominal 90% timing interval</div><div class="v">±{fmt(hdi_s_ms, '{:.0f}')} / ±{fmt(hdi_p_ms, '{:.0f}')} ms</div></div>
     <div class="chip"><div class="k">I:E / Dwell (pk, tr)</div><div class="v">{fmt(med_ie, '{:.2f}')} ({fmt(med_pk_dw, '{:.2f}')}, {fmt(med_tr_dw, '{:.2f}')} s)</div></div>
   </div>

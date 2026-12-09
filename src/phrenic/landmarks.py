@@ -180,12 +180,30 @@ def _faults(x, t, fs, sensor, clip_mask, loose_mask):
             for i, j in _runs(amp < max(tol, scale * 1e-7)):
                 if j - i >= fs * 4:
                     loose[lo + i : lo + j] = True
+        # Sustained noisy decoupled belt/impedance stretches (>= 28 s with < 22% of
+        # clean tidal excursion) carry analogue noise (so diff != 0) yet contain no
+        # breathing. The 28 s floor preserves bounded voluntary holds and clinical apnoeas.
+        if sensor in {"ac_belt", "belt", "rip", "impedance"} and (hi - lo) >= round(60 * fs):
+            ys = gaussian_filter1d(y, max(0.5, fs * 0.18), mode="nearest")
+            w4 = _window(fs, 4.0)
+            amp4 = maximum_filter1d(ys, w4) - minimum_filter1d(ys, w4)
+            # Smooth the 4 s envelope lightly so a brief 0.5 s twitch does not split
+            # a sustained 30+ s decoupled belt stretch into sub-threshold fragments.
+            amp4_s = gaussian_filter1d(amp4, max(0.5, fs * 1.5), mode="nearest")
+            pos_amp = amp4[amp4 > tol]
+            if pos_amp.size >= round(20 * fs):
+                base_amp = float(np.median(pos_amp))
+                if base_amp > tol:
+                    quiet_floor = max(tol, 0.22 * base_amp)
+                    for i, j in _runs(amp4_s < quiet_floor):
+                        if (j - i) / fs >= 28.0:
+                            loose[lo + i : lo + j] = True
         # A flatline flag (including an upstream ADC flag) describes the
         # samples, not their cause. Recover only a quiet, bounded interval
         # with recognisable breaths on both flanks of this continuous clock.
         if sensor in FLOW_SENSORS or sensor in {"thermistor", "rip", "ac_belt", "belt", "impedance"}:
             for i, j in _runs(loose[lo:hi]):
-                if not 10 <= (j - i) / fs <= 120:
+                if not 10 <= (j - i) / fs <= 28:
                     continue
                 span = _window(fs, 14)
                 flanks = (y[max(0, i - span) : i], y[j : j + span])
@@ -383,9 +401,12 @@ def _prune_belt_ripples(core, y, fs, fast_hz: float = 0.0):
 def _states(v, fs, sensor, y=None, fast_hz: float = 0.0):
     # Use local slope scale so that attenuation and posture changes do not
     # determine the threshold for the remainder of the night.
-    ref = pd.Series(abs(v)).rolling(_window(fs, 20), center=True, min_periods=1).quantile(0.88).to_numpy()
+    av = abs(v)
+    v_cap = float(np.quantile(av, 0.85))
+    av_win = np.minimum(av, 3.0 * v_cap) if v_cap > 0 else av
+    ref = pd.Series(av_win).rolling(_window(fs, 20), center=True, min_periods=1).quantile(0.88).to_numpy()
     fraction = 0.025 if sensor in FLOW_SENSORS or sensor == "thermistor" else 0.095
-    threshold = fraction * np.maximum(ref, np.quantile(abs(v), 0.9) * 0.15)
+    threshold = fraction * np.maximum(ref, np.quantile(av_win, 0.9) * 0.15)
     core = np.where(v > threshold, 1, np.where(v < -threshold, -1, 0)).astype(np.int16)
     if sensor in {"rip", "belt", "ac_belt", "impedance"}:
         min_lobe_s = min(0.18, max(0.08, 0.22 / fast_hz)) if fast_hz > 0.65 else 0.18

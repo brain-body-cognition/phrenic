@@ -48,6 +48,7 @@ from .priors import (
     demographic_prior_params,
 )
 from .pupil import pupil_from_state, watson_yellott_diameter_mm
+from .qc import WindowInspection, inspect_window, run_detection_qc
 from .registry import (
     EVIDENCE_TIERS,
     OPT_IN_SENSORS,
@@ -98,6 +99,7 @@ __all__ = [
     "Protocol",
     "SensorSpec",
     "SimulationPosterior",
+    "WindowInspection",
     "__version__",
     "annotate_respiration",
     "apply_dc_rip_realism",
@@ -117,6 +119,7 @@ __all__ = [
     "fuse_rip_straps",
     "imu_from_state",
     "infer_polarity",
+    "inspect_window",
     "meg_head_coils_from_volume",
     "motion_artifact_wave",
     "pupil_from_state",
@@ -126,6 +129,7 @@ __all__ = [
     "replay_sensor_array",
     "resolve_mechanics_params",
     "resp_emg_from_state",
+    "run_detection_qc",
     "save_detection_report",
     "save_simulation_figure",
     "score_burst_window",

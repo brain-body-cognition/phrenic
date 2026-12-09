@@ -30,6 +30,7 @@ from .landmarks import (
     _segments,
     extract_landmarks,
 )
+from .qc import WindowInspection, inspect_window, run_detection_qc
 
 _DIRECT_PRIORITY = (
     "airflow",
@@ -82,17 +83,44 @@ class DetectionResult:
     channel_qc: dict[str, dict]
     warnings: tuple[str, ...]
     abstentions: tuple[str, ...]
+    advisories: tuple[str, ...] = ()
+    qc_summary: dict = field(default_factory=dict)
     fusion: FusionResult | None = None
     cardiac_resp: CardiacRespResult | None = None
     primary_signal: np.ndarray = field(default_factory=lambda: np.array([], float), repr=False)
     primary_time_s: np.ndarray = field(default_factory=lambda: np.array([], float), repr=False)
     primary_fs: float = 0.0
 
-    def save_report(self, output_path: str | Path, *, title: str | None = None) -> Path:
+    def save_report(
+        self,
+        output_path: str | Path,
+        *,
+        title: str | None = None,
+        windows: list[tuple[float, float]] | None = None,
+    ) -> Path:
         """Render a self-contained routine HTML QC report for this detection run."""
         from .report import save_detection_report
 
-        return save_detection_report(self, output_path, title=title)
+        return save_detection_report(self, output_path, title=title, windows=windows)
+
+    def inspect_window(
+        self,
+        start_s: float,
+        end_s: float,
+        *,
+        output_path: str | Path | None = None,
+        show_states: bool = True,
+        title: str | None = None,
+    ) -> WindowInspection:
+        """Compute summary statistics and render a focused QC plot for [start_s, end_s]."""
+        return inspect_window(
+            self,
+            start_s,
+            end_s,
+            output_path=output_path,
+            show_states=show_states,
+            title=title,
+        )
 
 
 def _unpack_channel(name: str, spec) -> tuple[np.ndarray, float, np.ndarray]:
@@ -257,6 +285,10 @@ def detect_respiration(
     tier2: bool = False,
     ac_highpass_hz: float = 0.05,
     allow_cardiac_derived: bool = False,
+    age: float | None = None,
+    sex: str | None = None,
+    height_cm: float | None = None,
+    bmi: float | None = None,
     run_id: str = "run",
 ) -> DetectionResult:
     """Unified multi-channel respiratory landmark, event, timing interval, and QC detector.
@@ -527,12 +559,14 @@ def detect_respiration(
     sec_starts_list: list[np.ndarray] = []
     sec_peaks_list: list[np.ndarray] = []
     dual_strap_pair: tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, float] | None = None
+    dual_strap_counts: tuple[int, int] | None = None
     if fusion is not None and len(fusion.used_channels) == 2 and fusion.raw_straps is not None:
         secondary_keys.extend(["rip_chest", "rip_abdomen"])
         c_raw, a_raw = fusion.raw_straps
         pol_use = ann.polarity.polarity if ann.polarity.polarity in (-1, 1) else 1
         l_ch = extract_landmarks(c_raw, fusion.fs, sensor="rip", time_s=fusion.time_s, polarity=pol_use)
         l_ab = extract_landmarks(a_raw, fusion.fs, sensor="rip", time_s=fusion.time_s, polarity=pol_use)
+        dual_strap_counts = (len(l_ch.breaths), len(l_ab.breaths))
         if not l_ch.breaths.empty and not l_ab.breaths.empty:
             aligned = any("aligned" in n.lower() for n in fusion.notes)
             lag_s = float(fusion.phase_lag_s) if (aligned and fusion.phase_lag_s is not None) else 0.0
@@ -613,6 +647,30 @@ def detect_respiration(
     rsa_warn = _rsa_ac_phase_warning(primary_sensor, ann.polarity.polarity, ann.polarity.evidence)
     if rsa_warn is not None:
         warnings.append(rsa_warn)
+    ann.breaths, qc_warnings, advisories, qc_summary = run_detection_qc(
+        ann.breaths,
+        ann.events,
+        primary_sig,
+        primary_t,
+        primary_fs,
+        primary_sensor,
+        ann.landmarks.clip_mask,
+        ann.landmarks.loose_mask,
+        ann.polarity,
+        ann.scores,
+        polarity_override=(polarity in (-1, 1)),
+        ecg=ecg_arr,
+        ecg_fs=ecg_fs,
+        ppg=ppg_arr,
+        ppg_fs=ppg_fs,
+        dual_strap_counts=dual_strap_counts,
+        age=age,
+        sex=sex,
+        height_cm=height_cm,
+        bmi=bmi,
+    )
+    warnings.extend(qc_warnings)
+    ann.summary["qc_summary"] = qc_summary
     if ann.polarity.status == "unknown":
         abstentions.append(
             "Belt polarity unresolved (no strong cardiac RSA or airflow anchor) — "
@@ -641,6 +699,7 @@ def detect_respiration(
         "channels_supplied": tuple(raw_names),
         "secondary_channels": all_secondary,
         "warnings": tuple(warnings),
+        "advisories": tuple(advisories),
         "abstentions": tuple(abstentions),
     }
 
@@ -662,6 +721,8 @@ def detect_respiration(
         channel_qc=channel_qc,
         warnings=tuple(warnings),
         abstentions=tuple(abstentions),
+        advisories=tuple(advisories),
+        qc_summary=qc_summary,
         fusion=fusion,
         cardiac_resp=None,
         primary_signal=primary_sig,
