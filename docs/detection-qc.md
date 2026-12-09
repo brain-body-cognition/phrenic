@@ -131,5 +131,27 @@ For *N* ≤ 25 runs, the 5×5 contact sheets show every recording together; for 
 
 *Full-run spectrogram + continuous SQI contact sheet across the same 19 recordings, showing when artefacts or amplitude drops occur across the entire 8-minute session.*
 
-For exact formulas, threshold values, empirical calibration across six cohorts, and the full `SpectralQC` / `qc_summary` API specification, continue to the [QC Technical Reference](detection-qc-reference.md).
+![Cohort 5x5 contact sheet of log-frequency spectra and rate SD flags on real BIDMC ICU recordings](figures/qc_cohort_contact_spectral.png)
+
+*Log-frequency spectral contact sheet across the same 19 recordings: cardiac-lock splitting (`bidmc_13 · 58 bpm (+13.7SD)`) and slow mechanical breathing (`bidmc_05 · 6 bpm (-3.4SD)`) stand out immediately.*
+
+## Reproducible QC for papers and sharing
+
+Every step of `phrenic`'s detection and quality control is deterministic (no random seed required). To keep your manuscript Methods numbers locked to the exact QC table and software version, export the summary CSV and JSON provenance sidecar alongside the HTML dashboard:
+
+```python
+from phrenic import cohort_qc_methods_summary, save_cohort_qc_report
+
+save_cohort_qc_report(
+    records,
+    "qc/cohort_qc.html",
+    save_csv="qc/cohort_qc.csv",
+    save_provenance_json="qc/cohort_qc_provenance.json",
+)
+print(cohort_qc_methods_summary(records))
+```
+
+The same deterministic summary paragraph is also embedded at the bottom of `cohort_qc.html`, and every row of `cohort_qc.csv` records `phrenic_version` alongside both normative (`rate_norm_z`) and cohort-relative (`cohort_rate_z`) breathing-rate z-scores.
+
+For exact formulas, threshold values, empirical calibration across nine cohorts, and the full `SpectralQC` / `qc_summary` API specification, continue to the [QC Technical Reference](detection-qc-reference.md).
 

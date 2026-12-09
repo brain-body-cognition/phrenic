@@ -6,6 +6,7 @@ import base64
 import html
 import io
 import itertools
+import json
 import math
 from collections import Counter
 from collections.abc import Sequence
@@ -88,6 +89,7 @@ class CohortQCRecord:
         """Return a flat JSON/DataFrame-friendly scalar dictionary for this run."""
         return {
             "run_id": self.run_id,
+            "phrenic_version": __version__,
             "status": self.status,
             "primary_channel": self.primary_channel,
             "primary_sensor": self.primary_sensor,
@@ -102,6 +104,7 @@ class CohortQCRecord:
             "motion_pct": self.motion_pct,
             "median_rate_bpm": self.median_rate_bpm,
             "spectral_f0_bpm": self.spectral_f0_bpm,
+            "spectral_f0_prominence_db": self.spectral_f0_prominence_db,
             "sqi_mean": self.sqi_mean,
             "sqi_p10": self.sqi_p10,
             "low_sqi_pct": self.low_sqi_pct,
@@ -412,6 +415,34 @@ def cohort_systemic_alerts(records: Sequence[CohortQCRecord]) -> list[str]:
     return alerts
 
 
+def cohort_qc_methods_summary(records: Sequence[CohortQCRecord]) -> str:
+    """Build a deterministic, copy-ready Methods/provenance summary paragraph from cohort QC records."""
+    if not records:
+        return "No recordings supplied."
+    n = len(records)
+    n_pass = sum(r.status == "pass" for r in records)
+    n_adv = sum(r.status == "advisory" for r in records)
+    n_warn = sum(r.status == "warning" for r in records)
+    n_un = sum(r.status == "unusable" for r in records)
+    tot_b = sum(r.n_breaths for r in records)
+    tot_p = sum(r.n_qc_pass for r in records)
+    sqis = [r.sqi_mean for r in records if r.sqi_mean is not None and np.isfinite(r.sqi_mean)]
+    rates = [r.median_rate_bpm for r in records if r.median_rate_bpm is not None and np.isfinite(r.median_rate_bpm)]
+    sensors = Counter(r.primary_sensor for r in records).most_common()
+    sensor_txt = ", ".join(f"{s} (n={c})" for s, c in sensors)
+    sqi_txt = f"{float(np.median(sqis)):.2f} (IQR {float(np.percentile(sqis, 25)):.2f}–{float(np.percentile(sqis, 75)):.2f})" if sqis else "n/a"
+    rate_txt = f"{float(np.median(rates)):.1f} bpm" if rates else "n/a"
+    ret_pct = 100.0 * tot_p / max(tot_b, 1)
+    return (
+        f"Respiratory detection and automated quality control were performed deterministically with phrenic "
+        f"v{__version__} across {n} recordings ({sensor_txt}). "
+        f"Run-level triage classified {n_pass} as QC Pass, {n_adv} as Check Advisories, {n_warn} as Check Warnings, "
+        f"and {n_un} as Unusable (median time–frequency SQI {sqi_txt}; median breathing rate {rate_txt}). "
+        f"Across all recordings, {tot_p:,} of {tot_b:,} detected breath cycles ({ret_pct:.1f}%) passed per-breath "
+        f"quality checks (qc_pass=True)."
+    )
+
+
 def _status_color(rec: CohortQCRecord) -> str:
     if rec.status == "unusable" or (rec.sqi_mean is not None and rec.sqi_mean < 0.65) or rec.loose_pct > 5.0:
         return _VERMILION
@@ -698,6 +729,8 @@ def save_cohort_qc_report(
     title: str | None = None,
     max_contact_runs: int = 25,
     include_clean_sample: bool = True,
+    save_csv: str | Path | None = None,
+    save_provenance_json: str | Path | None = None,
 ) -> Path:
     """Write a self-contained HTML cohort QC triage dashboard with 5x5 contact sheets."""
     if not records:
@@ -708,6 +741,27 @@ def save_cohort_qc_report(
     ordered = _sort_worst_first(records)
     df = summarize_cohort_qc(ordered)
     alerts = cohort_systemic_alerts(ordered)
+    methods_txt = cohort_qc_methods_summary(ordered)
+
+    if save_csv is not None:
+        csv_path = Path(save_csv)
+        csv_path.parent.mkdir(parents=True, exist_ok=True)
+        df.to_csv(csv_path, index=False)
+    if save_provenance_json is not None:
+        json_path = Path(save_provenance_json)
+        json_path.parent.mkdir(parents=True, exist_ok=True)
+        prov = {
+            "phrenic_version": __version__,
+            "n_recordings": len(ordered),
+            "status_counts": {s: sum(r.status == s for r in ordered) for s in ("pass", "advisory", "warning", "unusable")},
+            "total_breaths": int(sum(r.n_breaths for r in ordered)),
+            "total_qc_pass_breaths": int(sum(r.n_qc_pass for r in ordered)),
+            "cohort_median_sqi": float(np.nanmedian(df["sqi_mean"])) if df["sqi_mean"].notna().any() else None,
+            "cohort_median_rate_bpm": float(np.nanmedian(df["median_rate_bpm"])) if df["median_rate_bpm"].notna().any() else None,
+            "systemic_alerts": alerts,
+            "methods_summary": methods_txt,
+        }
+        json_path.write_text(json.dumps(prov, indent=2), encoding="utf-8")
 
     n = len(ordered)
     n_pass = sum(r.status == "pass" for r in ordered)
@@ -886,6 +940,11 @@ def save_cohort_qc_report(
     </thead>
     <tbody>{''.join(trows)}</tbody>
   </table>
+
+  <h2>Reproducibility &amp; Methods Summary</h2>
+  <div class="callout" style="background:white; border-left-color:{_TEAL};">
+    <p style="margin:0;">{html.escape(methods_txt)}</p>
+  </div>
 </div>
 <script>
 function filterRows() {{

@@ -11,7 +11,7 @@ Computed by `compute_spectral_qc()` in `src/phrenic/spectral_qc.py` and attached
 - Computes two Welch power spectral densities on the median-centred, linearly detrended primary signal using `nperseg = min(N, max(32, round(30 · fs)))`:
   - **Robust median Welch** (`average="median"`): suppresses isolated belt tugs and posture spikes, recovering clean respiratory fundamentals (`f0`), `2×f0` harmonics, and cardiac peaks.
   - **Raw mean Welch** (`average="mean"`): sensitive to transient broadband bursts.
-- **Spectral fundamental (`f0_hz`):** frequency bin with maximum median-Welch power inside `[0.08, min(0.75, 0.45·fs)] Hz`.
+- **Spectral fundamental (`f0_hz` & `f0_prominence_db`):** strongest genuine interior local peak of median-Welch power (searching `f ≥ 0.03 Hz` so the detrended `0 Hz` DC null cannot manufacture fake prominence) inside `[0.055, hi_resp] Hz`. Flat low-frequency AC-belt drift shelves (`< 1.5 dB` prominence below `0.14 Hz`) are skipped whenever a clearer respiratory peak exists above `0.14 Hz`. For standard belts and impedance `hi_resp = min(0.75, 0.45·fs) Hz`; for direct airway sensors (`airflow`, `nasal_pressure`, `capnogram`), which carry no cardiac pulse, `hi_resp` expands up to `min(2.40, 0.45·fs) Hz` to handle fast panting and hyperventilation cleanly.
 - **Harmonic concentration (`harmonic_concentration`):** fraction of total median-Welch power in `[0.05, f_hi] Hz` (where `f_hi = min(2.5, 0.45·fs)`) lying within the fundamental band `f0 ± max(0.06, 0.22·f0)` or second-harmonic band `2·f0 ± max(0.08, 0.22·f0)`. Crediting `2×f0` avoids penalising naturally asymmetric waveforms (such as spirometry airflow or square-wave capnograms).
 - **Mean/median HF spike lift (`spike_lift_db`):** `10 · log10(sum(P_mean[HF]) / sum(P_med[HF]))` across `[0.85, f_hi] Hz`. Clean recordings sit near `0–2 dB`, mildly bumped lab belts around `+5 dB`, and tug-corrupted belts exceed `+12–20 dB`.
 
@@ -32,7 +32,9 @@ When `detect_respiration()` receives multiple channels, every usable companion c
 - **Companion ECG (`ecg`):** bandpass filtered (`10–30 Hz`), squared, low-pass enveloped (`8 Hz`), peak-picked for physiological R–R intervals (`0.35–1.8 s`), and interpolated into a zero-centred instantaneous heart-rate tachogram (bpm) to measure cardiac respiratory sinus arrhythmia (RSA) coherence directly at `f0`.
 - **Companion PPG (`ppg`):** raw waveform normalised to its overall `0.08–2.5 Hz` peak so both respiratory baseline modulation at `f0` and the cardiac pulse fundamental (`0.85–2.2 Hz`) remain visible on one axis alongside RESP–PPG coherence.
 
-## 3. Hysteresis decoupled-belt masking (`_faults()`)
+## 3. Fault masking, rail clipping, & motion guards
+
+### Hysteresis decoupled-belt masking (`_faults()`)
 
 In `src/phrenic/landmarks.py`, sustained decoupled stretches on belts and thoracic impedance carry analogue electrical noise (`diff(y) != 0`) while respiratory amplitude collapses. A single fixed amplitude cutoff is brittle when tiny ripples briefly cross threshold inside a long dropout.
 
@@ -45,18 +47,28 @@ In `src/phrenic/landmarks.py`, sustained decoupled stretches on belts and thorac
 
 The 26 s core floor preserves bounded voluntary breath holds and clinical apnoeas (verified on 24/24 Szymański voluntary hold and pause traces with zero false masks), while shoulder expansion masks the full decoupled stretch without prematurely terminating on small ripples.
 
-## 4. Six-cohort empirical calibration
+### Actual-extremum rail clipping & airway habitual-transition motion guard
 
-Warning thresholds were calibrated against six real multi-sensor cohorts rather than synthetic-only defaults:
+- **Rail clipping (`_faults()`):** flat plateaux are flagged as voltage-rail clips only when they sit within `0.5%` of the segment's actual `min` or `max` ceiling (not merely the 99th percentile where neighbouring samples still rise higher) and persist for at least `max(3, round(0.05 · fs))` samples (`≥ 50 ms`; `≥ 3` samples on `ac_belt`). This catches true amplifier saturation on ICU impedance and belts without false-flagging quantized spirometry peaks.
+- **Direct-airway motion guard (`_transients()`):** on `capnogram`, `airflow`, and `nasal_pressure`, broadband high-frequency energy is compared against `max(0.20 · scale, 2.5 · quantile(energy, 0.95))` so habitual CPAP blower flutter or brisk panting reversals do not trigger false motion censoring.
 
-| Cohort | Sensor / condition | Calibration outcome |
+## 4. Nine-cohort empirical calibration & stress test (204 recordings)
+
+Thresholds and fault masks were calibrated and visually audited via 5×5 worst-first contact sheets across nine real multi-sensor cohorts spanning seven sensor modalities (`10–400 Hz`):
+
+| Cohort | Sensor / condition | Calibration & audit outcome |
 | :--- | :--- | :--- |
-| **HCP Clean (n = 10)** | 3T MRI AC belt | Median SQI `0.99`; **0 / 10** false warnings |
-| **HCP Known-Bad (n = 6)** | Official `bad_data` logs (flatline / rail) | Mean SQI `0.00`; **6 / 6** caught with warnings |
-| **BIDMC ICU (n = 53)** | Thoracic impedance + ECG + PPG | Median SQI `0.92`; eliminated bogus 0-burst motion and coarse-ADC stiction warnings; genuine rail clipping still flagged |
-| **Canterbury PEEP / CPAP** | Spirometry airflow + chest & abdomen straps | High cross-channel coherence (`0.90–0.96` at `f0`); spectrogram + SQI cleanly expose dead straps and end-of-session dropouts |
+| **HCP Clean (n = 10)** | 3T MRI AC belt + PPG | Median SQI `0.99`; **0 / 10** false signal-fault warnings |
+| **HCP Known-Bad (n = 6)** | Official `bad_data` logs (flatline / rail) | Mean SQI `0.00`; **6 / 6** caught as `unusable` |
+| **BIDMC ICU (n = 19 multi)** | Thoracic impedance + ECG + PPG | Median SQI `0.92`; **69.8%** `qc_pass` (genuine rail clipping & `bidmc_13` cardiac lock caught; 4 clean runs pass) |
+| **CapnoBase (n = 42)** | Anaesthesia capnogram + ECG + PPG | Median SQI `1.00`; clinical CO2 disconnections (`0031`, `0332`, `0370`) sort #1–#3 worst-first |
+| **Canterbury PEEP (n = 19)** | Spirometry airflow + chest & abdomen straps | **97.8%** `qc_pass`; **0 / 19** false motion/clip warnings; dead `Subject44` strap & `1025 s` tail dropout caught |
+| **Canterbury CPAP (n = 30)** | Normal, deep, & fast panting (`30–145 bpm`) | Median SQI `0.99–1.00`; **95.4–100.0%** `qc_pass`; **0 / 30** false clip/motion warnings |
 | **Szymański 2025 (n = 24)** | Voluntary breath holds, pauses, slow, shallow, cough | **0 / 24** runs falsely masked (> 5% loose) by the hysteresis decoupled-belt rule |
-| **Awake lab belts (n = 78)** | Pneumotrace II piezo belts during cognitive tasks | Warning rate dropped from **76 / 78** (over-sensitive) to **31 / 78** genuine-issue runs; 94% continuous masking on the 68 s collapsed hole in `exp2_HD25_r0` |
+| **Schumann (n = 20)** | Awake DC belt + ECG (incl. 4.7 bpm slow breathing) | Median SQI `0.99`; **98.8%** `qc_pass`; **0 / 20** false rate-mismatch warnings |
+| **Synchrony (n = 20)** | Awake spirometry + dual RIP | Median SQI `0.93`; all 4 broken/flatline runs sort #1–#4 worst-first |
+| **BOAS Sleep PSG (n = 15)** | Overnight dual RIP + nasal thermistor | Median SQI `0.90`; **94.0%** `qc_pass`; electrical burst sorted #1, clinical sleep apnoeas preserved |
+| **Awake lab belts (n = 78)** | Pneumotrace II piezo belts during cognitive tasks | Warnings dropped from **76 / 78 → 30 / 78** genuine-issue runs; rate-mismatch false alarms dropped **14 → 1 / 78** |
 
 ## 5. Full sense-check & threshold specification
 
@@ -65,8 +77,8 @@ Warning thresholds were calibrated against six real multi-sensor cohorts rather 
 | Check | Trigger condition | Action / notes |
 | :--- | :--- | :--- |
 | **Degraded time–frequency SQI** | `sqi_mean < 0.65` or `low_sqi_fraction > 0.12` (`SQI < 0.40`) | Auto-zooms worst low-SQI window if no worse anomaly exists |
-| **Spectral vs. detector rate mismatch** | `sqi_mean ≥ 0.50`, `f0_hz ≥ 0.08`, `n_breaths ≥ 12`, and `|med_rate - 60·f0| / (60·f0) > 0.28` | Flags over-splitting, missed breaths, or harmonic locking |
-| **Low respiratory cross-channel coherence** | Companion respiratory channel `coh_at_f0 < 0.35` | Flags slipped, decoupled, or clock-offset secondary strap |
+| **Spectral vs. detector rate mismatch** | `sqi_mean ≥ 0.50`, `f0_hz ≥ 0.08`, `f0_prominence_db ≥ 4.0 dB`, `n_breaths ≥ 12`, `|med_rate - 60·f0| > 3.5 bpm`, and relative diff `> 28%` | Flags over-splitting, missed breaths, or cardiac lock while ignoring 1-bin slow-rate quantization |
+| **Low respiratory cross-channel coherence** | Core companion respiratory channel `coh_at_f0 < 0.35` (secondary `thermistor < 0.25` emits a soft advisory) | Flags slipped, decoupled, or clock-offset secondary strap without false-alarming sleep mouth-breathing |
 | **Loose strap / signal dropout** | `loose_mask.mean() > 1.0%` | Includes flatlines, dropouts, and hysteresis decoupled stretches |
 | **Rail clipping** | `clip_mask.mean() > 0.1%` or any breath flagged `clipped` | Clipped peak depths censored; Tobit depth interval estimated where supported |
 | **Extreme amplitude spike** | `max_amplitude_ratio ≥ 15.0×` median tidal excursion | Caps rolling velocity scale; auto-zooms spike timestamp |
@@ -110,8 +122,19 @@ Warning thresholds were calibrated against six real multi-sensor cohorts rather 
 ## 7. Cohort-level QC & contact sheets (`cohort_qc.py`)
 
 - **`qc_record(result, *, run_id=None, report_path=None, max_trace_window_s=60.0) -> CohortQCRecord`:** extracts scalar summary fields plus compact downsampled thumbnails (~15 KB per recording: `0.05–2.5 Hz` Welch PSDs, ≤ 120-frame STFT/SQI grid, and a capped `≤ max_trace_window_s` trace window auto-centred on `worst_anomaly_window`, lowest-SQI frame, or mid-run).
-- **`summarize_cohort_qc(records) -> pd.DataFrame`:** returns a worst-first sorted table (`unusable → warning → advisory → pass`, then ascending `sqi_mean`).
-- **`cohort_systemic_alerts(records) -> list[str]`:** flags study-wide patterns across *N* ≥ 3–5 runs: high unusable rate (≥ 10%), high breath-level QC attrition (> 20%), systematic rail clipping (≥ 35% of runs clipping > 1%), systematic inverted polarity (≥ 70% negative among RSA-confident runs), systematic AC-belt phase lead (median RSA lag > +180 ms), and multi-run spectral-vs.-detector rate mismatches (≥ 2 runs > 25% off).
+- **`summarize_cohort_qc(records) -> pd.DataFrame`:** returns a worst-first sorted table (`unusable → warning → advisory → pass`, then ascending `sqi_mean`), including `phrenic_version` and robust `cohort_rate_z` (SDs from cohort median ± 1.4826 × MAD).
+- **`cohort_systemic_alerts(records) -> list[str]`:** flags study-wide patterns across *N* ≥ 3–5 runs: high unusable rate (≥ 10%), high breath-level QC attrition (> 20%), systematic rail clipping (≥ 35% of runs clipping > 1%), systematic inverted polarity (≥ 70% negative among RSA-confident runs), systematic AC-belt phase lead (median RSA lag > +180 ms), and multi-run spectral-vs.-detector rate mismatches (≥ 2 runs with `f0_prominence_db ≥ 4 dB`, `> 3.5 bpm`, and `> 28%` disagreement).
+- **`cohort_qc_methods_summary(records) -> str`:** builds a deterministic, copy-ready Methods/provenance summary paragraph locked to the exact `phrenic` version and QC counts.
 - **`render_cohort_contact_sheet(records, *, kind="trace" | "spectrogram" | "spectral", ncols=5, max_runs=25, title=None)`:** builds a compact small-multiples figure hiding any unused trailing cells cleanly.
-- **`save_cohort_qc_report(records, output_path, *, title=None, max_contact_runs=25, include_clean_sample=True)`:** generates a single standalone HTML triage dashboard with KPI chips, systemic alerts, 2×2 cohort summary scatters, all three 5×5 contact sheets (plus a clean spot-check sample when *N* > `max_contact_runs`), and an offline filterable worst-first triage table linking to individual `report_path` files.
+- **`save_cohort_qc_report(records, output_path, *, title=None, max_contact_runs=25, include_clean_sample=True, save_csv=None, save_provenance_json=None)`:** generates a single standalone HTML triage dashboard with KPI chips, systemic alerts, 2×2 cohort summary scatters, all three 5×5 contact sheets (plus a clean spot-check sample when *N* > `max_contact_runs`), an offline filterable worst-first triage table, embedded Methods/provenance text, and optional CSV/JSON exports.
+
+## 8. Reproducing the documentation figures
+
+All six real open-licence QC figures in `docs/figures/` can be regenerated deterministically from PhysioNet's public `BIDMC` and `Canterbury PEEP` datasets via `scripts/build_qc_docs_figures.py`:
+
+```bash
+python scripts/build_qc_docs_figures.py \
+    --bidmc-dir /path/to/bidmc_csv \
+    --peep-dir /path/to/peep-development/1.0.0/Processed_Dataset
+```
 

@@ -7,6 +7,7 @@ from .cardiac_resp import CardiacRespResult, extract_cardiac_respiration
 from .cardiopulm import bp_from_state, imu_from_state, spo2_from_state
 from .cohort_qc import (
     CohortQCRecord,
+    cohort_qc_methods_summary,
     cohort_systemic_alerts,
     qc_record,
     render_cohort_contact_sheet,
@@ -126,6 +127,7 @@ __all__ = [
     "calibrate_consensus_probability",
     "capnogram_from_flow",
     "clinical_deviant",
+    "cohort_qc_methods_summary",
     "cohort_systemic_alerts",
     "compute_spectral_qc",
     "demographic_prior_params",

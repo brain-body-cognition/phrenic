@@ -1286,6 +1286,7 @@ def test_spectral_sqi_multichannel_and_hysteresis_decoupled_belt(tmp_path):
 def test_cohort_qc_records_contact_sheets_and_dashboard(tmp_path):
     """Cohort QC extracts lightweight records, caps trace windows, detects systemic alerts, and builds HTML."""
     from phrenic import (
+        cohort_qc_methods_summary,
         cohort_systemic_alerts,
         detect_respiration,
         qc_record,
@@ -1317,6 +1318,7 @@ def test_cohort_qc_records_contact_sheets_and_dashboard(tmp_path):
 
     df = summarize_cohort_qc(records)
     assert len(df) == 6
+    assert "phrenic_version" in df.columns and "cohort_rate_z" in df.columns
     # Worst-first sorting places the unusable flatline run first.
     assert df["run_id"].iat[0] == "sub_00"
     assert df["status"].iat[0] == "unusable"
@@ -1331,8 +1333,19 @@ def test_cohort_qc_records_contact_sheets_and_dashboard(tmp_path):
         fig.savefig(out_png, dpi=100)
         assert out_png.is_file()
 
-    dash = save_cohort_qc_report(records, tmp_path / "cohort_qc.html", max_contact_runs=4)
+    csv_out = tmp_path / "cohort_qc.csv"
+    json_out = tmp_path / "cohort_qc_prov.json"
+    dash = save_cohort_qc_report(
+        records,
+        tmp_path / "cohort_qc.html",
+        max_contact_runs=4,
+        save_csv=csv_out,
+        save_provenance_json=json_out,
+    )
     txt = dash.read_text(encoding="utf-8")
     assert "Study-Wide Systemic Alerts" in txt
     assert "Clean Reference Sample" in txt
+    assert "Reproducibility &amp; Methods Summary" in txt
     assert "qc/sub_00.html" in txt
+    assert csv_out.is_file() and json_out.is_file()
+    assert "phrenic v" in cohort_qc_methods_summary(records)
