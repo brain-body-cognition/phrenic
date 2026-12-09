@@ -124,7 +124,7 @@ phrenic detect demo/sub-sim_task-rest_desc-acbelt_physio.tsv.gz \
   --sensor ac_belt --ecg demo/ecg.npz --out demo-detect --report
 ```
 
-In Python, `detect_respiration()` accepts whatever channels were recorded on independent clocks—dual chest/abdomen belts, airflow, capnogram, impedance, MRI B0, plus companion ECG, PPG, SpO₂, or motion—handles dual-strap fusion and opposed-strap guarding automatically, surfaces plain-English warnings and abstentions (including an awake AC-belt phase-lead warning when belt peaks lead strong cardiac RSA by >200 ms), and pairs with `save_detection_report(res, "qc.html")` for fast single-recording visual QC. Pass `--tier2` on AC-belt runs (or call `refine_with_forward_model()`) for opt-in AR(1)-whitened forward-model checks on ambiguous clipped breaths, flat holds, and bursts. See [Landmarks & Event Detection](https://brain-body-cognition.github.io/phrenic/docs/detection/) for full Python examples, CLI usage, and validation limits.
+In Python, pass any mix of recorded channels on independent clocks to `detect_respiration()` and render a standalone HTML QC report with `save_detection_report(res, "qc.html")`. `phrenic` fuses dual belts, flags opposed wiring or hidden AC-belt phase lead against cardiac RSA, and supports opt-in forward-model checks (`--tier2`) on ambiguous AC-belt holds, clipped sighs, and bursts. See [Landmarks & Event Detection](https://brain-body-cognition.github.io/phrenic/docs/detection/) for recipes, [How Accurate Is It?](https://brain-body-cognition.github.io/phrenic/docs/detection-performance/) for a plain-English sensor guide, and [Technical Validation](https://brain-body-cognition.github.io/phrenic/docs/detection-validation/) for full multi-cohort tables.
 
 ---
 
@@ -183,7 +183,7 @@ The documentation site is at [brain-body-cognition.github.io/phrenic/docs](https
 
 - [Physiological Model](https://brain-body-cognition.github.io/phrenic/docs/model/): lung mechanics, chest wall, two-pool CO₂ gas exchange, quiet-rest spirometry comparison, and solver equations.
 - [Sensors & Evidence Tiers](https://brain-body-cognition.github.io/phrenic/docs/sensors/): full sensor reference, entry-point defaults, evidence tiers, `Hardware` parameters, CLI flags, and calibration limits.
-- [Landmarks & Event Detection](https://brain-body-cognition.github.io/phrenic/docs/detection/): `phrenic detect` CLI, breath landmarks, cardiac-RSA polarity inference, event annotation, and optional forward-model checks.
+- [Landmarks & Event Detection](https://brain-body-cognition.github.io/phrenic/docs/detection/): quick start for `detect_respiration()`, `phrenic detect --report`, visual QC reports, and AC-belt phase-lead checks ([How Accurate Is It?](https://brain-body-cognition.github.io/phrenic/docs/detection-performance/) · [Technical Validation](https://brain-body-cognition.github.io/phrenic/docs/detection-validation/)).
 - [Optical fNIRS](https://brain-body-cognition.github.io/phrenic/docs/fnirs/): two-layer scalp and cortex optical model, empirical calibration ranges, and `neuroresp` integration.
 - [Pupil Diameter](https://brain-body-cognition.github.io/phrenic/docs/pupil/): eye-tracker pupil model, empirical breath-harmonic calibration, shared blink timing, and task-pupillometry bounds.
 - [Custom Sensors & Inference](https://brain-body-cognition.github.io/phrenic/docs/sbi-and-extensibility/): separating biology from hardware, registering custom sensors, priors and clinical profiles, and simulation-based inference.
