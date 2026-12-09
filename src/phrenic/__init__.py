@@ -5,6 +5,14 @@ __version__ = "0.6.0"
 from .api import simulate_respiration, simulate_sensors_from_flow
 from .cardiac_resp import CardiacRespResult, extract_cardiac_respiration
 from .cardiopulm import bp_from_state, imu_from_state, spo2_from_state
+from .cohort_qc import (
+    CohortQCRecord,
+    cohort_systemic_alerts,
+    qc_record,
+    render_cohort_contact_sheet,
+    save_cohort_qc_report,
+    summarize_cohort_qc,
+)
 from .detect import (
     EVENT_COLUMNS,
     AnnotationResult,
@@ -93,6 +101,7 @@ __all__ = [
     "AnnotationResult",
     "BlindPrior",
     "CardiacRespResult",
+    "CohortQCRecord",
     "CrossChannelSpectrum",
     "DetectionResult",
     "FusionResult",
@@ -117,6 +126,7 @@ __all__ = [
     "calibrate_consensus_probability",
     "capnogram_from_flow",
     "clinical_deviant",
+    "cohort_systemic_alerts",
     "compute_spectral_qc",
     "demographic_prior_params",
     "detect_respiration",
@@ -132,14 +142,17 @@ __all__ = [
     "meg_head_coils_from_volume",
     "motion_artifact_wave",
     "pupil_from_state",
+    "qc_record",
     "refine_with_forward_model",
     "register_sensor",
+    "render_cohort_contact_sheet",
     "render_sensors",
     "render_spectral_figure",
     "replay_sensor_array",
     "resolve_mechanics_params",
     "resp_emg_from_state",
     "run_detection_qc",
+    "save_cohort_qc_report",
     "save_detection_report",
     "save_simulation_figure",
     "score_burst_window",
@@ -154,6 +167,7 @@ __all__ = [
     "simulate_two_pool_co2",
     "solve_lung_mechanics",
     "spo2_from_state",
+    "summarize_cohort_qc",
     "thermistor_from_flow",
     "thoracic_impedance_from_chest",
     "to_arviz",

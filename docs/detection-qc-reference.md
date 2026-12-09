@@ -107,3 +107,11 @@ Warning thresholds were calibrated against six real multi-sensor cohorts rather 
 - **`res.inspect_window(start_s, end_s, *, output_path=None, show_states=True, show_spectral=True, title=None)`:** returns a `WindowInspection` (`stats`, `breaths`, `events`, `figure`, `.save()`); automatically adds a local spectrogram + SQI panel when `end_s - start_s ≥ 20 s` and `show_spectral=True`.
 - **`res.save_report(output_path, *, title=None, windows=None)`:** writes the standalone HTML visual QC report with embedded PNG figures and zero external web dependencies.
 
+## 7. Cohort-level QC & contact sheets (`cohort_qc.py`)
+
+- **`qc_record(result, *, run_id=None, report_path=None, max_trace_window_s=60.0) -> CohortQCRecord`:** extracts scalar summary fields plus compact downsampled thumbnails (~15 KB per recording: `0.05–2.5 Hz` Welch PSDs, ≤ 120-frame STFT/SQI grid, and a capped `≤ max_trace_window_s` trace window auto-centred on `worst_anomaly_window`, lowest-SQI frame, or mid-run).
+- **`summarize_cohort_qc(records) -> pd.DataFrame`:** returns a worst-first sorted table (`unusable → warning → advisory → pass`, then ascending `sqi_mean`).
+- **`cohort_systemic_alerts(records) -> list[str]`:** flags study-wide patterns across *N* ≥ 3–5 runs: high unusable rate (≥ 10%), high breath-level QC attrition (> 20%), systematic rail clipping (≥ 35% of runs clipping > 1%), systematic inverted polarity (≥ 70% negative among RSA-confident runs), systematic AC-belt phase lead (median RSA lag > +180 ms), and multi-run spectral-vs.-detector rate mismatches (≥ 2 runs > 25% off).
+- **`render_cohort_contact_sheet(records, *, kind="trace" | "spectrogram" | "spectral", ncols=5, max_runs=25, title=None)`:** builds a compact small-multiples figure hiding any unused trailing cells cleanly.
+- **`save_cohort_qc_report(records, output_path, *, title=None, max_contact_runs=25, include_clean_sample=True)`:** generates a single standalone HTML triage dashboard with KPI chips, systemic alerts, 2×2 cohort summary scatters, all three 5×5 contact sheets (plus a clean spot-check sample when *N* > `max_contact_runs`), and an offline filterable worst-first triage table linking to individual `report_path` files.
+

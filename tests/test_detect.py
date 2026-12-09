@@ -1281,3 +1281,58 @@ def test_spectral_sqi_multichannel_and_hysteresis_decoupled_belt(tmp_path):
     clipped = np.clip(sim["rip_volume"], np.quantile(sim["rip_volume"], 0.08), np.quantile(sim["rip_volume"], 0.92))
     res_clip = detect_respiration({"impedance": (clipped, 50.0)})
     assert not any("frequent motion" in w.lower() for w in res_clip.warnings)
+
+
+def test_cohort_qc_records_contact_sheets_and_dashboard(tmp_path):
+    """Cohort QC extracts lightweight records, caps trace windows, detects systemic alerts, and builds HTML."""
+    from phrenic import (
+        cohort_systemic_alerts,
+        detect_respiration,
+        qc_record,
+        render_cohort_contact_sheet,
+        save_cohort_qc_report,
+        summarize_cohort_qc,
+    )
+
+    records = []
+    for i in range(6):
+        sim = simulate(
+            Physiology(rate_bpm=14.0 + i * 0.5, rsa_amp_bpm=3.5),
+            Protocol(duration_s=120.0, fs=50.0),
+            Hardware(sensors=("rip",)),
+            seed=30 + i,
+        )
+        sig = sim["rip_volume"].copy()
+        if 1 <= i <= 3:
+            # Force systematic clipping across half the cohort.
+            sig = np.clip(sig, np.quantile(sig, 0.10), np.quantile(sig, 0.90))
+        if i == 0:
+            # Make run 0 completely flatline / unusable.
+            sig[:] = 0.0
+        res = detect_respiration({"rip": (sig, 50.0)}, polarity=1, run_id=f"sub_{i:02d}")
+        rec = qc_record(res, run_id=f"sub_{i:02d}", report_path=f"qc/sub_{i:02d}.html", max_trace_window_s=45.0)
+        if rec.trace_window_s is not None:
+            assert (rec.trace_window_s[1] - rec.trace_window_s[0]) <= 45.0 + 1e-6
+        records.append(rec)
+
+    df = summarize_cohort_qc(records)
+    assert len(df) == 6
+    # Worst-first sorting places the unusable flatline run first.
+    assert df["run_id"].iat[0] == "sub_00"
+    assert df["status"].iat[0] == "unusable"
+
+    alerts = cohort_systemic_alerts(records)
+    assert any("unusable" in a.lower() for a in alerts)
+    assert any("clipping" in a.lower() for a in alerts)
+
+    for kind in ("trace", "spectrogram", "spectral"):
+        fig = render_cohort_contact_sheet(records, kind=kind, ncols=3, max_runs=6)
+        out_png = tmp_path / f"sheet_{kind}.png"
+        fig.savefig(out_png, dpi=100)
+        assert out_png.is_file()
+
+    dash = save_cohort_qc_report(records, tmp_path / "cohort_qc.html", max_contact_runs=4)
+    txt = dash.read_text(encoding="utf-8")
+    assert "Study-Wide Systemic Alerts" in txt
+    assert "Clean Reference Sample" in txt
+    assert "qc/sub_00.html" in txt

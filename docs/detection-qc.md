@@ -97,5 +97,39 @@ clean = res.breaths[res.breaths["qc_pass"]]
 
 Each rejected row carries a plain label in `res.breaths["qc_flags"]` (`clipped`, `motion_or_fault`, `amplitude_outlier`, `long_cycle`, or `short_cycle`) so you can report exact exclusion reasons in your Methods section or relax a single rule if your study explicitly targets prolonged breath holds.
 
+## Checking a whole cohort (25 to 500+ participants)
+
+Nobody wants to open 50 or 500 single-participant HTML files one by one. For multi-participant studies, collect one lightweight `qc_record()` per recording inside your processing loop—keeping memory tiny (~15 KB per run)—and generate a single worst-first cohort dashboard with **5×5 small-multiples contact sheets**:
+
+```python
+from phrenic import detect_respiration, qc_record, save_cohort_qc_report, summarize_cohort_qc
+
+records = []
+for sub, (sig, fs) in recordings:
+    res = detect_respiration({"ac_belt": (sig, fs)}, run_id=sub)
+    rpt = f"qc/{sub}.html" if res.warnings else None
+    if rpt:
+        res.save_report(rpt)
+    records.append(qc_record(res, run_id=sub, report_path=rpt, max_trace_window_s=60.0))
+
+summary_df = summarize_cohort_qc(records)        # worst-first table for CSV/Parquet
+save_cohort_qc_report(records, "cohort_qc.html") # one standalone HTML triage dashboard
+```
+
+For *N* ≤ 25 runs, the 5×5 contact sheets show every recording together; for 50–500 runs, they show the **worst 25** first plus a **clean reference sample** so you can audit every borderline case and spot-check passing runs in a couple of minutes.
+
+- **Capped-window breathing traces (`max_trace_window_s=60.0`):** Caps each trace panel to at most 60 seconds (auto-centred on each person's worst flagged or lowest-SQI window, or mid-run if clean) so you see individual breaths, clipping rails, and landmarks clearly rather than a compressed block of ink.
+- **Full-run spectrograms + SQI:** Shows the entire recording length per participant so dropouts, motion flashes, and rate shifts across 20–60 minute sessions jump out immediately.
+- **Log-frequency 1D spectra:** Puts spectral `f0` and `phrenic`'s detected rate side by side across all 25 panels, immediately exposing wrong sampling rates or cardiac-lock splitting (such as `bidmc_13` below).
+- **Study-wide systemic alerts:** Automatically flags cohort-level patterns single-run QC cannot see, such as systematic rail clipping, a study-wide inverted belt, a hidden AC-belt phase lead, or high breath-level attrition.
+
+![Cohort 5x5 contact sheet of capped-window breathing traces on real BIDMC ICU recordings](figures/qc_cohort_contact_traces.png)
+
+*Real open-licence cohort contact sheet (19 BIDMC ICU runs, sorted worst-first by SQI, each capped to a 60 s window auto-centred on the worst segment). Heavy rail clipping (`bidmc_16`, `bidmc_17`), cardiac-lock splitting (`bidmc_13`), slow mechanical pauses (`bidmc_05`), and late amplitude collapse (`bidmc_15`) stand out immediately.*
+
+![Cohort 5x5 contact sheet of full-run spectrograms and SQI on real BIDMC ICU recordings](figures/qc_cohort_contact_spectrogram.png)
+
+*Full-run spectrogram + continuous SQI contact sheet across the same 19 recordings, showing when artefacts or amplitude drops occur across the entire 8-minute session.*
+
 For exact formulas, threshold values, empirical calibration across six cohorts, and the full `SpectralQC` / `qc_summary` API specification, continue to the [QC Technical Reference](detection-qc-reference.md).
 
