@@ -11,6 +11,7 @@ import pandas as pd
 from scipy.signal import welch
 
 from .priors import demographic_prior_params
+from .spectral_qc import SpectralQC, compute_spectral_qc
 
 if TYPE_CHECKING:
     from .detect import AnnotationResult
@@ -137,6 +138,7 @@ def run_detection_qc(
     sex: str | None = None,
     height_cm: float | None = None,
     bmi: float | None = None,
+    spectral_qc: SpectralQC | None = None,
 ) -> tuple[pd.DataFrame, list[str], list[str], dict]:
     """Attach per-breath QC flags and compute hard fault warnings + normative resting advisories."""
     warnings: list[str] = []
@@ -145,10 +147,25 @@ def run_detection_qc(
     n_breaths = len(b)
 
     norm_params = demographic_prior_params(age=age, sex=sex, height_cm=height_cm, bmi=bmi)
+    sqc = spectral_qc
+    if sqc is None:
+        sqc = compute_spectral_qc(
+            primary_signal,
+            primary_fs,
+            time_s=primary_time_s,
+            clip_mask=clip_mask,
+            loose_mask=loose_mask,
+        )
+    sqc_dict = sqc.summary_dict() if sqc is not None else {}
 
     if n_breaths == 0:
         b["qc_pass"] = pd.Series(dtype=bool)
         b["qc_flags"] = pd.Series(dtype="string")
+        if sqc is not None and sqc.sqi_mean < 0.65:
+            warnings.append(
+                f"Low time-frequency signal quality (mean SQI {sqc.sqi_mean:.2f}; "
+                f"{100.0 * sqc.low_sqi_fraction:.0f}% low-SQI frames) — signal appears flat, loose, or noise-dominated."
+            )
         return b, warnings, advisories, {
             "n_breaths": 0,
             "n_qc_pass": 0,
@@ -156,10 +173,11 @@ def run_detection_qc(
             "max_duration_s": None,
             "n_long_cycles_gt12s": 0,
             "max_amplitude_ratio": None,
-            "resp_band_snr": _resp_band_snr(primary_signal, primary_fs, loose_mask),
+            "resp_band_snr": sqc_dict.get("resp_band_snr", _resp_band_snr(primary_signal, primary_fs, loose_mask)),
             "stiction_fraction": _stiction_fraction(primary_signal, loose_mask, clip_mask),
             "rate_norm_z": None,
             "worst_anomaly_window": None,
+            **sqc_dict,
         }
 
     # --- 1. Per-breath QC flags ---
@@ -210,10 +228,14 @@ def run_detection_qc(
     n_motion_events = int((events["subtype"] == "motion").sum()) if not events.empty else 0
     n_censored = int(censored_arr.sum())
     n_clipped_breaths = int(clipped_arr.sum())
-    snr = _resp_band_snr(primary_signal, primary_fs, loose_mask)
+    snr = (
+        float(sqc.resp_band_fraction)
+        if sqc is not None
+        else _resp_band_snr(primary_signal, primary_fs, loose_mask)
+    )
     stiction = (
         _stiction_fraction(primary_signal, loose_mask, clip_mask)
-        if primary_sensor in {"belt", "ac_belt", "rip", "impedance"}
+        if primary_sensor in {"belt", "ac_belt", "rip"}
         else None
     )
 
@@ -229,7 +251,7 @@ def run_detection_qc(
             f"(first at {c_span}) — clipped peak depths censored."
         )
 
-    if max_amp_ratio is not None and max_amp_ratio >= 8.0:
+    if max_amp_ratio is not None and max_amp_ratio >= 15.0:
         span_txt = _fmt_span(*max_amp_span)
         warnings.append(
             f"Extreme amplitude spike ({max_amp_ratio:.1f}× median tidal excursion at {span_txt}) — "
@@ -237,7 +259,7 @@ def run_detection_qc(
         )
         worst_anomaly = (f"Auto-flagged: {max_amp_ratio:.0f}× amplitude spike", *max_amp_span)
 
-    if n_gt15 > 0 or (n_gt12 >= 3 and n_gt12 / n_breaths > 0.02):
+    if max_dur_s >= 20.0 or (n_gt15 >= 3 and n_gt15 / n_breaths > 0.03):
         # Check whether the longest cycle is already explained by a detected hold.
         hold_ev = events[events["event_type"] == "pause_or_hold"] if not events.empty else pd.DataFrame()
         covered_by_hold = False
@@ -248,17 +270,50 @@ def run_detection_qc(
         span_txt = _fmt_span(*max_dur_span)
         if max_dur_s >= 20.0 or not covered_by_hold:
             warnings.append(
-                f"{n_gt12} cycle{'s' if n_gt12 != 1 else ''} exceed 12 s "
+                f"{n_gt15} cycle{'s' if n_gt15 != 1 else ''} {'exceeds' if n_gt15 == 1 else 'exceed'} 15 s "
                 f"(max {max_dur_s:.1f} s at {span_txt}) — inspect for decoupled belt, dropout, or prolonged hold."
             )
             if worst_anomaly is None or max_dur_s >= 20.0:
                 worst_anomaly = (f"Auto-flagged: {max_dur_s:.1f} s long cycle", *max_dur_span)
 
-    if motion_frac > 0.015 or n_motion_events >= 5 or (n_censored / n_breaths) > 0.05:
+    spike_lift_db = float(sqc.spike_lift_db) if sqc is not None else 0.0
+    if motion_frac > 0.04 or (spike_lift_db >= 12.0 and motion_frac > 0.015):
         warnings.append(
             f"Frequent motion artefacts ({n_motion_events} bursts, {100.0 * motion_frac:.1f}% of recording; "
-            f"{n_censored}/{n_breaths} breaths censored)."
+            f"HF spike lift {spike_lift_db:+.1f} dB)."
         )
+    elif spike_lift_db >= 14.0 and n_motion_events >= 1:
+        warnings.append(
+            f"Strong transient high-frequency spikes (mean/median HF lift {spike_lift_db:+.1f} dB; "
+            f"{n_motion_events} motion burst{'s' if n_motion_events != 1 else ''}) — inspect for belt tugs."
+        )
+
+    # Continuous time-frequency SQI checks (calibrated across clean, noisy, hold, and dead-strap cohorts).
+    if sqc is not None:
+        if sqc.sqi_mean < 0.65 or sqc.low_sqi_fraction > 0.12:
+            warnings.append(
+                f"Degraded time-frequency signal quality (mean SQI {sqc.sqi_mean:.2f}, "
+                f"10th pct {sqc.sqi_p10:.2f}, {100.0 * sqc.low_sqi_fraction:.1f}% low-SQI frames) — "
+                "inspect spectrogram for dropouts, weak coupling, or broadband noise."
+            )
+            if worst_anomaly is None and len(sqc.sqi_trace):
+                lo_i = int(np.argmin(sqc.sqi_trace))
+                tc = float(sqc.stft_time_s[lo_i])
+                worst_anomaly = (f"Auto-flagged: lowest SQI ({sqc.sqi_trace[lo_i]:.2f})", tc - 10.0, tc + 10.0)
+        if sqc.sqi_mean >= 0.50 and sqc.f0_hz >= 0.08:
+            f0_bpm = 60.0 * sqc.f0_hz
+            rel_diff = abs(med_rate_bpm - f0_bpm) / max(f0_bpm, 1.0)
+            if rel_diff > 0.28 and n_breaths >= 12:
+                warnings.append(
+                    f"Detected breathing rate ({med_rate_bpm:.1f} bpm) disagrees with spectral fundamental "
+                    f"({f0_bpm:.1f} bpm) — check for over-splitting, missed breaths, or harmonic locking."
+                )
+        for cs in sqc.cross_channels.values():
+            if cs.kind == "respiratory" and cs.coh_at_f0 is not None and cs.coh_at_f0 < 0.35:
+                warnings.append(
+                    f"Low cross-channel coherence ({cs.coh_at_f0:.2f} at f0) between primary channel and "
+                    f"{cs.label} — inspect secondary respiratory sensor for slip, decoupling, or timing offset."
+                )
 
     if med_rate_bpm < 30.0 and short_frac > 0.10 and n_breaths >= 12:
         warnings.append(
@@ -298,11 +353,16 @@ def run_detection_qc(
             f"(alignment {rsa_align:+.2f}, PLV {rsa_plv:.2f}) — belt may be inverted."
         )
 
-    # Mechanical stiction / coarse quantization.
-    if stiction is not None and stiction > 0.40:
+    # Mechanical stiction / coarse quantization on belts.
+    if stiction is not None and stiction > 0.65:
         warnings.append(
             f"{100.0 * stiction:.0f}% of active samples have zero step change — "
             "indicates mechanical tape stiction or coarse quantization that can add timing lag."
+        )
+    elif stiction is not None and stiction > 0.45:
+        advisories.append(
+            f"{100.0 * stiction:.0f}% of active belt samples have zero step change — "
+            "moderate quantization or tape stiction; check timing lag against airflow if available."
         )
 
     # Calibrated physical units sanity checks.
@@ -328,11 +388,11 @@ def run_detection_qc(
             "heavy drift, mains hum, or weak belt coupling."
         )
 
-    # Implausibly high resting sigh rate.
+    # Implausibly high sigh rate (soft advisory above awake-task upper tail).
     sigh_rate = scores.get("sigh_rate_per_min")
-    if sigh_rate is not None and np.isfinite(sigh_rate) and sigh_rate > 0.65 and n_breaths >= 30:
-        warnings.append(
-            f"Unusually high sigh rate ({sigh_rate:.2f}/min vs. typical ~0.1–0.2/min at rest) — "
+    if sigh_rate is not None and np.isfinite(sigh_rate) and sigh_rate > 2.5 and n_breaths >= 30:
+        advisories.append(
+            f"High deep-breath / sigh rate ({sigh_rate:.2f}/min) — "
             "inspect whether motion or drift swings are inflating sigh detections."
         )
 
@@ -398,6 +458,7 @@ def run_detection_qc(
         "norm_rate_mu_bpm": float(norm_params["rate_mu"]),
         "norm_rate_sd_bpm": float(norm_params["rate_sd"]),
         "worst_anomaly_window": worst_anomaly,
+        **sqc_dict,
     }
     return b, warnings, advisories, qc_summary
 
@@ -412,6 +473,7 @@ def inspect_window(
     time_s: np.ndarray | None = None,
     output_path: str | Path | None = None,
     show_states: bool = True,
+    show_spectral: bool = True,
     title: str | None = None,
 ) -> WindowInspection:
     """Compute summary statistics and render a focused QC plot for any [start_s, end_s] window."""
@@ -461,6 +523,20 @@ def inspect_window(
     n_b = len(b_win)
     n_pass = int(b_win["qc_pass"].sum()) if ("qc_pass" in b_win and n_b) else n_b
     n_cens = int(b_win["event_censored"].sum()) if ("event_censored" in b_win and n_b) else 0
+    win_sqc = (
+        compute_spectral_qc(yw, rate_hz, time_s=tw, clip_mask=clip_w, loose_mask=loose_w)
+        if (end_s - start_s) >= 16.0
+        else None
+    )
+    parent_sqc = getattr(result, "spectral_qc", None)
+    sqi_win_mean: float | None = None
+    if parent_sqc is not None and len(parent_sqc.stft_time_s):
+        pm = (parent_sqc.stft_time_s >= start_s) & (parent_sqc.stft_time_s <= end_s)
+        if pm.any():
+            sqi_win_mean = float(np.mean(parent_sqc.sqi_trace[pm]))
+    if sqi_win_mean is None and win_sqc is not None:
+        sqi_win_mean = float(win_sqc.sqi_mean)
+
     stats = {
         "start_s": float(start_s),
         "end_s": float(end_s),
@@ -479,16 +555,27 @@ def inspect_window(
         "max_peak_dwell_s": float(np.nanmax(b_win["peak_dwell_s"])) if n_b else None,
         "max_trough_dwell_s": float(np.nanmax(b_win["trough_dwell_s"])) if n_b else None,
         "window_ptp_over_run_median": amp_ratio,
+        "window_sqi_mean": sqi_win_mean,
+        "window_f0_bpm": (60.0 * win_sqc.f0_hz) if (win_sqc is not None and win_sqc.f0_hz > 0) else None,
+        "window_spike_lift_db": float(win_sqc.spike_lift_db) if win_sqc is not None else None,
         "n_events": len(ev_win),
         "event_types": tuple(sorted(ev_win["event_type"].unique().tolist())) if not ev_win.empty else (),
     }
 
+    import matplotlib.ticker as mticker
     from matplotlib.backends.backend_agg import FigureCanvasAgg
     from matplotlib.figure import Figure
 
-    fig = Figure(figsize=(12.0, 4.0), layout="constrained", facecolor="white")
-    FigureCanvasAgg(fig)
-    ax = fig.subplots(1, 1)
+    plot_spec = bool(show_spectral and (end_s - start_s) >= 20.0 and (win_sqc is not None or parent_sqc is not None))
+    if plot_spec:
+        fig = Figure(figsize=(12.0, 6.2), layout="constrained", facecolor="white")
+        FigureCanvasAgg(fig)
+        ax, ax_sp = fig.subplots(2, 1, sharex=True, gridspec_kw={"height_ratios": [1.35, 1.0]})
+    else:
+        fig = Figure(figsize=(12.0, 4.0), layout="constrained", facecolor="white")
+        FigureCanvasAgg(fig)
+        ax = fig.subplots(1, 1)
+        ax_sp = None
     ax.set_facecolor(_BG)
 
     ok_y = np.isfinite(yw)
@@ -526,23 +613,67 @@ def inspect_window(
     rate_txt = f"{stats['median_rate_bpm']:.1f} bpm" if stats["median_rate_bpm"] is not None else "n/a"
     max_txt = f"{stats['max_duration_s']:.1f} s" if stats["max_duration_s"] is not None else "n/a"
     amp_txt = f"{amp_ratio:.1f}×" if amp_ratio is not None else "n/a"
+    sqi_txt = f"{sqi_win_mean:.2f}" if sqi_win_mean is not None else "n/a"
     ev_parts = [f"{r.subtype}" for r in ev_win.head(3).itertuples()]
     ev_txt = ", ".join(ev_parts) + ("..." if len(ev_win) > 3 else "") if ev_parts else "none"
     heading = title or f"Window QC ({sensor}, {start_s:.1f}–{end_s:.1f} s, {rate_hz:.0f} Hz)"
     ax.set_title(
         f"{heading}\nBreaths: {n_b} ({n_pass} QC pass) · Rate: {rate_txt} · Max cycle: {max_txt} · "
-        f"Amp/med: {amp_txt} · Usable: {stats['usable_pct']:.0f}% · Events: {ev_txt}",
+        f"Amp/med: {amp_txt} · SQI: {sqi_txt} · Usable: {stats['usable_pct']:.0f}% · Events: {ev_txt}",
         loc="left",
         fontsize=9.0,
         weight="bold",
         color=_INK,
     )
-    ax.set_xlabel("Time (s)", fontsize=9, color=_SLATE)
+    if ax_sp is None:
+        ax.set_xlabel("Time (s)", fontsize=9, color=_SLATE)
     ax.set_ylabel("Signal", fontsize=9, color=_SLATE)
     ax.set_xlim(start_s, end_s)
     ax.spines[["top", "right"]].set_visible(False)
     ax.tick_params(labelsize=8.2, colors=_SLATE)
     ax.legend(loc="upper right", ncol=4, fontsize=7.5, frameon=True, facecolor="white", framealpha=0.90)
+
+    if ax_sp is not None:
+        src_sqc = (
+            parent_sqc
+            if (
+                parent_sqc is not None
+                and ((parent_sqc.stft_time_s >= start_s) & (parent_sqc.stft_time_s <= end_s)).sum() >= 3
+            )
+            else win_sqc
+        )
+        ax_sp.set_facecolor("#0f172a")
+        if src_sqc is not None and len(src_sqc.stft_time_s) >= 2 and len(src_sqc.stft_freq_hz) >= 2:
+            tm = (src_sqc.stft_time_s >= start_s - 4.0) & (src_sqc.stft_time_s <= end_s + 4.0)
+            if tm.sum() >= 2:
+                ax_sp.pcolormesh(
+                    src_sqc.stft_time_s[tm],
+                    src_sqc.stft_freq_hz,
+                    np.clip(src_sqc.stft_power_db[:, tm], -32.0, 6.0),
+                    shading="auto",
+                    cmap="magma",
+                    vmin=-32.0,
+                    vmax=6.0,
+                )
+                ax_sq = ax_sp.twinx()
+                ax_sq.plot(src_sqc.stft_time_s[tm], src_sqc.sqi_trace[tm], color="#38bdf8", lw=1.6, label="SQI (0–1)")
+                ax_sq.axhline(0.40, color="#fbbf24", ls=":", lw=0.9, alpha=0.85)
+                ax_sq.set_ylim(-0.04, 1.08)
+                ax_sq.set_yticks([0.0, 0.4, 1.0])
+                ax_sq.set_ylabel("SQI", fontsize=8.5, color="#0284c7")
+                ax_sq.tick_params(labelsize=7.8, colors="#0284c7")
+                ax_sq.spines["top"].set_visible(False)
+            f_hi_w = float(np.max(src_sqc.stft_freq_hz))
+            ax_sp.set_yscale("log")
+            ax_sp.set_ylim(0.05, max(1.0, f_hi_w))
+            yticks = [h for h in (0.05, 0.1, 0.2, 0.3, 0.5, 1.0, 1.5, 2.5) if h <= max(1.0, f_hi_w) + 1e-6]
+            ax_sp.set_yticks(yticks)
+            ax_sp.yaxis.set_minor_locator(mticker.NullLocator())
+            ax_sp.set_yticklabels([f"{h:g}" for h in yticks], fontsize=8.0, color=_SLATE)
+        ax_sp.set_ylabel("Freq (Hz, log)", fontsize=8.5, color=_SLATE)
+        ax_sp.set_xlabel("Time (s)", fontsize=9, color=_SLATE)
+        ax_sp.set_xlim(start_s, end_s)
+        ax_sp.tick_params(labelsize=8.2, colors=_SLATE)
 
     out = WindowInspection(float(start_s), float(end_s), stats, b_win, ev_win, fig)
     if output_path is not None:

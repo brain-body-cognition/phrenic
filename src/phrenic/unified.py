@@ -31,6 +31,7 @@ from .landmarks import (
     extract_landmarks,
 )
 from .qc import WindowInspection, inspect_window, run_detection_qc
+from .spectral_qc import SpectralQC, compute_spectral_qc
 
 _DIRECT_PRIORITY = (
     "airflow",
@@ -87,6 +88,7 @@ class DetectionResult:
     qc_summary: dict = field(default_factory=dict)
     fusion: FusionResult | None = None
     cardiac_resp: CardiacRespResult | None = None
+    spectral_qc: SpectralQC | None = None
     primary_signal: np.ndarray = field(default_factory=lambda: np.array([], float), repr=False)
     primary_time_s: np.ndarray = field(default_factory=lambda: np.array([], float), repr=False)
     primary_fs: float = 0.0
@@ -110,6 +112,7 @@ class DetectionResult:
         *,
         output_path: str | Path | None = None,
         show_states: bool = True,
+        show_spectral: bool = True,
         title: str | None = None,
     ) -> WindowInspection:
         """Compute summary statistics and render a focused QC plot for [start_s, end_s]."""
@@ -119,6 +122,7 @@ class DetectionResult:
             end_s,
             output_path=output_path,
             show_states=show_states,
+            show_spectral=show_spectral,
             title=title,
         )
 
@@ -401,6 +405,15 @@ def detect_respiration(
                 abstentions.append("No usable respiratory channel available.")
             else:
                 abstentions.append("Standalone cardiac-derived respiration requires allow_cardiac_derived=True.")
+            dead_sqc = compute_spectral_qc(
+                f_sig,
+                f_fs,
+                time_s=f_t,
+                clip_mask=ann.landmarks.clip_mask,
+                loose_mask=ann.landmarks.loose_mask,
+            )
+            dead_qc_summary = dead_sqc.summary_dict() if dead_sqc is not None else {}
+            ann.summary["qc_summary"] = dead_qc_summary
             return DetectionResult(
                 primary_channel=f"{first_key} (no timing)",
                 primary_sensor=f_sensor,
@@ -419,8 +432,10 @@ def detect_respiration(
                 channel_qc=channel_qc,
                 warnings=tuple(warnings),
                 abstentions=tuple(abstentions),
+                qc_summary=dead_qc_summary,
                 fusion=fusion,
                 cardiac_resp=None,
+                spectral_qc=dead_sqc,
                 primary_signal=np.full_like(f_sig, np.nan),
                 primary_time_s=f_t,
                 primary_fs=f_fs,
@@ -647,6 +662,20 @@ def detect_respiration(
     rsa_warn = _rsa_ac_phase_warning(primary_sensor, ann.polarity.polarity, ann.polarity.evidence)
     if rsa_warn is not None:
         warnings.append(rsa_warn)
+    companion_for_spectral: dict[str, tuple[np.ndarray, float, np.ndarray]] = {}
+    for ck, cspec in parsed.items():
+        if ck == primary_key:
+            continue
+        if ck in {"ecg", "ppg"} or channel_qc.get(ck, {}).get("usable", False):
+            companion_for_spectral[ck] = cspec
+    spectral_qc = compute_spectral_qc(
+        primary_sig,
+        primary_fs,
+        time_s=primary_t,
+        clip_mask=ann.landmarks.clip_mask,
+        loose_mask=ann.landmarks.loose_mask,
+        companion_channels=companion_for_spectral or None,
+    )
     ann.breaths, qc_warnings, advisories, qc_summary = run_detection_qc(
         ann.breaths,
         ann.events,
@@ -668,6 +697,7 @@ def detect_respiration(
         sex=sex,
         height_cm=height_cm,
         bmi=bmi,
+        spectral_qc=spectral_qc,
     )
     warnings.extend(qc_warnings)
     ann.summary["qc_summary"] = qc_summary
@@ -725,6 +755,7 @@ def detect_respiration(
         qc_summary=qc_summary,
         fusion=fusion,
         cardiac_resp=None,
+        spectral_qc=spectral_qc,
         primary_signal=primary_sig,
         primary_time_s=primary_t,
         primary_fs=primary_fs,

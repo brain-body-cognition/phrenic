@@ -15,6 +15,7 @@ import pandas as pd
 from . import __version__
 from .detect import AnnotationResult
 from .landmarks import _rsa_ac_phase_warning, _segments
+from .spectral_qc import compute_spectral_qc, render_spectral_figure
 
 if TYPE_CHECKING:
     from .unified import DetectionResult
@@ -471,6 +472,20 @@ def save_detection_report(
         if has_wave
         else None
     )
+    spectral_qc = getattr(result, "spectral_qc", None)
+    if spectral_qc is None and has_wave:
+        spectral_qc = compute_spectral_qc(
+            plot_sig,
+            rate_hz,
+            time_s=t,
+            clip_mask=clip_mask,
+            loose_mask=loose_mask,
+        )
+    spectral_b64 = (
+        _fig_to_b64(render_spectral_figure(spectral_qc, breaths, primary_label=primary_channel))
+        if spectral_qc is not None
+        else None
+    )
     zoom_b64 = (
         _make_zoom_figure(
             t, plot_sig, rate_hz, breaths, events, clip_mask, loose_mask,
@@ -606,11 +621,16 @@ def save_detection_report(
     max_dur_val = qc_summary.get("max_duration_s", float(np.nanmax(breaths["duration_s"])) if n_breaths else np.nan)
     max_amp_val = qc_summary.get("max_amplitude_ratio", np.nan)
     rate_z_val = qc_summary.get("rate_norm_z", np.nan)
+    sqi_mean_val = qc_summary.get("sqi_mean", spectral_qc.sqi_mean if spectral_qc is not None else np.nan)
+    f0_bpm_val = qc_summary.get(
+        "spectral_f0_bpm", (60.0 * spectral_qc.f0_hz) if (spectral_qc is not None and spectral_qc.f0_hz > 0) else np.nan
+    )
     breaths_chip = f"{n_qc_pass}/{n_breaths} pass" if n_qc_pass is not None else str(n_breaths)
     rate_chip = fmt(med_rate, "{:.1f} bpm")
     if rate_z_val is not None and np.isfinite(rate_z_val):
         rate_chip += f" (z={rate_z_val:+.1f})"
     extremes_chip = f"{fmt(max_dur_val, '{:.1f} s')} / {fmt(max_amp_val, '{:.1f}×')}"
+    sqi_chip = f"{fmt(sqi_mean_val, '{:.2f}')} / {fmt(f0_bpm_val, '{:.1f} bpm')}"
 
     page_title = title or f"Phrenic Detection QC — {primary_channel}"
     html_doc = f"""<!DOCTYPE html>
@@ -663,6 +683,7 @@ def save_detection_report(
   <div class="chips">
     <div class="chip"><div class="k">Usable</div><div class="v">{usable_pct:.1f}%</div></div>
     <div class="chip"><div class="k">Clipped / Loose / Motion</div><div class="v">{clip_pct:.1f}% / {loose_pct:.1f}% / {motion_pct:.1f}%</div></div>
+    <div class="chip"><div class="k">Spectral SQI / f0</div><div class="v">{sqi_chip}</div></div>
     <div class="chip"><div class="k">Breaths (QC Pass)</div><div class="v">{breaths_chip}</div></div>
     <div class="chip"><div class="k">Median Rate (Norm z)</div><div class="v">{rate_chip}</div></div>
     <div class="chip"><div class="k">Max Cycle / Max Amp</div><div class="v">{extremes_chip}</div></div>
@@ -675,6 +696,9 @@ def save_detection_report(
 
   <h2>Full-Run Overview</h2>
   {f'<div class="fig"><img src="data:image/png;base64,{timeline_b64}" alt="Full-run timeline"></div>' if timeline_b64 else '<p class="muted">Raw waveform not attached; pass signal=... to render timeline plots.</p>'}
+
+  <h2>Time–Frequency &amp; Spectral Diagnostics</h2>
+  {f'<div class="fig"><img src="data:image/png;base64,{spectral_b64}" alt="Time-frequency spectrogram, SQI, and log-frequency PSD"></div>' if spectral_b64 else '<p class="muted">Recording too short or low sampling rate for spectral diagnostics.</p>'}
 
   <h2>Zoomed Trace Windows (Peaks, Troughs, &amp; Nominal 90% timing intervals)</h2>
   {f'<div class="fig"><img src="data:image/png;base64,{zoom_b64}" alt="Zoomed windows"></div>' if zoom_b64 else '<p class="muted">No waveform trace available for zoomed windows.</p>'}

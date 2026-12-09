@@ -137,7 +137,7 @@ def _faults(x, t, fs, sensor, clip_mask, loose_mask):
         y = x[lo:hi]
         low, high = np.quantile(y, [0.01, 0.99])
         scale = high - low
-        if not np.ptp(y):
+        if float(np.ptp(y)) <= 1e-9 * max(1.0, float(np.max(np.abs(y)))):
             loose[lo:hi] = True
             continue
         # Digitiser plateaux are equal to machine precision. Real low-flow and
@@ -180,24 +180,37 @@ def _faults(x, t, fs, sensor, clip_mask, loose_mask):
             for i, j in _runs(amp < max(tol, scale * 1e-7)):
                 if j - i >= fs * 4:
                     loose[lo + i : lo + j] = True
-        # Sustained noisy decoupled belt/impedance stretches (>= 28 s with < 22% of
-        # clean tidal excursion) carry analogue noise (so diff != 0) yet contain no
-        # breathing. The 28 s floor preserves bounded voluntary holds and clinical apnoeas.
+        # Sustained decoupled belt/impedance stretches carry analogue noise (diff != 0)
+        # yet collapse >= 14 dB below the recording's clean breathing envelope. Using
+        # Schmitt-trigger hysteresis (-14 dB core >= 26 s expanding into -10 dB shoulders
+        # with brief < 5 s bumps bridged) masks the full dropout without cutting off early,
+        # while preserving bounded voluntary holds and clinical apnoeas (<= 20 s).
         if sensor in {"ac_belt", "belt", "rip", "impedance"} and (hi - lo) >= round(60 * fs):
             ys = gaussian_filter1d(y, max(0.5, fs * 0.18), mode="nearest")
             w4 = _window(fs, 4.0)
             amp4 = maximum_filter1d(ys, w4) - minimum_filter1d(ys, w4)
-            # Smooth the 4 s envelope lightly so a brief 0.5 s twitch does not split
-            # a sustained 30+ s decoupled belt stretch into sub-threshold fragments.
             amp4_s = gaussian_filter1d(amp4, max(0.5, fs * 1.5), mode="nearest")
             pos_amp = amp4[amp4 > tol]
             if pos_amp.size >= round(20 * fs):
-                base_amp = float(np.median(pos_amp))
+                base_amp = float(np.percentile(pos_amp, 60))
                 if base_amp > tol:
-                    quiet_floor = max(tol, 0.22 * base_amp)
-                    for i, j in _runs(amp4_s < quiet_floor):
-                        if (j - i) / fs >= 28.0:
-                            loose[lo + i : lo + j] = True
+                    gain_db = 20.0 * np.log10(np.maximum(amp4_s, tol) / base_amp)
+                    core = gain_db < -14.0
+                    shoulder = gain_db < -10.0
+                    # Bridge brief < 5 s bumps inside a collapsed shoulder or core.
+                    bridge_n = round(5.0 * fs)
+                    for arr_m in (core, shoulder):
+                        for gi, gj in _runs(~arr_m):
+                            if 0 < gi and gj < len(arr_m) and (gj - gi) <= bridge_n:
+                                arr_m[gi:gj] = True
+                    core_long = np.zeros_like(core)
+                    for ci, cj in _runs(core):
+                        if (cj - ci) / fs >= 26.0:
+                            core_long[ci:cj] = True
+                    if core_long.any():
+                        for si, sj in _runs(shoulder):
+                            if core_long[si:sj].any():
+                                loose[lo + si : lo + sj] = True
         # A flatline flag (including an upstream ADC flag) describes the
         # samples, not their cause. Recover only a quiet, bounded interval
         # with recognisable breaths on both flanks of this continuous clock.

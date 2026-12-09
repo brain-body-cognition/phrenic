@@ -71,6 +71,12 @@ from .sensors import (
     thermistor_from_flow,
     thoracic_impedance_from_chest,
 )
+from .spectral_qc import (
+    CrossChannelSpectrum,
+    SpectralQC,
+    compute_spectral_qc,
+    render_spectral_figure,
+)
 from .types import Hardware, PhysiologicalState, Physiology, Protocol
 from .unified import DetectionResult, detect_respiration
 
@@ -87,6 +93,7 @@ __all__ = [
     "AnnotationResult",
     "BlindPrior",
     "CardiacRespResult",
+    "CrossChannelSpectrum",
     "DetectionResult",
     "FusionResult",
     "Hardware",
@@ -99,6 +106,7 @@ __all__ = [
     "Protocol",
     "SensorSpec",
     "SimulationPosterior",
+    "SpectralQC",
     "WindowInspection",
     "__version__",
     "annotate_respiration",
@@ -109,6 +117,7 @@ __all__ = [
     "calibrate_consensus_probability",
     "capnogram_from_flow",
     "clinical_deviant",
+    "compute_spectral_qc",
     "demographic_prior_params",
     "detect_respiration",
     "eda_from_state",
@@ -126,6 +135,7 @@ __all__ = [
     "refine_with_forward_model",
     "register_sensor",
     "render_sensors",
+    "render_spectral_figure",
     "replay_sensor_array",
     "resolve_mechanics_params",
     "resp_emg_from_state",

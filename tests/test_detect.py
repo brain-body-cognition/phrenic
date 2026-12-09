@@ -1213,3 +1213,67 @@ def test_qc_sense_checks_decoupled_belt_spike_norms_and_inspect_window(tmp_path)
     af_sim = simulate_respiration(duration_s=90.0, fs=50.0, seed=7)
     bad_units = detect_respiration({"airflow": (af_sim["flow_l_s"] * 1000.0, 50.0)})
     assert any("calibration units" in w.lower() for w in bad_units.warnings)
+
+
+def test_spectral_sqi_multichannel_and_hysteresis_decoupled_belt(tmp_path):
+    """Spectral SQI, multi-channel coherence, flatline detection, and hysteresis decoupled-belt masking."""
+    from phrenic import detect_respiration
+
+    rng = np.random.default_rng(19)
+    sim = simulate(
+        Physiology(rate_bpm=14.0, rsa_amp_bpm=4.0),
+        Protocol(duration_s=150.0, fs=50.0),
+        Hardware(sensors=("airway", "rip", "ecg", "ppg"), ecg_fs=250.0),
+        seed=11,
+    )
+    res = detect_respiration(
+        {
+            "airflow": (sim["flow_l_s"], 50.0),
+            "rip_chest": (sim["rip_volume"], 50.0),
+            "ecg": (sim["ecg"], 250.0, sim["ecg_time_s"]),
+            "ppg": (sim["ppg"], 50.0),
+        },
+        run_id="spectral_multi_ok",
+    )
+    assert res.spectral_qc is not None
+    assert res.spectral_qc.sqi_mean > 0.85
+    assert 11.0 <= 60.0 * res.spectral_qc.f0_hz <= 17.0
+    assert "rip_chest" in res.spectral_qc.cross_channels
+    assert res.spectral_qc.cross_channels["rip_chest"].coh_at_f0 > 0.70
+    assert "ecg" in res.spectral_qc.cross_channels
+    assert res.spectral_qc.cross_channels["ecg"].coh_at_f0 > 0.45
+    assert not res.warnings
+
+    html_path = res.save_report(tmp_path / "spectral_multi.html")
+    html_txt = html_path.read_text(encoding="utf-8")
+    assert "Time–Frequency &amp; Spectral Diagnostics" in html_txt
+    assert "Spectral SQI / f0" in html_txt
+
+    win = res.inspect_window(20.0, 60.0, output_path=tmp_path / "win_spec.png")
+    assert (tmp_path / "win_spec.png").is_file()
+    assert win.stats["window_sqi_mean"] is not None and win.stats["window_sqi_mean"] > 0.80
+
+    # Near-constant flatline with tiny floating-point dust must yield SQI = 0 and loose = 100%.
+    flat = 2048.0 + 1e-12 * rng.standard_normal(50 * 90)
+    flat_res = detect_respiration({"ac_belt": (flat, 50.0)})
+    assert flat_res.landmarks.loose_mask.mean() > 0.99
+    assert flat_res.spectral_qc is not None and flat_res.spectral_qc.sqi_mean == pytest.approx(0.0)
+    assert flat_res.warnings
+
+    # Hysteresis decoupled-belt masking: 55 s collapsed stretch containing two tiny 2 s bumps
+    # stays continuously masked instead of cutting off early.
+    belt = sim["rip_volume"].copy()
+    t = sim["time_s"]
+    amp = float(np.ptp(np.quantile(belt, [0.05, 0.95])))
+    hole = (t >= 55.0) & (t <= 110.0)
+    belt[hole] = 0.04 * amp * np.sin(2.0 * np.pi * 0.25 * t[hole]) + 0.015 * amp * rng.standard_normal(int(hole.sum()))
+    for tc in (85.0, 97.0):
+        bump = (t >= tc) & (t <= tc + 2.0)
+        belt[bump] += 0.12 * amp * np.sin(np.pi * (t[bump] - tc) / 2.0)
+    res_hole = detect_respiration({"ac_belt": (belt, 50.0)}, polarity=1)
+    assert res_hole.landmarks.loose_mask[(t >= 60.0) & (t <= 105.0)].mean() > 0.90
+
+    # Clipped clean trace must not trigger a bogus "Frequent motion artefacts (0 bursts)" warning.
+    clipped = np.clip(sim["rip_volume"], np.quantile(sim["rip_volume"], 0.08), np.quantile(sim["rip_volume"], 0.92))
+    res_clip = detect_respiration({"impedance": (clipped, 50.0)})
+    assert not any("frequent motion" in w.lower() for w in res_clip.warnings)
