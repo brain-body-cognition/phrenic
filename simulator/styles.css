@@ -439,7 +439,13 @@ canvas { max-width: 100%; }
   .ws-explore, .ws-lab { grid-template-columns: minmax(0,1fr); }
   .ws-lab.no-anatomy { grid-template-columns: minmax(0,1fr); }
   .ws-explore .stage-col { position: relative; top: auto; height: clamp(340px, 54vh, 460px); }
-  .lab-rail { position: relative; top: auto; max-height: none; overflow: visible; border-left: 0; border-top: 1px solid var(--line); }
+  /* Unbundle the right-hand rail when the three desktop columns stack. */
+  .lab-rail { display: contents; }
+  .lab-rail .lab-stage { order: 1; grid-column: 1; }
+  .lab-traces { order: 2; }
+  .lab-rail-bar { order: 3; grid-column: 1; }
+  .lab-rail .lab-lower { order: 4; grid-column: 1; min-width: 0; }
+  .lab-aside { order: 5; }
   .lab-rail .lab-stage { height: clamp(320px, 48vh, 420px); }
   .lab-rail .lab-lower { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .cmp-trace-grid { grid-template-columns: minmax(0,1fr); }
@@ -710,21 +716,17 @@ canvas { max-width: 100%; }
 .ci-ctrl { display: inline-flex; align-items: center; gap: 4px; }
 .lab-ctrls #labCiToggle[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); background: #effaf8; }
 
-/* Install affordance and phone-friendly navigation. */
+/* Phone-friendly navigation and unobtrusive offline help. */
 .brand-wrap { display: flex; align-items: center; gap: 12px; min-width: 0; }
-.pwa-install { border: 1px solid #5d7088; border-radius: 5px; background: transparent; color: #e2eefb; padding: 6px 10px; font: 500 12px var(--sans); cursor: pointer; white-space: nowrap; }
-.pwa-install:hover { border-color: var(--brand); color: var(--brand); }
-.pwa-help { display: flex; align-items: start; gap: 14px; padding: 14px max(16px, env(safe-area-inset-left)); color: var(--ink); background: #effaf8; border-bottom: 1px solid #b4dcd7; }
-.pwa-help p { margin: 4px 0; max-width: 85ch; }
-.pwa-help .btn { flex-shrink: 0; margin-left: auto; }
-#pwaStatus, #pwaOfflineStatus { font-size: 13px; color: var(--accent); }
+#pwaOfflineStatus { font-size: 13px; color: var(--accent); }
+.pwa-footer-help { margin: 0 0 8px; max-width: 90ch; }
+.pwa-footer-help summary { cursor: pointer; color: var(--accent); }
+.pwa-footer-help p { margin: 6px 0; }
 .mobile-signals { display: none; }
-.pwa-foot { display: flex; flex-wrap: wrap; gap: 8px; }
 @media (max-width: 899px) {
   .app-topbar { height: auto; min-height: var(--bar); padding-left: max(16px, env(safe-area-inset-left)); padding-right: max(16px, env(safe-area-inset-right)); padding-top: env(safe-area-inset-top); }
   .app-topbar .tabs { min-width: 0; justify-content: flex-start; overflow-x: auto; scrollbar-width: none; }
   .app-topbar .tabs a { min-height: 44px; white-space: nowrap; flex: 0 0 auto; }
-  .app-topbar .pwa-install { min-height: 40px; }
   body[data-mode="explore"] .mobile-signals { display: inline-flex; align-items: center; min-height: 44px; color: #c9d3de; font-size: 13px; white-space: nowrap; }
   #exSignals { scroll-margin-top: 110px; }
 }
