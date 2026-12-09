@@ -5,6 +5,7 @@ var SHELL = ["./", "index.html", "styles.css", "theme.js", "plot.js", "sim.js", 
   "domains-extra.js", "reconstruct_data.js", "reconstruct.js", "lab-plots.js", "spectral.js", "monitors.js", "explore.js", "compare.js", "lab.js", "architecture.js", "shell.js", "boot.js",
   "vendor/three.min.js", "vendor/GLTFLoader.js", "vendor/DRACOLoader.js",
   "assets/draco/draco_decoder.js", "assets/draco/draco_decoder.wasm", "assets/draco/draco_wasm_wrapper.js", "assets/thorax_v2.glb", "assets/bbc-logo.png",
+  "assets/phrenic-icon-light.svg",
   "fonts/newsreader-500.ttf", "fonts/newsreader-600.ttf", "fonts/ibm-plex-sans-400.ttf", "fonts/ibm-plex-sans-500.ttf", "fonts/ibm-plex-sans-600.ttf",
   "pwa.js", "assets/ATTRIBUTION.md", "manifest.webmanifest", "assets/icon-192.png", "assets/icon-512.png",
   "assets/icon-maskable-192.png", "assets/icon-maskable-512.png"];

@@ -193,7 +193,7 @@
     $("compTopLabel").textContent = "Paper companions";
     $("compOpenLab").hidden = true;
     $("compPaperLink").hidden = true;
-    document.title = "Paper companions · phrenic";
+    document.title = "Paper companions | phrenic";
     var cards = ORDER.map(function (id) {
       var sp = REGISTRY[id], p = sp.paper;
       return '<article class="comp-idx-card">' +
@@ -209,7 +209,7 @@
     $("compRoot").innerHTML =
       '<div class="comp-idx-head">' +
         '<h1>Paper companions</h1>' +
-        '<p>Interactive simulations accompanying papers from the Brain&ndash;Body&ndash;Cognition group, built on <code>phrenic</code>.</p>' +
+        '<p>Interactive simulations accompanying papers from the Brain, Body &amp; Cognition Group, built on <code>phrenic</code>.</p>' +
       '</div>' +
       '<div class="comp-idx-grid">' + cards + '</div>';
   }
@@ -221,7 +221,7 @@
     $("compPaperLink").hidden = false;
     $("compPaperLink").href = p.doi ? ("https://doi.org/" + p.doi) : (p.preprintUrl || "#compCitation");
     if (p.doi || p.preprintUrl) $("compPaperLink").target = "_blank";
-    document.title = spec.shortTitle + " · phrenic companion";
+    document.title = spec.shortTitle + " | phrenic companion";
 
     var hashParams = {};
     new URLSearchParams(location.hash.replace(/^#/, "")).forEach(function (v, k) { hashParams[k] = v; });
