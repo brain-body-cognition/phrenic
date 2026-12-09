@@ -2,7 +2,7 @@
 
 `phrenic` finds breath-by-breath landmarks, fuses dual chest and abdomen belts, checks belt orientation and hidden AC phase lag against simultaneous heartbeats, flags respiratory events and sensor faults, and writes a standalone HTML quality-control report.
 
-See [Quality Control & Diagnostics](detection-qc.md) for automatic sense checks, resting norms, `qc_pass` filtering, and `inspect_window()`; [How Accurate Is Detection?](detection-performance.md) for a plain-English accuracy overview; and [Technical Validation](detection-validation.md) for full multi-cohort tables.
+See the [Quality Control Guide](detection-qc.md) for a practical walkthrough of `qc_pass`, spectral plots, and `inspect_window()` ([QC Technical Reference](detection-qc-reference.md) for full equations and thresholds); [How Accurate Is Detection?](detection-performance.md) for a plain-English accuracy overview; and [Technical Validation](detection-validation.md) for full multi-cohort tables.
 
 ## When to use `phrenic` vs. `neuroresp`
 

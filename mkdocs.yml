@@ -28,7 +28,8 @@ nav:
       - Pupil Diameter: pupil.md
   - Detection:
       - Landmarks & Events: detection.md
-      - Quality Control & Diagnostics: detection-qc.md
+      - Quality Control Guide: detection-qc.md
+      - QC Technical Reference: detection-qc-reference.md
       - How Accurate Is It?: detection-performance.md
       - Technical Validation: detection-validation.md
   - Custom Sensors & Inference: sbi-and-extensibility.md
