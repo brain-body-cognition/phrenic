@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" role="img" aria-label="phrenic detect" viewBox="0 0 64 48">
+<title>phrenic detect</title>
+<g color="#0b1e33" fill="none" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path stroke="currentColor" d="M8 24 C10.4 19 12.4 14 16 14 C22 14 23.5 34 32 34 C40.5 34 42 14 48 14 C51.6 14 53.6 19 56 24"/><path stroke="currentColor" d="M16 10 V6 M32 38 V42 M48 10 V6"/><circle cx="16" cy="14" r="3.06" stroke="none" fill="#059669"/><circle cx="32" cy="34" r="3.06" stroke="none" fill="#059669"/><circle cx="48" cy="14" r="3.06" stroke="none" fill="#059669"/></g>
+
+</svg>

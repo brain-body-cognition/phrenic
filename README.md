@@ -1,5 +1,9 @@
 <p align="center">
-  <img src="https://raw.githubusercontent.com/brain-body-cognition/phrenic/main/docs/assets/logo.png" alt="phrenic logo" width="440">
+  <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/brain-body-cognition/phrenic/main/docs/assets/logos/phrenic-lockup-dark.svg"><img src="https://raw.githubusercontent.com/brain-body-cognition/phrenic/main/docs/assets/logos/phrenic-lockup-light.svg" height="52" alt="phrenic"></picture>
+</p>
+
+<p align="center">
+  <a href="https://brain-body-cognition.github.io/phrenic/docs/detection/"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/brain-body-cognition/phrenic/main/docs/assets/logos/phrenic-detect-lockup-dark.svg"><img src="https://raw.githubusercontent.com/brain-body-cognition/phrenic/main/docs/assets/logos/phrenic-detect-lockup-light.svg" height="32" alt="phrenic detect"></picture></a> &nbsp; <a href="https://brain-body-cognition.github.io/phrenic/"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/brain-body-cognition/phrenic/main/docs/assets/logos/phrenic-web-lockup-dark.svg"><img src="https://raw.githubusercontent.com/brain-body-cognition/phrenic/main/docs/assets/logos/phrenic-web-lockup-light.svg" height="32" alt="phrenic web"></picture></a>
 </p>
 
 <p align="center">
@@ -8,20 +12,19 @@
 
 <p align="center">
   <a href="https://github.com/brain-body-cognition/phrenic/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-MIT-0d9488.svg" alt="License: MIT"></a>
-  <img src="https://img.shields.io/badge/python-3.11%2B-1e293b.svg" alt="Python 3.11+">
 </p>
 
 <p align="center">
-  <a href="https://brain-body-cognition.github.io/phrenic/">Interactive Simulator</a> ·
-  <a href="https://brain-body-cognition.github.io/phrenic/docs/">Documentation</a> ·
-  <a href="https://brain-body-cognition.github.io/phrenic/docs/model/">Physiological Model</a> ·
-  <a href="https://brain-body-cognition.github.io/phrenic/docs/sensors/">Sensors &amp; Evidence Tiers</a> ·
-  <a href="https://brain-body-cognition.github.io/phrenic/docs/detection/">Landmarks &amp; Event Detection</a> ·
-  <a href="https://brain-body-cognition.github.io/phrenic/docs/fnirs/">Optical fNIRS</a> ·
-  <a href="https://brain-body-cognition.github.io/phrenic/docs/pupil/">Pupil Diameter</a> ·
-  <a href="https://brain-body-cognition.github.io/phrenic/docs/sbi-and-extensibility/">Custom Sensors &amp; Inference</a> ·
-  <a href="https://github.com/brain-body-cognition/phrenic/blob/main/CHANGELOG.md">Changelog</a> ·
-  <a href="https://huggingface.co/datasets/brain-body-cognition/harp-public">HARP Archive</a> ·
+  <a href="https://brain-body-cognition.github.io/phrenic/">phrenic web</a> &nbsp;
+  <a href="https://brain-body-cognition.github.io/phrenic/docs/">Documentation</a> &nbsp;
+  <a href="https://brain-body-cognition.github.io/phrenic/docs/model/">Physiological Model</a> &nbsp;
+  <a href="https://brain-body-cognition.github.io/phrenic/docs/sensors/">Sensors &amp; Evidence Tiers</a> &nbsp;
+  <a href="https://brain-body-cognition.github.io/phrenic/docs/detection/">Landmarks &amp; Event Detection</a> &nbsp;
+  <a href="https://brain-body-cognition.github.io/phrenic/docs/fnirs/">Optical fNIRS</a> &nbsp;
+  <a href="https://brain-body-cognition.github.io/phrenic/docs/pupil/">Pupil Diameter</a> &nbsp;
+  <a href="https://brain-body-cognition.github.io/phrenic/docs/sbi-and-extensibility/">Custom Sensors &amp; Inference</a> &nbsp;
+  <a href="https://github.com/brain-body-cognition/phrenic/blob/main/CHANGELOG.md">Changelog</a> &nbsp;
+  <a href="https://huggingface.co/datasets/brain-body-cognition/harp-public">HARP Archive</a> &nbsp;
   <a href="https://github.com/brain-body-cognition/neuroresp">neuroresp (Sister Package)</a>
 </p>
 
@@ -58,7 +61,7 @@ Everything runs in pure NumPy and SciPy with no external binaries. A two-minute 
 
 ## Install
 
-Requires Python 3.11 or newer. Core dependencies are `numpy`, `scipy`, `pandas`, and `matplotlib`.
+See the [package metadata](https://pypi.org/project/phrenic/) for supported Python versions. Core dependencies are `numpy`, `scipy`, `pandas`, and `matplotlib`.
 
 ```sh
 python -m pip install phrenic
@@ -175,7 +178,7 @@ Existing breathing simulators belong to separate worlds. Whole-body clinical eng
 
 From a `phrenic simulate` run, use `flow.csv` with [`neuroresp airflow`](https://github.com/brain-body-cognition/neuroresp), the BIDS belt recordings with `neuroresp belt`, `ecg.npz` with `neuroresp meg`, and `fnirs.csv` or raw optical arrays with `neuroresp.respiration_from_fnirs()` and `neuroresp.denoise_fnirs()` (see the worked optical example in [Optical fNIRS](https://brain-body-cognition.github.io/phrenic/docs/fnirs/) and the fMRI example in the [respiratory motion explainer](https://brain-body-cognition.github.io/neuroresp/explainers/respiratory-motion/)).
 
-[HARP archive on Hugging Face](https://huggingface.co/datasets/brain-body-cognition/harp-public) · [Dataset adapters on GitHub](https://github.com/brain-body-cognition/harp)
+[HARP archive on Hugging Face](https://huggingface.co/datasets/brain-body-cognition/harp-public), [Dataset adapters on GitHub](https://github.com/brain-body-cognition/harp)
 
 ## Documentation
 
@@ -183,7 +186,7 @@ The documentation site is at [brain-body-cognition.github.io/phrenic/docs](https
 
 - [Physiological Model](https://brain-body-cognition.github.io/phrenic/docs/model/): lung mechanics, chest wall, two-pool CO₂ gas exchange, quiet-rest spirometry comparison, and solver equations.
 - [Sensors & Evidence Tiers](https://brain-body-cognition.github.io/phrenic/docs/sensors/): full sensor reference, entry-point defaults, evidence tiers, `Hardware` parameters, CLI flags, and calibration limits.
-- [Landmarks & Event Detection](https://brain-body-cognition.github.io/phrenic/docs/detection/): quick start for `detect_respiration()`, `phrenic detect --report`, and event annotation ([Quality Control Guide](https://brain-body-cognition.github.io/phrenic/docs/detection-qc/) · [QC Technical Reference](https://brain-body-cognition.github.io/phrenic/docs/detection-qc-reference/) · [How Accurate Is It?](https://brain-body-cognition.github.io/phrenic/docs/detection-performance/) · [Technical Validation](https://brain-body-cognition.github.io/phrenic/docs/detection-validation/)).
+- [Landmarks & Event Detection](https://brain-body-cognition.github.io/phrenic/docs/detection/): quick start for `detect_respiration()`, `phrenic detect --report`, and event annotation ([Quality Control Guide](https://brain-body-cognition.github.io/phrenic/docs/detection-qc/), [QC Technical Reference](https://brain-body-cognition.github.io/phrenic/docs/detection-qc-reference/), [How Accurate Is It?](https://brain-body-cognition.github.io/phrenic/docs/detection-performance/), [Technical Validation](https://brain-body-cognition.github.io/phrenic/docs/detection-validation/)).
 - [Optical fNIRS](https://brain-body-cognition.github.io/phrenic/docs/fnirs/): two-layer scalp and cortex optical model, empirical calibration ranges, and `neuroresp` integration.
 - [Pupil Diameter](https://brain-body-cognition.github.io/phrenic/docs/pupil/): eye-tracker pupil model, empirical breath-harmonic calibration, shared blink timing, and task-pupillometry bounds.
 - [Custom Sensors & Inference](https://brain-body-cognition.github.io/phrenic/docs/sbi-and-extensibility/): separating biology from hardware, registering custom sensors, priors and clinical profiles, and simulation-based inference.
