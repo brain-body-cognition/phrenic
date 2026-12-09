@@ -482,7 +482,17 @@ def save_detection_report(
             loose_mask=loose_mask,
         )
     spectral_b64 = (
-        _fig_to_b64(render_spectral_figure(spectral_qc, breaths, primary_label=primary_channel))
+        _fig_to_b64(
+            render_spectral_figure(
+                spectral_qc,
+                breaths,
+                signal_trace=plot_sig if has_wave else None,
+                time_s=t if has_wave else None,
+                clip_mask=clip_mask if has_wave else None,
+                loose_mask=loose_mask if has_wave else None,
+                primary_label=primary_channel,
+            )
+        )
         if spectral_qc is not None
         else None
     )

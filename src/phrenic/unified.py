@@ -126,6 +126,35 @@ class DetectionResult:
             title=title,
         )
 
+    def plot_spectral(
+        self,
+        output_path: str | Path | None = None,
+        *,
+        primary_label: str | None = None,
+        dpi: int = 150,
+    ):
+        """Render aligned breathing trace, spectrogram, continuous SQI, and log-frequency PSD (+ coherence)."""
+        from .spectral_qc import render_spectral_figure
+
+        if self.spectral_qc is None:
+            raise ValueError("No spectral QC available for this recording (too short or sampling rate <= 1.5 Hz)")
+        pol_sign = self.polarity.polarity if self.polarity.polarity in (-1, 1) else 1
+        plot_sig = self.primary_signal * pol_sign if len(self.primary_signal) else None
+        fig = render_spectral_figure(
+            self.spectral_qc,
+            self.breaths,
+            signal_trace=plot_sig,
+            time_s=self.primary_time_s if plot_sig is not None else None,
+            clip_mask=self.landmarks.clip_mask if plot_sig is not None else None,
+            loose_mask=self.landmarks.loose_mask if plot_sig is not None else None,
+            primary_label=primary_label or self.primary_channel,
+        )
+        if output_path is not None:
+            out = Path(output_path)
+            out.parent.mkdir(parents=True, exist_ok=True)
+            fig.savefig(out, dpi=dpi, facecolor=fig.get_facecolor())
+        return fig
+
 
 def _unpack_channel(name: str, spec) -> tuple[np.ndarray, float, np.ndarray]:
     if not isinstance(spec, (tuple, list)) or len(spec) not in (2, 3):

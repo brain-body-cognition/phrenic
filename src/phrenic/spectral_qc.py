@@ -413,24 +413,117 @@ def _style_log_freq_x(ax, f_hi: float) -> None:
     ax_top.spines["top"].set_color("#94a3b8")
 
 
+def _downsample_minmax(t: np.ndarray, y: np.ndarray, max_points: int = 3600) -> tuple[np.ndarray, np.ndarray]:
+    n = len(t)
+    if n <= max_points or max_points < 4:
+        return t, y
+    bins = max_points // 2
+    edges = np.linspace(0, n, bins + 1, dtype=int)
+    out_t: list[float] = []
+    out_y: list[float] = []
+    for a, b in zip(edges[:-1], edges[1:]):
+        if b <= a:
+            continue
+        seg = y[a:b]
+        finite = np.flatnonzero(np.isfinite(seg))
+        if not finite.size:
+            continue
+        lo = finite[int(np.argmin(seg[finite]))]
+        hi = finite[int(np.argmax(seg[finite]))]
+        if lo <= hi:
+            out_t.extend([float(t[a + lo]), float(t[a + hi])])
+            out_y.extend([float(seg[lo]), float(seg[hi])])
+        else:
+            out_t.extend([float(t[a + hi]), float(t[a + lo])])
+            out_y.extend([float(seg[hi]), float(seg[lo])])
+    return np.asarray(out_t, float), np.asarray(out_y, float)
+
+
 def render_spectral_figure(
     sqc: SpectralQC,
     breaths: pd.DataFrame | None = None,
     *,
+    signal_trace: np.ndarray | None = None,
+    time_s: np.ndarray | None = None,
+    clip_mask: np.ndarray | None = None,
+    loose_mask: np.ndarray | None = None,
     primary_label: str = "Primary",
 ) -> object:
-    """Render time-frequency spectrogram, continuous SQI strip, and log-frequency PSD (+ coherence)."""
+    """Render aligned breathing trace, spectrogram, continuous SQI, and log-frequency PSD (+ coherence)."""
     import matplotlib.ticker as mticker
     from matplotlib.backends.backend_agg import FigureCanvasAgg
     from matplotlib.figure import Figure
 
     has_multi = bool(sqc.cross_channels)
-    fig = Figure(figsize=(11.6, 7.8), facecolor="white")
+    has_wave = (
+        signal_trace is not None
+        and time_s is not None
+        and len(signal_trace) >= 2
+        and len(signal_trace) == len(time_s)
+        and bool(np.isfinite(signal_trace).any())
+    )
+    fig = Figure(figsize=(11.8, 9.2 if has_wave else 7.8), facecolor="white")
     FigureCanvasAgg(fig)
 
-    gs = fig.add_gridspec(3, 2 if has_multi else 1, height_ratios=[1.25, 0.55, 1.40], hspace=0.58, wspace=0.22)
-    ax_spec = fig.add_subplot(gs[0, :])
-    ax_sqi = fig.add_subplot(gs[1, :], sharex=ax_spec)
+    if has_wave:
+        gs_time = fig.add_gridspec(
+            3, 1, height_ratios=[0.95, 1.25, 0.58], left=0.068, right=0.915, top=0.958, bottom=0.415, hspace=0.28
+        )
+        ax_wave = fig.add_subplot(gs_time[0, 0])
+        ax_spec = fig.add_subplot(gs_time[1, 0], sharex=ax_wave)
+        ax_sqi = fig.add_subplot(gs_time[2, 0], sharex=ax_wave)
+        gs_freq = fig.add_gridspec(
+            1, 2 if has_multi else 1, left=0.068, right=0.915, top=0.295, bottom=0.058, wspace=0.22
+        )
+    else:
+        ax_wave = None
+        gs_time = fig.add_gridspec(
+            2, 1, height_ratios=[1.25, 0.58], left=0.068, right=0.915, top=0.952, bottom=0.445, hspace=0.30
+        )
+        ax_spec = fig.add_subplot(gs_time[0, 0])
+        ax_sqi = fig.add_subplot(gs_time[1, 0], sharex=ax_spec)
+        gs_freq = fig.add_gridspec(
+            1, 2 if has_multi else 1, left=0.068, right=0.915, top=0.315, bottom=0.065, wspace=0.22
+        )
+
+    t_lo = float(sqc.stft_time_s[0]) if len(sqc.stft_time_s) else 0.0
+    t_hi = float(sqc.stft_time_s[-1]) if len(sqc.stft_time_s) else 1.0
+    if has_wave and ax_wave is not None and signal_trace is not None and time_s is not None:
+        tw = np.asarray(time_s, float)
+        yw = np.asarray(signal_trace, float)
+        t_lo, t_hi = float(tw[0]), float(tw[-1])
+        tx, yx = _downsample_minmax(tw, yw, max_points=3600)
+        ax_wave.set_facecolor(_BG)
+        ok = np.isfinite(yw)
+        y_lo, y_hi = np.quantile(yw[ok], [0.01, 0.99]) if ok.any() else (-1.0, 1.0)
+        pad = 0.20 * max(float(y_hi - y_lo), 1e-6)
+        ylim_lo, ylim_hi = float(y_lo - pad), float(y_hi + pad)
+        ax_wave.set_ylim(ylim_lo, ylim_hi)
+        if clip_mask is not None and len(clip_mask) == len(tw) and bool(np.any(clip_mask)):
+            ax_wave.fill_between(tw, ylim_lo, ylim_hi, where=np.asarray(clip_mask, bool), color=_VERMILION, alpha=0.20, label="Clipped")
+        if loose_mask is not None and len(loose_mask) == len(tw) and bool(np.any(loose_mask)):
+            ax_wave.fill_between(tw, ylim_lo, ylim_hi, where=np.asarray(loose_mask, bool), color="#64748b", alpha=0.26, label="Loose / dropout")
+        ax_wave.plot(tx, np.clip(yx, ylim_lo, ylim_hi), color=_INK, lw=0.85, zorder=4)
+        off_hi = np.isfinite(yx) & (yx > ylim_hi)
+        off_lo = np.isfinite(yx) & (yx < ylim_lo)
+        if off_hi.any():
+            ax_wave.scatter(tx[off_hi], np.full(int(off_hi.sum()), ylim_hi - 0.03 * (ylim_hi - ylim_lo)), marker="^", s=16, color=_VERMILION, zorder=6, label="Off-scale spike")
+        if off_lo.any():
+            ax_wave.scatter(tx[off_lo], np.full(int(off_lo.sum()), ylim_lo + 0.03 * (ylim_hi - ylim_lo)), marker="v", s=16, color=_VERMILION, zorder=6)
+        ax_wave.set_xlim(t_lo, t_hi)
+        ax_wave.set_ylabel("Signal", fontsize=8.5, color=_SLATE)
+        ax_wave.tick_params(labelsize=8.0, colors=_SLATE, labelbottom=False)
+        ax_wave.spines[["top", "right"]].set_visible(False)
+        handles, labels = ax_wave.get_legend_handles_labels()
+        if handles:
+            ax_wave.legend(loc="upper right", ncol=3, fontsize=7.4, frameon=True, facecolor="white", framealpha=0.88)
+        ax_wave.set_title(
+            f"Primary Breathing Trace ({primary_label}, {t_hi - t_lo:.0f} s) — aligned with spectrogram & SQI below",
+            loc="left",
+            fontsize=9.1,
+            weight="bold",
+            color=_INK,
+        )
 
     f_hi = float(np.max(sqc.stft_freq_hz)) if len(sqc.stft_freq_hz) else 2.5
 
@@ -509,6 +602,7 @@ def render_spectral_figure(
     ax_sqi.set_yticks([0.0, 0.4, 1.0])
     ax_sqi.set_ylabel("SQI (0–1)", fontsize=8.5, color=_SLATE)
     ax_sqi.set_xlabel("Time (s)", fontsize=8.5, color=_SLATE)
+    ax_sqi.set_xlim(t_lo, t_hi)
     ax_sqi.spines[["top", "right"]].set_visible(False)
     ax_sqi.tick_params(labelsize=8.0, colors=_SLATE)
     ax_sqi.set_title(
@@ -522,7 +616,7 @@ def render_spectral_figure(
 
     m_f = (sqc.f_psd >= 0.05) & (sqc.f_psd <= max(1.0, f_hi))
     if not has_multi:
-        ax_psd = fig.add_subplot(gs[2, 0])
+        ax_psd = fig.add_subplot(gs_freq[0, 0])
         _style_log_freq_x(ax_psd, f_hi)
         ax_psd.plot(sqc.f_psd[m_f], sqc.psd_mean_db[m_f], color="#64748b", lw=1.1, ls=":", label="Raw mean Welch")
         ax_psd.plot(sqc.f_psd[m_f], sqc.psd_median_db[m_f], color=_INK, lw=1.9, label="Robust median Welch")
@@ -545,8 +639,8 @@ def render_spectral_figure(
             pad=34,
         )
     else:
-        ax_psd = fig.add_subplot(gs[2, 0])
-        ax_coh = fig.add_subplot(gs[2, 1])
+        ax_psd = fig.add_subplot(gs_freq[0, 0])
+        ax_coh = fig.add_subplot(gs_freq[0, 1])
         _style_log_freq_x(ax_psd, f_hi)
         _style_log_freq_x(ax_coh, f_hi)
 
@@ -586,7 +680,6 @@ def render_spectral_figure(
         ax_coh.legend(loc="upper right", fontsize=7.4, frameon=True, facecolor="white", framealpha=0.92, edgecolor="#cbd5e1")
         ax_coh.set_title("Cross-Channel Coherence vs. Primary", loc="left", fontsize=8.9, weight="bold", color=_INK, pad=34)
 
-    fig.subplots_adjust(left=0.068, right=0.915, top=0.952, bottom=0.065)
     if im is not None:
         pos = ax_spec.get_position()
         cax = fig.add_axes([pos.x1 + 0.012, pos.y0, 0.014, pos.height])

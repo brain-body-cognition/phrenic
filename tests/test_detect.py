@@ -1249,6 +1249,10 @@ def test_spectral_sqi_multichannel_and_hysteresis_decoupled_belt(tmp_path):
     assert "Time–Frequency &amp; Spectral Diagnostics" in html_txt
     assert "Spectral SQI / f0" in html_txt
 
+    spec_path = tmp_path / "spectral_with_wave.png"
+    res.plot_spectral(spec_path)
+    assert spec_path.is_file()
+
     win = res.inspect_window(20.0, 60.0, output_path=tmp_path / "win_spec.png")
     assert (tmp_path / "win_spec.png").is_file()
     assert win.stats["window_sqi_mean"] is not None and win.stats["window_sqi_mean"] > 0.80
