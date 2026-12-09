@@ -126,6 +126,8 @@ Explore and teach respiratory physiology directly in the browser with live 3D an
 
 [Open phrenic web](https://brain-body-cognition.github.io/phrenic/)
 
+**Install on a phone or tablet:** open the simulator online once and choose **Install app** (or Chrome’s menu on Android / Safari’s Share → Add to Home Screen on iPhone or iPad). Wait for “Offline simulator ready” in the install help or footer before disconnecting. The simulator, 3D anatomy and paper companions then work offline; the external documentation and links require internet. For teaching, try the [Bedside monitor](https://brain-body-cognition.github.io/phrenic/#mode=explore&story=bedside&state=quiet&disp=monitors) shortcut. All readings are simulated, not patient monitoring.
+
 ![phrenic web Lab view with aligned hardware monitors, 3D anatomy, and pressure-volume loops](https://raw.githubusercontent.com/brain-body-cognition/phrenic/main/docs/figures/readme_phrenic_web_lab_monitors.png)
 
 *Lab view in Monitors mode: time-aligned spirometer, dual RIP, MRI PMU belt, capnograph, and ECG beside 3D anatomy and respiratory loops.*

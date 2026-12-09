@@ -709,3 +709,46 @@ canvas { max-width: 100%; }
 .ci-legend { margin: 0 0 8px; font-size: 11.5px; color: var(--muted); }
 .ci-ctrl { display: inline-flex; align-items: center; gap: 4px; }
 .lab-ctrls #labCiToggle[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); background: #effaf8; }
+
+/* Install affordance and phone-friendly navigation. */
+.brand-wrap { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.pwa-install { border: 1px solid #5d7088; border-radius: 5px; background: transparent; color: #e2eefb; padding: 6px 10px; font: 500 12px var(--sans); cursor: pointer; white-space: nowrap; }
+.pwa-install:hover { border-color: var(--brand); color: var(--brand); }
+.pwa-help { display: flex; align-items: start; gap: 14px; padding: 14px max(16px, env(safe-area-inset-left)); color: var(--ink); background: #effaf8; border-bottom: 1px solid #b4dcd7; }
+.pwa-help p { margin: 4px 0; max-width: 85ch; }
+.pwa-help .btn { flex-shrink: 0; margin-left: auto; }
+#pwaStatus, #pwaOfflineStatus { font-size: 13px; color: var(--accent); }
+.mobile-signals { display: none; }
+.pwa-foot { display: flex; flex-wrap: wrap; gap: 8px; }
+@media (max-width: 899px) {
+  .app-topbar { height: auto; min-height: var(--bar); padding-left: max(16px, env(safe-area-inset-left)); padding-right: max(16px, env(safe-area-inset-right)); padding-top: env(safe-area-inset-top); }
+  .app-topbar .tabs { min-width: 0; justify-content: flex-start; overflow-x: auto; scrollbar-width: none; }
+  .app-topbar .tabs a { min-height: 44px; white-space: nowrap; flex: 0 0 auto; }
+  .app-topbar .pwa-install { min-height: 40px; }
+  body[data-mode="explore"] .mobile-signals { display: inline-flex; align-items: center; min-height: 44px; color: #c9d3de; font-size: 13px; white-space: nowrap; }
+  #exSignals { scroll-margin-top: 110px; }
+}
+@media (max-width: 620px) {
+  .app-topbar { grid-template-columns: minmax(0, 1fr); gap: 0; padding: env(safe-area-inset-top) max(12px, env(safe-area-inset-right)) 0 max(12px, env(safe-area-inset-left)); }
+  .app-topbar .brand-wrap { justify-content: space-between; min-height: 48px; gap: 8px; }
+  .app-topbar .wordmark { display: inline; }
+  .app-topbar .tabs { width: 100%; gap: 4px; }
+  .app-topbar .tabs a { font-size: 16px; padding: 0 8px; }
+  .app-topbar .tabs a[aria-selected="true"] { border-bottom-color: var(--brand); }
+  .ex-panel { padding: 14px max(14px, env(safe-area-inset-right)) 20px max(14px, env(safe-area-inset-left)); }
+  .stories { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .stories button, .state-options button, .montage-options button, .btn, .seg button, .seg.sm button, select, .reveal { min-height: 44px; }
+  .state-options button, .stories button, select { font-size: 16px; }
+  .stage-tools { gap: 2px 10px; padding: 5px 8px; }
+  .stage-tools label, .stage-tools button { min-height: 44px; }
+  .stage-tools .seg button { min-height: 40px; }
+  input[type=range] { height: 44px; }
+  input[type=range]::-webkit-slider-thumb { width: 24px; height: 24px; margin-top: -10px; }
+  input[type=range]::-moz-range-thumb { width: 20px; height: 20px; }
+  .mon-act button { width: 38px; height: 38px; }
+  .hw-lifesense, .hw-ls-bezel, .hw-ls-screen { padding: 7px; }
+  .ls-val { font-size: clamp(22px, 7vw, 32px); }
+  .ls-val.ls-bp { font-size: clamp(18px, 5vw, 24px); }
+  .hw-ls-tiles .ls-tile:nth-child(2n) { border-right: 0; }
+  .foot { padding-bottom: max(16px, env(safe-area-inset-bottom)); }
+}

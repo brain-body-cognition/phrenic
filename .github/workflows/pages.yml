@@ -26,6 +26,7 @@ jobs:
       # Interactive simulator at the site root, MkDocs documentation under /docs/.
       - run: mkdocs build --strict --site-dir _site/docs
       - run: cp -R simulator/. _site/
+      - run: sed -i "s/phrenic-web-v17-/phrenic-web-${GITHUB_SHA}-/" _site/sw.js
       - run: touch _site/.nojekyll
       - uses: actions/upload-pages-artifact@v3
         with:

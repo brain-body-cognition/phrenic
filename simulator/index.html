@@ -6,14 +6,21 @@
 <title>phrenic breathing simulator</title>
 <meta name="description" content="A live breathing simulator: one lung model drives airflow, phrenic effort, chest and abdomen bands, a scanner belt, capnography, ECG, finger pulse, MEG and MRI recordings, with 3D anatomy, side-by-side comparisons and real-data reconstruction.">
 <meta name="theme-color" content="#0b1e33">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="phrenic">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" type="image/png" href="assets/icon-192.png">
 <link rel="apple-touch-icon" href="assets/icon-192.png">
-<link rel="stylesheet" href="styles.css?v=202612071200">
+<link rel="stylesheet" href="styles.css?v=202612091630">
 </head>
 <body data-mode="explore">
-<header class="topbar">
+<header class="topbar app-topbar">
+  <div class="brand-wrap">
   <a class="mark" href="#mode=explore" aria-label="phrenic home"><img src="assets/bbc-logo.png" alt="Brain–Body–Cognition" width="30" height="30"><span class="wordmark">phrenic</span></a>
+  <a class="mobile-signals" href="#exSignals">Signals ↓</a>
+  <button type="button" class="pwa-install" id="pwaInstall" aria-controls="pwaHelp" hidden>Install app</button>
+  </div>
   <nav class="tabs" role="tablist" aria-label="Workspaces">
     <a role="tab" href="#mode=explore" data-mode="explore" aria-controls="wsExplore">Explore</a>
     <a role="tab" href="#mode=compare" data-mode="compare" aria-controls="wsCompare">Compare</a>
@@ -23,6 +30,10 @@
   </nav>
   <nav class="ext" aria-label="Project links"><a href="companions/">Companions</a><span aria-hidden="true">&middot;</span><a href="docs/">Docs</a><span aria-hidden="true">&middot;</span><a href="https://github.com/brain-body-cognition/phrenic">GitHub</a><span aria-hidden="true">&middot;</span><a href="https://brain-body-cognition.github.io/neuroresp/">neuroresp</a></nav>
 </header>
+<div id="pwaHelp" class="pwa-help" hidden>
+  <div><strong>Install phrenic web</strong><p id="pwaInstructions"></p><p id="pwaStatus" role="status">Preparing offline resources…</p></div>
+  <button type="button" class="btn" id="pwaClose">Close</button>
+</div>
 
 <main>
 <!-- Explore -->
@@ -38,10 +49,11 @@
     <div id="exEvents" class="ex-events" hidden><button class="btn" id="exSigh">Trigger sigh</button><button class="btn" id="exHold">6 s hold</button></div>
     <p class="phase" id="exPhase" aria-live="polite"></p>
     <button id="exReveal" type="button" class="reveal" aria-pressed="false" aria-controls="exHidden"><span aria-hidden="true">＋</span> Reveal hidden physiology</button>
-    <section class="ex-recorded" aria-label="Recorded signals">
+    <section class="ex-recorded" id="exSignals" aria-label="Recorded signals">
       <div class="rec-head"><h2>Recorded signals</h2><div class="seg sm" id="exDisp" role="group" aria-label="Display style"><button type="button" data-disp="standard" aria-pressed="true">Standard</button><button type="button" data-disp="monitors" aria-pressed="false">Monitors</button></div></div>
       <div id="exRecorded"></div>
       <div id="exMonitor" hidden></div>
+      <p class="note">Simulated signals for research and teaching; not patient monitoring.</p>
     </section>
     <section id="exHidden" class="ex-hidden" aria-label="Hidden physiology" hidden>
       <div class="ex-hidden-head">
@@ -163,6 +175,7 @@
 
 <footer class="foot">
   <p>phrenic runs the same lung and sensor equations as <code>simulate_respiration</code> in the <a href="https://github.com/brain-body-cognition/phrenic">Python package</a>; its sister package <a href="https://brain-body-cognition.github.io/neuroresp/">neuroresp</a> recovers breathing from recorded fMRI, MEG, ECG, belts and airflow. Equations and real-data checks are in the <a href="docs/model/">model notes</a>.</p>
+  <p class="pwa-foot"><span id="pwaOfflineStatus" role="status"></span> <a href="#" id="pwaHelpLink">Install &amp; offline help</a></p>
   <p class="licence">&copy; 2026 Shane Lindsay. Text CC BY 4.0; simulator code MIT. 3D anatomy adapted from the Human Reference Atlas 3D Reference Object Library (HuBMAP, CC BY 4.0) and BodyParts3D (&copy; DBCLS, CC BY 4.0); nerve routes and distal pulmonary branches are schematic, and nerve pulses picture the model&rsquo;s drive, not measured nerve activity (<a href="assets/ATTRIBUTION.md">sources and changes</a>). Real snippets in Reconstruct come from PhysioNet CPAP (CC BY 4.0) and Schumann et al. (2025).</p>
 </footer>
 
@@ -182,7 +195,7 @@
 <script src="anatomy.js?v=202612061900"></script>
 <script src="reconstruct_data.js?v=202612061800"></script>
 <script src="reconstruct.js?v=202612061800"></script>
-<script src="shell.js?v=202612061830"></script>
+<script src="shell.js?v=202612091630"></script>
 <script src="lab-plots.js?v=202612071200"></script>
 <script src="spectral.js?v=202612061800"></script>
 <script src="monitors.js?v=202612071200"></script>
@@ -190,6 +203,7 @@
 <script src="compare.js?v=202612061800"></script>
 <script src="lab.js?v=202612071200"></script>
 <script src="architecture.js?v=202612071200"></script>
+<script src="pwa.js"></script>
 <script src="boot.js?v=202612061800"></script>
 </body>
 </html>

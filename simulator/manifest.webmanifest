@@ -1,7 +1,7 @@
 {
-  "name": "phrenic breathing simulator",
+  "name": "phrenic web",
   "short_name": "phrenic",
-  "description": "One mechanistic lung model drives airflow, chest bands, capnography, ECG, MEG and MRI recordings, with live 3D anatomy.",
+  "description": "Explore respiratory physiology with live anatomy, signals and simulated bedside monitors.",
   "start_url": "./#mode=explore",
   "scope": "./",
   "display": "standalone",
@@ -31,6 +31,32 @@
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "maskable"
+    }
+  ],
+  "lang": "en-GB",
+  "orientation": "any",
+  "shortcuts": [
+    {
+      "name": "Bedside monitor",
+      "short_name": "Bedside",
+      "url": "./#mode=explore&story=bedside&state=quiet&disp=monitors",
+      "icons": [
+        {
+          "src": "assets/icon-192.png",
+          "sizes": "192x192"
+        }
+      ]
+    },
+    {
+      "name": "Recording lab",
+      "short_name": "Lab",
+      "url": "./#mode=lab",
+      "icons": [
+        {
+          "src": "assets/icon-192.png",
+          "sizes": "192x192"
+        }
+      ]
     }
   ]
 }

@@ -133,7 +133,7 @@
     App.info.enhance(document);
     route();
     requestAnimationFrame(loop);
-    if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js");
+    if (App.pwa) App.pwa.init();
   };
 
   App.register("reconstruct", {
