@@ -7,19 +7,41 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/brain-body-cognition/phrenic/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-MIT-0d9488.svg" alt="License: MIT"></a>
+</p>
+
+<p align="center">
   <a href="https://brain-body-cognition.github.io/phrenic/">phrenic web</a> &nbsp;&nbsp;
   <a href="https://brain-body-cognition.github.io/phrenic/docs/">Documentation</a> &nbsp;&nbsp;
-  <a href="https://pypi.org/project/phrenic/">PyPI</a> &nbsp;&nbsp;
-  <a href="https://brain-body-cognition.github.io/papers/">Papers</a>
+  <a href="https://brain-body-cognition.github.io/phrenic/docs/detection/">Detection &amp; QC</a> &nbsp;&nbsp;
+  <a href="https://brain-body-cognition.github.io/phrenic/docs/sensors/">Sensors &amp; Tiers</a> &nbsp;&nbsp;
+  <a href="https://pypi.org/project/phrenic/">PyPI</a>
 </p>
 
 ---
 
-`phrenic` is a Python toolkit and browser simulator for human respiratory physiology. It handles two sides of the same problem: detecting reliable breath landmarks and faults in direct respiratory recordings, and simulating how the same underlying breaths appear across different sensors.
+`phrenic` is a Python toolkit and interactive browser simulator for human respiratory physiology:
+
+- **Detect breath landmarks, events, and faults (`phrenic detect`):** Extract breath timing, pauses, sighs, and breath holds across airflow, nasal pressure, capnography, chest and abdominal belts, thermistors, thoracic impedance, and MRI B0 traces, with companion ECG/PPG polarity and AC phase-lead checks plus standalone HTML visual QC reports.
+- **Simulate coupled sensors from one breathing body (`phrenic simulate`):** Generate paired airway, belt, capnography, cardiac, neuroimaging, and pupil signals on shared clocks, including realistic hardware faults such as clipped belts, loose straps, slow MRI sampling, and eye blinks.
+- **Predict missing sensors and infer hidden physiology (`phrenic replay`, SBI):** Anchor one recorded sensor to estimate unobserved channels with uncertainty bands, or run fast simulation batches for Bayesian parameter inference.
+- **Explore respiratory physics live (`phrenic web`):** Vary breathing rate, airway resistance, lung stiffness, and posture interactively in the browser with 3D anatomy and coupled waveforms.
 
 Everything runs in pure NumPy and SciPy with no external binaries.
 
 ![Interactive browser simulator across resting, narrowed-airway, stiff-lung, and sleep states](https://raw.githubusercontent.com/brain-body-cognition/phrenic/main/docs/figures/readme_simulator_live.gif)
+
+*Figure 1. `phrenic web` across resting, narrowed-airway, stiff-lung, and sleep states.*
+
+## Tools at a glance
+
+| Goal | Command / API | What it does |
+| :--- | :--- | :--- |
+| **Detect landmarks, events & QC** | [`phrenic detect`](https://brain-body-cognition.github.io/phrenic/docs/detection/) / `detect_respiration()` | Fuses dual belts, checks polarity and AC phase lead against ECG/PPG, flags faults, and writes HTML QC reports |
+| **Simulate coupled sensors** | [`phrenic simulate`](https://brain-body-cognition.github.io/phrenic/docs/model/) / `simulate()` | Produces paired sensor traces with known breath truth and optional hardware faults |
+| **Estimate unobserved sensors** | [`phrenic replay`](https://brain-body-cognition.github.io/phrenic/docs/sbi-and-extensibility/) / `replay_sensor_array()` | Anchors the breathing clock to one recorded sensor and projects missing channels with uncertainty bands |
+| **Infer latent physiology** | [`simulate_batch()`](https://brain-body-cognition.github.io/phrenic/docs/sbi-and-extensibility/) + `SimulationPosterior` | Runs simulation-based Bayesian inference in NumPy and SciPy with age-free priors |
+| **Explore or teach in browser** | [`phrenic web`](https://brain-body-cognition.github.io/phrenic/) | Live 3D anatomy, coupled waveforms, hardware fault presets, and cross-sensor reconstruction |
 
 ## Install
 
@@ -33,7 +55,7 @@ python -m pip install phrenic
   <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/brain-body-cognition/phrenic/main/docs/assets/logos/phrenic-detect-lockup-dark.svg"><img src="https://raw.githubusercontent.com/brain-body-cognition/phrenic/main/docs/assets/logos/phrenic-detect-lockup-light.svg" height="34" alt="phrenic detect"></picture>
 </p>
 
-Detect breath landmarks, pauses, sighs, breath holds, and sensor faults across direct respiratory channels, including airflow, nasal pressure, capnography, chest and abdominal belts, thermistors, thoracic impedance, and MRI B0 traces. When simultaneous ECG or PPG is available, `phrenic` resolves unknown belt polarity and checks for hidden AC high-pass phase shifts, then writes a self-contained HTML quality report.
+Standard peak finders treat square-wave capnograms, zero-crossing airflow, flat-topped breath holds, and cardiogenic-rippled belts with one generic filter. `phrenic detect` separates cycle confirmation from physical corner backtracking, fuses dual chest and abdominal straps, checks unknown belt polarity and hidden AC high-pass phase advance against companion ECG or PPG, and computes a continuous time-frequency Signal Quality Index (SQI).
 
 ```sh
 phrenic detect sub-01_task-rest_physio.tsv.gz --sensor ac_belt --ecg ecg.npz --out results --report
@@ -46,7 +68,11 @@ res = detect_respiration({"belt": (belt, 50.0), "ecg": (ecg, 500.0)})
 save_detection_report(res, "qc_report.html")
 ```
 
-See the [Detection & Quality Control guide](https://brain-body-cognition.github.io/phrenic/docs/detection/) and [cohort validation benchmarks](https://brain-body-cognition.github.io/phrenic/docs/detection-performance/).
+![Standalone HTML visual QC report with overview and zoomed landmark windows](https://raw.githubusercontent.com/brain-body-cognition/phrenic/main/docs/figures/detection_qc_preview.png)
+
+*Figure 2. Standalone HTML visual QC report on a fused dual-belt recording with a sigh and a 10 s hold, showing detected breath onsets, peaks, and nominal 90% timing intervals.*
+
+For multi-participant studies, `save_cohort_qc_report()` builds worst-first 5x5 contact sheets so dead straps, rail clipping, and cardiac-locked runs surface immediately. See [Detection & QC](https://brain-body-cognition.github.io/phrenic/docs/detection/) and [cohort benchmarks](https://brain-body-cognition.github.io/phrenic/docs/detection-performance/).
 
 ---
 
@@ -54,7 +80,13 @@ See the [Detection & Quality Control guide](https://brain-body-cognition.github.
   <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/brain-body-cognition/phrenic/main/docs/assets/logos/phrenic-lockup-dark.svg"><img src="https://raw.githubusercontent.com/brain-body-cognition/phrenic/main/docs/assets/logos/phrenic-lockup-light.svg" height="34" alt="phrenic"></picture>
 </p>
 
-Simulate paired airway, belt, capnography, cardiac, neuroimaging, and pupil signals from one shared physiological model. You can plant sighs, breath holds, or hardware faults such as clipped belts and loose straps, estimate unobserved sensors from a single recording, or run fast simulation batches for Bayesian inference.
+Different breathing sensors rarely agree on the same person. A spirometer measures airflow at the mouth, while a scanner belt clips on a deep sigh, a capnogram lags behind airflow by a couple of seconds, and slow fMRI scans alias fast breaths. Driving every sensor from one shared physiological model lets you tell which waveform features come from the body and which come from the hardware.
+
+```sh
+phrenic simulate --out demo --preset quiet_rest --duration-s 90 \
+  --sigh-times 18 --hold 42:6 --hold-phase peak \
+  --belt-clip-quantile 0.92 --loose 68:5
+```
 
 ```python
 from phrenic import Hardware, Physiology, Protocol, simulate
@@ -68,7 +100,21 @@ sim = simulate(person, protocol, hardware, seed=1)
 
 ![Five coupled sensor views of the same simulated breaths](https://raw.githubusercontent.com/brain-body-cognition/phrenic/main/docs/figures/readme_simulator_coupled.png)
 
-See the [Physiological Model](https://brain-body-cognition.github.io/phrenic/docs/model/), [Sensors & Evidence Tiers](https://brain-body-cognition.github.io/phrenic/docs/sensors/) (for per-sensor validation status and limits), and [Custom Sensors & Inference](https://brain-body-cognition.github.io/phrenic/docs/sbi-and-extensibility/).
+*Figure 3. Five views of the same simulated breaths: airway flow, DC chest and abdomen belts compared with a clipped and drifting AC scanner belt, nasal pressure, fast versus slow MRI sampling, and chest ECG.*
+
+Empirical validation varies by sensor channel; check [Sensors & Evidence Tiers](https://brain-body-cognition.github.io/phrenic/docs/sensors/) for per-sensor calibration status, defaults, and limits.
+
+---
+
+## Predict missing sensors and infer hidden physiology
+
+Most studies record only one breathing channel, such as a scanner belt, nasal cannula, or ECG. `replay_sensor_array()` anchors the breathing clock to one real recording and draws plausible 5th to 95th percentile bands for unobserved sensors, optionally incorporating age, sex, height, and BMI priors. For inverse modelling, `simulate_batch()` and `SimulationPosterior` estimate latent breathing parameters directly from imperfect waveforms using age-free priors (`BlindPrior`).
+
+```sh
+phrenic replay demo/flow.csv --source airflow --fs 100 --age 35 --sex female --out demo-replay
+```
+
+See [Custom Sensors & Inference](https://brain-body-cognition.github.io/phrenic/docs/sbi-and-extensibility/) for full inference workflows and custom sensor registration.
 
 ---
 
@@ -76,7 +122,7 @@ See the [Physiological Model](https://brain-body-cognition.github.io/phrenic/doc
   <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/brain-body-cognition/phrenic/main/docs/assets/logos/phrenic-web-lockup-dark.svg"><img src="https://raw.githubusercontent.com/brain-body-cognition/phrenic/main/docs/assets/logos/phrenic-web-lockup-light.svg" height="34" alt="phrenic web"></picture>
 </p>
 
-Explore and teach respiratory physiology directly in the browser with live 3D anatomy, coupled waveforms, hardware fault presets, and cross-sensor reconstruction.
+Explore and teach respiratory physiology directly in the browser with live 3D anatomy, coupled sensor monitors, hardware fault presets, and cross-sensor reconstruction.
 
 [Open phrenic web](https://brain-body-cognition.github.io/phrenic/)
 
@@ -84,9 +130,11 @@ Explore and teach respiratory physiology directly in the browser with live 3D an
 
 ## Documentation & Ecosystem
 
-Full guides, validation tables, and references live at [brain-body-cognition.github.io/phrenic/docs](https://brain-body-cognition.github.io/phrenic/docs/).
+Full documentation, physiological model equations, sensor validation tables, and references live at [brain-body-cognition.github.io/phrenic/docs](https://brain-body-cognition.github.io/phrenic/docs/).
 
-`phrenic` is developed by the [Brain, Body & Cognition Group](https://brain-body-cognition.github.io/) at the University of Hull alongside [`neuroresp`](https://github.com/brain-body-cognition/neuroresp) (indirect respiratory recovery and denoising from fMRI, MEG, fNIRS, and PPG) and [HARP](https://github.com/brain-body-cognition/harp) (a harmonised multi-cohort archive of human respiratory recordings).
+- **Indirect neuroimaging recovery & denoising:** Use [`neuroresp`](https://github.com/brain-body-cognition/neuroresp) to recover breathing from fMRI, MEG, fNIRS, and PPG and remove respiratory artefacts from brain scans.
+- **Harmonised datasets:** Multi-cohort respiratory physiology archives live in [HARP](https://github.com/brain-body-cognition/harp) ([public dataset on Hugging Face](https://huggingface.co/datasets/brain-body-cognition/harp-public)).
+- **Research group & papers:** [Brain, Body & Cognition Group](https://brain-body-cognition.github.io/) and [Papers](https://brain-body-cognition.github.io/papers/).
 
 ## Citation & Licence
 
