@@ -123,8 +123,9 @@ See [Custom Sensors & Inference](https://brain-body-cognition.github.io/phrenic/
 </p>
 
 Explore and teach respiratory physiology directly in the browser with live 3D anatomy, coupled sensor monitors, hardware fault presets, and cross-sensor reconstruction.
+It works offline and can be installed as a standalone web app (PWA) on desktop, Android, or iOS.
 
-[Open phrenic web](https://brain-body-cognition.github.io/phrenic/)
+[Open phrenic web](https://brain-body-cognition.github.io/phrenic/) &nbsp;&nbsp; [Bedside monitor](https://brain-body-cognition.github.io/phrenic/#mode=explore&story=bedside&state=quiet&disp=monitors)
 
 **Install on a phone or tablet:** open the simulator online once and use Chrome’s **Install app** or **Add to Home screen** menu on Android, or Safari’s Share → Add to Home Screen on iPhone or iPad. Wait for “Offline simulator ready” in the footer before disconnecting. The simulator, 3D anatomy and paper companions then work offline; the external documentation and links require internet. For teaching, try the [Bedside monitor](https://brain-body-cognition.github.io/phrenic/#mode=explore&story=bedside&state=quiet&disp=monitors) shortcut. All readings are simulated, not patient monitoring.
 
