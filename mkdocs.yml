@@ -5,8 +5,8 @@ repo_url: https://github.com/brain-body-cognition/phrenic
 theme:
   name: material
   font: false
-  logo: assets/bbc-logo.png
-  favicon: assets/bbc-logo.png
+  logo: assets/logos/phrenic-icon-dark.svg
+  favicon: assets/logos/phrenic-icon-light.svg
   palette:
     - scheme: default
       primary: custom

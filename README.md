@@ -126,6 +126,14 @@ Explore and teach respiratory physiology directly in the browser with live 3D an
 
 [Open phrenic web](https://brain-body-cognition.github.io/phrenic/)
 
+![phrenic web Lab view with aligned hardware monitors, 3D anatomy, and pressure-volume loops](https://raw.githubusercontent.com/brain-body-cognition/phrenic/main/docs/figures/readme_phrenic_web_lab_monitors.png)
+
+*Lab view in Monitors mode: time-aligned spirometer, dual RIP, MRI PMU belt, capnograph, and ECG beside 3D anatomy and respiratory loops.*
+
+![phrenic web Bedside and Anaesthesia view with translucent 2D subject and multiparameter monitor](https://raw.githubusercontent.com/brain-body-cognition/phrenic/main/docs/figures/readme_phrenic_web_bedside_monitors.png)
+
+*Explore view in Bedside / Anaesthesia mode: supine sensor placement beside a live multiparameter monitor.*
+
 ---
 
 ## Documentation & Ecosystem
