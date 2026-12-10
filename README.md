@@ -145,7 +145,7 @@ Full documentation, physiological model equations, sensor validation tables, and
 
 - **Indirect neuroimaging recovery & denoising:** Use [`neuroresp`](https://github.com/brain-body-cognition/neuroresp) to recover breathing from fMRI, MEG, fNIRS, and PPG and remove respiratory artefacts from brain scans.
 - **Harmonised datasets:** Multi-cohort respiratory physiology archives live in [HARP](https://github.com/brain-body-cognition/harp) ([public dataset on Hugging Face](https://huggingface.co/datasets/brain-body-cognition/harp-public)).
-- **Research programme & papers:** [Brain, Body & Cognition](https://brain-body-cognition.github.io/) and [Papers](https://brain-body-cognition.github.io/papers/).
+- **Research programme & papers:** [Brain, Body & Cognition](https://brain-body-cognition.github.io/) and [Outputs](https://brain-body-cognition.github.io/outputs/).
 
 ## Citation & Licence
 

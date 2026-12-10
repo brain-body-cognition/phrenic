@@ -25,7 +25,7 @@ extra:
   generator: false
 copyright: >-
   <a href="https://brain-body-cognition.github.io/">Brain, Body &amp; Cognition</a>
-  <a href="https://brain-body-cognition.github.io/papers/">papers</a>
+  <a href="https://brain-body-cognition.github.io/outputs/">outputs</a>
   <a href="https://brain-body-cognition.github.io/phrenic/">phrenic web</a>
   <a href="https://brain-body-cognition.github.io/neuroresp/">neuroresp</a>
   <a href="https://github.com/brain-body-cognition">GitHub</a>
@@ -55,4 +55,4 @@ nav:
       - Lung mechanics and sensors: tutorials/lung-mechanics-and-sensors.md
   - Interactive simulator: https://brain-body-cognition.github.io/phrenic/
   - Brain, Body & Cognition: https://brain-body-cognition.github.io/
-  - papers: https://brain-body-cognition.github.io/papers/
+  - outputs: https://brain-body-cognition.github.io/outputs/
