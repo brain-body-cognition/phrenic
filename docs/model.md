@@ -2,7 +2,7 @@
 
 `phrenic` simulates breathing forward from one underlying physiological trajectory—neural drive, lung mechanics, chest-wall movement, blood gas exchange, and cardiac timing—and drives pluggable sensor adapters from that shared `PhysiologicalState` on synchronised clocks.
 
-Below is how the physiological core works, how simulated quiet rest compares with human spirometry, and the governing equations. See [Sensors & Evidence Tiers](sensors.md) for individual sensor models and limits, [Optical fNIRS](fnirs.md) and [Pupil Diameter](pupil.md) for dedicated optical guides, or explore the closed-loop model live in [Phrenic Web](https://brain-body-cognition.github.io/phrenic/#mode=architecture).
+Below is how the physiological core works, how simulated quiet rest compares with human spirometry, and the governing equations. See [Sensors & Evidence Tiers](sensors.md) for individual sensor models and limits, [Optical fNIRS](fnirs.md) and [Pupil Diameter](pupil.md) for dedicated optical guides, or explore the closed-loop model live in [phrenic Lab](https://brain-body-cognition.github.io/phrenic/#mode=architecture).
 
 ---
 

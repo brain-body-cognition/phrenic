@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="https://brain-body-cognition.github.io/phrenic/">phrenic web</a> &nbsp;&nbsp;
+  <a href="https://brain-body-cognition.github.io/phrenic/">phrenic Lab</a> &nbsp;&nbsp;
   <a href="https://brain-body-cognition.github.io/phrenic/docs/">Documentation</a> &nbsp;&nbsp;
   <a href="https://brain-body-cognition.github.io/phrenic/docs/detection/">Detection &amp; QC</a> &nbsp;&nbsp;
   <a href="https://brain-body-cognition.github.io/phrenic/docs/sensors/">Sensors &amp; Tiers</a> &nbsp;&nbsp;
@@ -25,13 +25,13 @@
 - **Detect breath landmarks, events, and faults (`phrenic detect`):** Extract breath timing, pauses, sighs, and breath holds across airflow, nasal pressure, capnography, chest and abdominal belts, thermistors, thoracic impedance, and MRI B0 traces, with companion ECG/PPG polarity and AC phase-lead checks plus standalone HTML visual QC reports.
 - **Simulate coupled sensors from one breathing body (`phrenic simulate`):** Generate paired airway, belt, capnography, cardiac, neuroimaging, and pupil signals on shared clocks, including realistic hardware faults such as clipped belts, loose straps, slow MRI sampling, and eye blinks.
 - **Predict missing sensors and infer hidden physiology (`phrenic replay`, SBI):** Anchor one recorded sensor to estimate unobserved channels with uncertainty bands, or run fast simulation batches for Bayesian parameter inference.
-- **Explore respiratory physics live (`phrenic web`):** Vary breathing rate, airway resistance, lung stiffness, and posture interactively in the browser with 3D anatomy and coupled waveforms.
+- **Explore respiratory physics live (`phrenic Lab`):** Vary breathing rate, airway resistance, lung stiffness, and posture interactively in the browser with 3D anatomy and coupled waveforms.
 
 Everything runs in pure NumPy and SciPy with no external binaries.
 
 ![Interactive browser simulator across resting, narrowed-airway, stiff-lung, and sleep states](https://raw.githubusercontent.com/brain-body-cognition/phrenic/main/docs/figures/readme_simulator_live.gif)
 
-*Figure 1. `phrenic web` across resting, narrowed-airway, stiff-lung, and sleep states.*
+*Figure 1. `phrenic Lab` across resting, narrowed-airway, stiff-lung, and sleep states.*
 
 ## Tools at a glance
 
@@ -41,7 +41,7 @@ Everything runs in pure NumPy and SciPy with no external binaries.
 | **Simulate coupled sensors** | [`phrenic simulate`](https://brain-body-cognition.github.io/phrenic/docs/model/) / `simulate()` | Produces paired sensor traces with known breath truth and optional hardware faults |
 | **Estimate unobserved sensors** | [`phrenic replay`](https://brain-body-cognition.github.io/phrenic/docs/sbi-and-extensibility/) / `replay_sensor_array()` | Anchors the breathing clock to one recorded sensor and projects missing channels with uncertainty bands |
 | **Infer latent physiology** | [`simulate_batch()`](https://brain-body-cognition.github.io/phrenic/docs/sbi-and-extensibility/) + `SimulationPosterior` | Runs simulation-based Bayesian inference in NumPy and SciPy with age-free priors |
-| **Explore or teach in browser** | [`phrenic web`](https://brain-body-cognition.github.io/phrenic/) | Live 3D anatomy, coupled waveforms, hardware fault presets, and cross-sensor reconstruction |
+| **Explore or teach in browser** | [`phrenic Lab`](https://brain-body-cognition.github.io/phrenic/) | Live 3D anatomy, coupled waveforms, hardware fault presets, and cross-sensor reconstruction |
 
 ## Install
 
@@ -119,21 +119,21 @@ See [Custom Sensors & Inference](https://brain-body-cognition.github.io/phrenic/
 ---
 
 <p>
-  <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/brain-body-cognition/phrenic/main/docs/assets/logos/phrenic-web-lockup-dark.svg"><img src="https://raw.githubusercontent.com/brain-body-cognition/phrenic/main/docs/assets/logos/phrenic-web-lockup-light.svg" height="34" alt="phrenic web"></picture>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/brain-body-cognition/phrenic/main/docs/assets/logos/phrenic-web-lockup-dark.svg"><img src="https://raw.githubusercontent.com/brain-body-cognition/phrenic/main/docs/assets/logos/phrenic-web-lockup-light.svg" height="34" alt="phrenic Lab"></picture>
 </p>
 
 Explore and teach respiratory physiology directly in the browser with live 3D anatomy, coupled sensor monitors, hardware fault presets, and cross-sensor reconstruction.
 It works offline and can be installed as a standalone web app (PWA) on desktop, Android, or iOS.
 
-[Open phrenic web](https://brain-body-cognition.github.io/phrenic/) &nbsp;&nbsp; [Bedside monitor](https://brain-body-cognition.github.io/phrenic/#mode=explore&story=bedside&state=quiet&disp=monitors)
+[Open phrenic Lab](https://brain-body-cognition.github.io/phrenic/) &nbsp;&nbsp; [Bedside monitor](https://brain-body-cognition.github.io/phrenic/#mode=explore&story=bedside&state=quiet&disp=monitors)
 
 **Install on a phone or tablet:** open the simulator online once and use Chrome’s **Install app** or **Add to Home screen** menu on Android, or Safari’s Share → Add to Home Screen on iPhone or iPad. Wait for “Offline simulator ready” in the footer before disconnecting. The simulator, 3D anatomy and paper companions then work offline; the external documentation and links require internet. For teaching, try the [Bedside monitor](https://brain-body-cognition.github.io/phrenic/#mode=explore&story=bedside&state=quiet&disp=monitors) shortcut. All readings are simulated, not patient monitoring.
 
-![phrenic web Lab view with aligned hardware monitors, 3D anatomy, and pressure-volume loops](https://raw.githubusercontent.com/brain-body-cognition/phrenic/main/docs/figures/readme_phrenic_web_lab_monitors.png)
+![phrenic Lab view with aligned hardware monitors, 3D anatomy, and pressure-volume loops](https://raw.githubusercontent.com/brain-body-cognition/phrenic/main/docs/figures/readme_phrenic_web_lab_monitors.png)
 
 *Lab view in Monitors mode: time-aligned spirometer, dual RIP, MRI PMU belt, capnograph, and ECG beside 3D anatomy and respiratory loops.*
 
-![phrenic web Bedside and Anaesthesia view with translucent 2D subject and multiparameter monitor](https://raw.githubusercontent.com/brain-body-cognition/phrenic/main/docs/figures/readme_phrenic_web_bedside_monitors.png)
+![phrenic Lab Bedside and Anaesthesia view with translucent 2D subject and multiparameter monitor](https://raw.githubusercontent.com/brain-body-cognition/phrenic/main/docs/figures/readme_phrenic_web_bedside_monitors.png)
 
 *Explore view in Bedside / Anaesthesia mode: supine sensor placement beside a live multiparameter monitor.*
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Render phrenic web's versioned PWA launcher icons with librsvg."""
+"""Render phrenic Lab's versioned PWA launcher icons with librsvg."""
 import subprocess
 from pathlib import Path
 

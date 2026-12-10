@@ -1,6 +1,6 @@
 {
-  "name": "phrenic web",
-  "short_name": "phrenic",
+  "name": "phrenic Lab",
+  "short_name": "phrenic Lab",
   "description": "Explore respiratory physiology with live anatomy, signals and simulated bedside monitors.",
   "start_url": "./#mode=explore",
   "scope": "./",

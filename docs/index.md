@@ -1,6 +1,6 @@
 # phrenic
 
-`phrenic` is a Python toolkit and interactive browser simulator for measuring, quality-checking, and modelling human breathing across physiological sensors. It pairs sensor-aware direct breath detection and visual HTML QC (`phrenic detect`) with a shared mechanistic forward model driving airway, wearable, cardiopulmonary, autonomic, eye-tracking, and brain-imaging sensors (`phrenic simulate`, `phrenic replay`, and `phrenic web`).
+`phrenic` is a Python toolkit and interactive browser simulator for measuring, quality-checking, and modelling human breathing across physiological sensors. It pairs sensor-aware direct breath detection and visual HTML QC (`phrenic detect`) with a shared mechanistic forward model driving airway, wearable, cardiopulmonary, autonomic, eye-tracking, and brain-imaging sensors (`phrenic simulate`, `phrenic replay`, and `phrenic Lab`).
 
 Everything runs in pure NumPy and SciPy with no external binaries. Empirical validation varies by sensor channel; see [Sensors & Evidence Tiers](sensors.md) for per-sensor calibration status, defaults, and limits.
 
@@ -11,7 +11,7 @@ Everything runs in pure NumPy and SciPy with no external binaries. Empirical val
 - **[Pupil Diameter](pupil.md):** Deep-dive on the eye-tracker pupil model, empirical breath-harmonic calibration, shared pupil/EOG blink handling, and task-pupillometry bounds.
 - **[Custom Sensors & Inference](sbi-and-extensibility.md):** How to separate biology from recording hardware, plug in a new sensor, sample age-free or demographic priors, and infer hidden parameters from waveforms.
 - **[Tutorial: Lung mechanics and sensors](tutorials/lung-mechanics-and-sensors.md):** Worked Python notebook comparing analytic and mechanical breaths, bronchoconstriction loops, and real-airflow replay.
-- **[phrenic web](https://brain-body-cognition.github.io/phrenic/):** Live 3D anatomy, hardware monitor views, and coupled waveforms in the browser.
+- **[phrenic Lab](https://brain-body-cognition.github.io/phrenic/):** Live 3D anatomy, hardware monitor views, and coupled waveforms in the browser.
 - **[HARP archive](https://huggingface.co/datasets/brain-body-cognition/harp-public)** provides harmonised human respiratory recordings (dataset adapters on [GitHub](https://github.com/brain-body-cognition/harp)).
 - **[Sister package: `neuroresp`](https://github.com/brain-body-cognition/neuroresp):** Recover breathing from neuroimaging and companion recordings (fMRI, MEG, fNIRS, ECG, PPG, capnography) and remove respiratory artefacts from brain scans.
 

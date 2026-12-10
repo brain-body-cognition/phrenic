@@ -6,7 +6,7 @@
   function setStatus(message) { footer.textContent = message; }
   function refresh() {
     if (registration && registration.active && navigator.serviceWorker.controller) {
-      setStatus(registration.waiting ? "Update ready. Close all phrenic web windows and reopen to use it." : "Offline simulator ready" + (navigator.onLine ? "." : " · Offline"));
+      setStatus(registration.waiting ? "Update ready. Close all phrenic Lab windows and reopen to use it." : "Offline simulator ready" + (navigator.onLine ? "." : " · Offline"));
     }
   }
   App.pwa = { init: function () {

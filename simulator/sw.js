@@ -40,7 +40,7 @@ self.addEventListener("fetch", function (e) {
     // Documentation and external resources are not advertised as offline-ready.
     e.respondWith(fetch(e.request).catch(function () {
       var back = new URL("./", scope).href;
-      return new Response('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>Offline</title><h1>This page needs an internet connection</h1><p><a href="' + back + '">Return to the offline phrenic web simulator</a></p>', { headers: { "Content-Type": "text/html; charset=utf-8" } });
+      return new Response('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>Offline</title><h1>This page needs an internet connection</h1><p><a href="' + back + '">Return to the offline phrenic Lab</a></p>', { headers: { "Content-Type": "text/html; charset=utf-8" } });
     }));
   }
 });

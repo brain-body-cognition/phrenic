@@ -1,4 +1,4 @@
-/* Shared Phrenic Paper Companion styles: sharp editorial geometry matching Phrenic Web. */
+/* Shared Phrenic Paper Companion styles: sharp editorial geometry matching phrenic Lab. */
 .comp-body { background: #f8fafc; color: var(--ink); min-height: 100vh; display: flex; flex-direction: column; }
 .comp-topbar { display: flex; align-items: center; justify-content: space-between; padding: 0 22px; }
 .comp-brand { display: inline-flex; align-items: center; gap: 10px; }
