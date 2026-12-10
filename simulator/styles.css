@@ -773,3 +773,13 @@ canvas { max-width: 100%; }
   .hw-ls-tiles .ls-tile:nth-child(2n) { border-right: 0; }
   .foot { padding-bottom: max(16px, env(safe-area-inset-bottom)); }
 }
+
+/* Keep project destinations reachable in the mobile browser and installed PWA. */
+@media (max-width: 899px) {
+  .app-topbar .ext { display: flex; grid-column: 1 / -1; justify-self: stretch; justify-content: flex-end; gap: 18px; flex-wrap: wrap; border-top: 1px solid var(--line); }
+  .app-topbar .ext a { display: inline-flex; align-items: center; min-height: 44px; white-space: nowrap; }
+  .comp-topbar { height: auto; min-height: var(--app-bar); flex-wrap: wrap; gap: 0 12px; }
+  .comp-topbar .comp-nav { display: flex; flex-wrap: wrap; }
+  .comp-topbar .comp-nav a { display: inline-flex; align-items: center; min-height: 44px; }
+  #exSignals { scroll-margin-top: 155px; }
+}
