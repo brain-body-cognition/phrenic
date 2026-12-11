@@ -122,7 +122,7 @@ See [Custom Sensors & Inference](https://brain-body-cognition.github.io/phrenic/
   <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/brain-body-cognition/phrenic/main/docs/assets/logos/phrenic-web-lockup-dark.svg"><img src="https://raw.githubusercontent.com/brain-body-cognition/phrenic/main/docs/assets/logos/phrenic-web-lockup-light.svg" height="34" alt="phrenic Lab"></picture>
 </p>
 
-phrenic Lab is a breathing simulator that runs in your browser. You can change how someone breathes and watch how their lungs move and what different sensors pick up. It works offline once installed.
+phrenic Lab is a breathing simulator that runs in your browser. You can change how someone breathes and watch how their lungs move and what different sensors pick up. You can install it on a phone or tablet as a progressive web app (PWA) and use it offline.
 
 [Open phrenic Lab](https://brain-body-cognition.github.io/phrenic/) &nbsp;&nbsp; [Bedside monitor](https://brain-body-cognition.github.io/phrenic/#mode=explore&story=bedside&state=quiet&disp=monitors)
 
