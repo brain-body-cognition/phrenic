@@ -27,7 +27,7 @@
 - **Predict missing sensors and infer hidden physiology (`phrenic replay`, SBI):** Anchor one recorded sensor to estimate unobserved channels with uncertainty bands, or run fast simulation batches for Bayesian parameter inference.
 - **Explore respiratory physics live (`phrenic Lab`):** Vary breathing rate, airway resistance, lung stiffness, and posture interactively in the browser with 3D anatomy and coupled waveforms.
 
-Everything runs in pure NumPy and SciPy with no external binaries.
+phrenic uses NumPy and SciPy. You don’t need to install any separate programs.
 
 ![Interactive browser simulator across resting, narrowed-airway, stiff-lung, and sleep states](https://raw.githubusercontent.com/brain-body-cognition/phrenic/main/docs/figures/readme_simulator_live.gif)
 
