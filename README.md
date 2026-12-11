@@ -80,7 +80,7 @@ For multi-participant studies, `save_cohort_qc_report()` builds worst-first 5x5 
   <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/brain-body-cognition/phrenic/main/docs/assets/logos/phrenic-lockup-dark.svg"><img src="https://raw.githubusercontent.com/brain-body-cognition/phrenic/main/docs/assets/logos/phrenic-lockup-light.svg" height="34" alt="phrenic"></picture>
 </p>
 
-Different breathing sensors rarely agree on the same person. A spirometer measures airflow at the mouth, while a scanner belt clips on a deep sigh, a capnogram lags behind airflow by a couple of seconds, and slow fMRI scans alias fast breaths. Driving every sensor from one shared physiological model lets you tell which waveform features come from the body and which come from the hardware.
+A deep breath might show up clearly in an airflow recording but have its peak cut off on a chest belt. phrenic lets you run the same breath through models of both devices, so you can see what comes from the breath itself and what comes from the way it was recorded.
 
 ```sh
 phrenic simulate --out demo --preset quiet_rest --duration-s 90 \
@@ -122,12 +122,9 @@ See [Custom Sensors & Inference](https://brain-body-cognition.github.io/phrenic/
   <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/brain-body-cognition/phrenic/main/docs/assets/logos/phrenic-web-lockup-dark.svg"><img src="https://raw.githubusercontent.com/brain-body-cognition/phrenic/main/docs/assets/logos/phrenic-web-lockup-light.svg" height="34" alt="phrenic Lab"></picture>
 </p>
 
-Explore and teach respiratory physiology directly in the browser with live 3D anatomy, coupled sensor monitors, hardware fault presets, and cross-sensor reconstruction.
-It works offline and can be installed as a standalone web app (PWA) on desktop, Android, or iOS.
+phrenic Lab is a breathing simulator that runs in your browser. You can change how someone breathes and watch how their lungs move and what different sensors pick up. It works offline once installed.
 
 [Open phrenic Lab](https://brain-body-cognition.github.io/phrenic/) &nbsp;&nbsp; [Bedside monitor](https://brain-body-cognition.github.io/phrenic/#mode=explore&story=bedside&state=quiet&disp=monitors)
-
-**Install on a phone or tablet:** open the simulator online once and use Chrome’s **Install app** or **Add to Home screen** menu on Android, or Safari’s Share → Add to Home Screen on iPhone or iPad. Wait for “Offline simulator ready” in the footer before disconnecting. The simulator, 3D anatomy and paper companions then work offline; the external documentation and links require internet. For teaching, try the [Bedside monitor](https://brain-body-cognition.github.io/phrenic/#mode=explore&story=bedside&state=quiet&disp=monitors) shortcut. All readings are simulated, not patient monitoring.
 
 ![phrenic Lab view with aligned hardware monitors, 3D anatomy, and pressure-volume loops](https://raw.githubusercontent.com/brain-body-cognition/phrenic/main/docs/figures/readme_phrenic_web_lab_monitors.png)
 
