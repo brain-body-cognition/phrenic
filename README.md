@@ -31,9 +31,9 @@ Everything runs in pure NumPy and SciPy with no external binaries.
 
 ![Interactive browser simulator across resting, narrowed-airway, stiff-lung, and sleep states](https://raw.githubusercontent.com/brain-body-cognition/phrenic/main/docs/figures/readme_simulator_live.gif)
 
-*Figure 1. `phrenic Lab` across resting, narrowed-airway, stiff-lung, and sleep states.*
+*`phrenic Lab` across resting, narrowed-airway, stiff-lung, and sleep states.*
 
-## Tools at a glance
+## Tools
 
 | Goal | Command / API | What it does |
 | :--- | :--- | :--- |
