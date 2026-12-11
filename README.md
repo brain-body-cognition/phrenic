@@ -72,7 +72,7 @@ save_detection_report(res, "qc_report.html")
 
 *Figure 2. Standalone HTML visual QC report on a fused dual-belt recording with a sigh and a 10 s hold, showing detected breath onsets, peaks, and nominal 90% timing intervals.*
 
-For multi-participant studies, `save_cohort_qc_report()` builds worst-first 5x5 contact sheets so dead straps, rail clipping, and cardiac-locked runs surface immediately. See [Detection & QC](https://brain-body-cognition.github.io/phrenic/docs/detection/) and [cohort benchmarks](https://brain-body-cognition.github.io/phrenic/docs/detection-performance/).
+For studies with many participants, `save_cohort_qc_report()` puts the recordings most likely to have problems first. This makes it easier to spot a belt that stopped recording, a signal with its peaks cut off, or a trace dominated by the heartbeat. See [Detection & QC](https://brain-body-cognition.github.io/phrenic/docs/detection/) and [cohort benchmarks](https://brain-body-cognition.github.io/phrenic/docs/detection-performance/).
 
 ---
 
