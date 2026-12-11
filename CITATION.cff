@@ -8,5 +8,5 @@ authors:
     given-names: Shane
     affiliation: University of Hull
 abstract: "Pure-Python mechanistic model of human quiet-rest breathing, two-compartment chest-wall mechanics, gas exchange, and coupled airway, wearable, cardiac, and neuroimaging sensors."
-license: MIT
+license: PolyForm-Noncommercial-1.0.0
 repository-code: "https://github.com/brain-body-cognition/phrenic"

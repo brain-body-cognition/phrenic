@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/brain-body-cognition/phrenic/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-MIT-0d9488.svg" alt="License: MIT"></a>
+  <a href="https://github.com/brain-body-cognition/phrenic/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-Noncommercial-0d9488.svg" alt="License: PolyForm Noncommercial"></a>
 </p>
 
 <p align="center">
@@ -149,4 +149,4 @@ Full documentation, physiological model equations, sensor validation tables, and
 
 ## Citation & Licence
 
-Released under the [MIT Licence](https://github.com/brain-body-cognition/phrenic/blob/main/LICENSE). Citation metadata is in [CITATION.cff](https://github.com/brain-body-cognition/phrenic/blob/main/CITATION.cff).
+The current phrenic software and interactive Lab are available under the [PolyForm Noncommercial License 1.0.0](LICENSE). Non-commercial research, teaching and personal use are permitted; commercial use requires separate permission. The [v0.6.0 release](https://github.com/brain-body-cognition/phrenic/tree/v0.6.0) and earlier versions remain available under their original MIT licence. Third-party datasets, anatomy and dependencies retain their respective licences. The Lab’s explanatory text remains CC BY 4.0. Citation metadata is in [CITATION.cff](CITATION.cff).

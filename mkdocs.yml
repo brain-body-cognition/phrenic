@@ -30,6 +30,7 @@ copyright: >-
   <a href="https://brain-body-cognition.github.io/neuroresp/">neuroresp</a>
   <a href="https://brain-body-cognition.github.io/genma-lab/">GenMA Lab</a>
   <a href="https://github.com/brain-body-cognition">GitHub</a>
+  <a href="https://github.com/brain-body-cognition/phrenic/blob/main/LICENSE">Software licence</a>
 extra_css:
   - stylesheets/extra.css
 markdown_extensions:

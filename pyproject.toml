@@ -7,7 +7,7 @@ name = "phrenic"
 version = "0.7.0"
 description = "Mechanistic lung, chest-wall, and multi-sensor modelling of human breathing in Python"
 readme = "README.md"
-license = "MIT"
+license = "PolyForm-Noncommercial-1.0.0"
 license-files = ["LICENSE"]
 requires-python = ">=3.11"
 authors = [{ name = "Shane Lindsay" }]

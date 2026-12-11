@@ -2,7 +2,9 @@
  * Breathing simulator engine.
  * JavaScript port of phrenic's simulate_respiration: the analytic and
  * mechanics breathing engines and the coupled sensor layer.
- * Source: https://github.com/brain-body-cognition/phrenic (MIT licence).
+ * Source and licence: https://github.com/brain-body-cognition/phrenic/blob/main/LICENSE
+ * PolyForm Noncommercial License 1.0.0.
+ * Required Notice: Copyright (c) 2026 Shane Lindsay
  * Python remains the reference; _parity/check.py compares the two.
  */
 (function (root) {
